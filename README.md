@@ -295,6 +295,21 @@ restart and the admin checks from the root Makefile. Keep the child's hostnames,
 Compose identity, release registry, CSP additions, and application-specific
 promotion or backup checks in the child. Server-rendered children already use
 their profile-owned Nginx release topology and should retain that boundary.
+### Optional remote production database for laptop staging
+
+Projects that deliberately exercise laptop-hosted staging against a remotely
+hosted production PostgreSQL database can adopt the
+[`remote-production-db` profile](profiles/remote-production-db/README.md). It
+publishes PostgreSQL only on the production host's loopback interface and uses
+a Compose-managed SSH tunnel to make that socket available inside the laptop's
+staging network. Production has no dependency on the laptop or tunnel.
+
+The profile does not deploy releases or run migrations. Its documentation
+describes the required SSH restrictions, operator Make targets, isolated local
+exercise, and the substantial compatibility and data-safety limitations of
+running newer staging code against live production data. Cuplr-specific import
+steps are recorded separately in
+[`docs/cuplr-remote-staging-database.md`](docs/cuplr-remote-staging-database.md).
 
 ### PostgreSQL access from the deployment host
 
