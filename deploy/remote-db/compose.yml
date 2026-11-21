@@ -1,5 +1,4 @@
 services:
-  db: !reset null
   remote-db-tunnel:
     build:
       context: ${REMOTE_DB_BUILD_CONTEXT:?Set REMOTE_DB_BUILD_CONTEXT to the checkout root}
