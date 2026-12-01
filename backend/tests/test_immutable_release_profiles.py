@@ -41,6 +41,8 @@ def test_react_release_path_remains_selected_by_the_react_profile() -> None:
     assert "profiles/server-rendered-django" not in build
     assert "deploy/docker-compose.release.yml" in verify
     assert "--env-file deploy/releases/" in verify
+    write_probe = integration.index("exec -T backend python -m app.manage test_deployment")
+    assert write_probe < integration.index("stop backend")
     assert "stop backend" in integration
     assert "start backend" in integration
     assert "/static/smoketest.txt" in integration
@@ -374,6 +376,7 @@ def test_server_rendered_release_path_builds_and_tests_its_exact_images() -> Non
     assert "/static/smoketest.txt" in smoke
     assert " logs || true" in smoke
     before_stop, after_stop = integration.split("stop app", 1)
+    assert "exec -T app python -m app.manage test_deployment" in before_stop
     assert "/media/release-smoketest.txt" in before_stop
     assert "start app" in after_stop
     for path in ("static/smoketest.txt", "media/release-smoketest.txt"):
