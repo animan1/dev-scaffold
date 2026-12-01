@@ -13,6 +13,83 @@ import pytest
 ROOT = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
 
 
+@pytest.mark.parametrize("failure", ["", "mutable", "revision", "platform", "user", "tool"])
+def test_image_check_uses_only_recorded_local_images(
+    failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    image_id = "sha256:" + "a" * 64
+    log = tmp_path / "docker.log"
+    docker = tmp_path / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        'echo "$*" >> "$DOCKER_LOG"\n'
+        'case "$1" in\n'
+        "  version) echo linux/arm64 ;;\n"
+        '  image) printf "%s\\n" "$IMAGE_INSPECT" ;;\n'
+        '  run) [ "$FAILURE" != tool ] ;;\n'
+        "  *) exit 99 ;;\n"
+        "esac\n"
+    )
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("DOCKER_LOG", str(log))
+    monkeypatch.setenv("FAILURE", failure)
+    monkeypatch.setenv(
+        "IMAGE_INSPECT",
+        json.dumps(
+            [
+                {
+                    "Id": image_id,
+                    "Os": "linux",
+                    "Architecture": "amd64" if failure == "platform" else "arm64",
+                    "Config": {
+                        "User": "root" if failure == "user" else "app",
+                        "Labels": {
+                            "org.opencontainers.image.revision": "0" * 40
+                            if failure == "revision"
+                            else revision,
+                        },
+                    },
+                }
+            ]
+        ),
+    )
+    manifest = tmp_path / "release.env"
+    backend = "local/app:latest" if failure == "mutable" else image_id
+    original = (
+        f"SCAFFOLD_PROFILE=react-vite\nRELEASE_REVISION={revision}\n"
+        f"RELEASE_BACKEND_IMAGE={backend}\nRELEASE_WEB_IMAGE=local/web@{image_id}\n"
+    )
+    manifest.write_text(original)
+    result = subprocess.run(
+        [
+            "make",
+            "image-check",
+            "SCAFFOLD_PROFILE=react-vite",
+            "RELEASE_PLATFORM=",
+            "RELEASE_BACKEND_USER=app",
+            f"RELEASE_FILE={manifest}",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode != 0) == bool(failure), result.stderr
+    assert manifest.read_text() == original
+    calls = log.read_text().splitlines() if log.exists() else []
+    runs = [call for call in calls if call.startswith("run ")]
+    if failure in ("", "tool"):
+        assert runs[0] == (
+            f"run --rm --pull=never --network=none --platform linux/arm64 "
+            f"--entrypoint python {image_id} --version"
+        )
+        assert len(runs) == (1 if failure else 3)
+    else:
+        assert not runs
+    assert all(call.split()[0] in ("version", "image", "run") for call in calls)
+
+
 def dry_run(profile: str, target: str, *options: str) -> str:
     return subprocess.run(
         [

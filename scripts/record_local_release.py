@@ -9,29 +9,35 @@ import subprocess
 import tempfile
 
 
+def inspect_image(reference, role, revision, platform, user):
+    info = json.loads(
+        subprocess.check_output(["docker", "image", "inspect", reference], text=True)
+    )[0]
+    if user and info["Config"].get("User") != user:
+        raise ValueError(f"{role} image must run as {user}")
+    if (info["Config"].get("Labels") or {}).get("org.opencontainers.image.revision") != revision:
+        raise ValueError(f"{role} image revision does not match source")
+    actual = info["Os"] + "/" + info["Architecture"]
+    if platform and actual != platform:
+        raise ValueError(f"{role} image architecture is {actual}, expected {platform}")
+    if not re.fullmatch("sha256:[0-9a-f]{64}", info["Id"]):
+        raise ValueError(f"{role} image has no immutable local identity")
+    return info["Id"]
+
+
 def record(options):
     if not re.fullmatch("[0-9a-f]{40}", options.revision):
         raise ValueError("a full committed revision is required")
-    images = {}
-    for role in ("backend", "web"):
-        info = json.loads(
-            subprocess.check_output(
-                ["docker", "image", "inspect", getattr(options, role)], text=True
-            )
-        )[0]
-        user = getattr(options, role + "_user")
-        if user and info["Config"].get("User") != user:
-            raise ValueError(f"{role} image must run as {user}")
-        if (info["Config"].get("Labels") or {}).get(
-            "org.opencontainers.image.revision"
-        ) != options.revision:
-            raise ValueError("image revision does not match source")
-        actual = info["Os"] + "/" + info["Architecture"]
-        if options.platform and actual != options.platform:
-            raise ValueError("image architecture does not match destination")
-        if not re.fullmatch("sha256:[0-9a-f]{64}", info["Id"]):
-            raise ValueError("image has no immutable local identity")
-        images[role] = info["Id"]
+    images = {
+        role: inspect_image(
+            getattr(options, role),
+            role,
+            options.revision,
+            options.platform,
+            getattr(options, role + "_user"),
+        )
+        for role in ("backend", "web")
+    }
     values = {
         "SCAFFOLD_PROFILE": options.profile,
         "RELEASE_REVISION": options.revision,
@@ -45,9 +51,7 @@ def record(options):
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", dir=output.parent, delete=False
-        ) as stream:
+        with tempfile.NamedTemporaryFile(mode="w", dir=output.parent, delete=False) as stream:
             temporary = Path(stream.name)
             stream.write("".join(f"{key}={value}\n" for key, value in values.items()))
         os.replace(temporary, output)

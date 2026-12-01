@@ -104,11 +104,19 @@ build: ## Build and record production images from a clean checkout
 			$(if $(RELEASE_WEB_USER),--web-user $(RELEASE_WEB_USER)) \
 			$(if $(RELEASE_PLATFORM),--platform $(RELEASE_PLATFORM)) --output $(RELEASE_FILE)
 
+.PHONY: image-check
+image-check: ## Validate recorded application images and report installed versions
+	@python3 "$(SCAFFOLD_ROOT)scripts/check_release_images.py" --manifest "$(RELEASE_FILE)" \
+		--profile "$(SCAFFOLD_PROFILE)" $(if $(RELEASE_PLATFORM),--platform "$(RELEASE_PLATFORM)") \
+		$(if $(RELEASE_BACKEND_USER),--backend-user "$(RELEASE_BACKEND_USER)") \
+		$(if $(RELEASE_WEB_USER),--web-user "$(RELEASE_WEB_USER)")
+
 .PHONY: ci-ephemeral
 ci-ephemeral: ## Check source and exercise the recorded release in disposable Compose
 	$(MAKE) setup
 	$(MAKE) check
 	$(MAKE) build
+	$(MAKE) image-check
 	@trap 'status=$$?; $(MAKE) rm-ephemeral HOST_INGRESS=0 || { if [ "$$status" -eq 0 ]; then exit 1; fi; }; exit "$$status"' EXIT; \
 		$(MAKE) up-ephemeral HOST_INGRESS=0 && \
 		$(MAKE) verify-ephemeral HOST_INGRESS=0 && \

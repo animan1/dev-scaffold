@@ -165,7 +165,15 @@ def test_ci_checks_source_without_starting_dev_services(profile: str) -> None:
 
 @pytest.mark.parametrize(
     "failure",
-    ["", "check", "up-ephemeral", "verify-ephemeral", "integration-test-ephemeral", "rm-ephemeral"],
+    [
+        "",
+        "check",
+        "image-check",
+        "up-ephemeral",
+        "verify-ephemeral",
+        "integration-test-ephemeral",
+        "rm-ephemeral",
+    ],
 )
 def test_ci_cleans_up_release_validation_and_reports_failure(
     failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -181,7 +189,9 @@ def test_ci_cleans_up_release_validation_and_reports_failure(
 
     expected = ["setup", "check"]
     if failure != "check":
-        expected += ["build", "up-ephemeral"]
+        expected += ["build", "image-check"]
+    if failure not in ("check", "image-check"):
+        expected.append("up-ephemeral")
         if failure != "up-ephemeral":
             expected.append("verify-ephemeral")
             if failure != "verify-ephemeral":
