@@ -7,6 +7,7 @@ BACKUP_RESTIC_IMAGE ?= $(BACKUP_RESTIC_SOURCE)@sha256:136600b6ff6843d61d355f7f71
 BACKUP_RCLONE_IMAGE ?= $(BACKUP_RCLONE_SOURCE)@sha256:c61954aaa32328a5486715dd063a81c7879f5195ad3505cd362deddd509dc4a1
 BACKUP_IMAGE ?= local/$(PROJECT_NAME)-backup:$(shell git -C $(SCAFFOLD_ROOT) rev-parse HEAD)
 BACKUP_DOCKERFILE := profiles/immutable-backup/Dockerfile
+DEPENDENCY_IMAGE_FILES += $(BACKUP_DOCKERFILE) profiles/immutable-backup/profile.mk
 BACKUP_COMPOSE_FILE := profiles/immutable-backup/compose.yml
 BACKUP_EXERCISE_COMPOSE_FILE := profiles/immutable-backup/exercise.compose.yml
 BACKUP_EXERCISE_ROOT ?= $(CURDIR)/.tmp/immutable-backup-exercise

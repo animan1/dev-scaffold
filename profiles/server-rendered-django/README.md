@@ -14,7 +14,7 @@ future scaffold merges can update both profiles normally.
 - A persistent PostgreSQL volume. `make down-dev` preserves it; `make reset-dev
   CONFIRM_RESET=1` is the explicit destructive operation.
 - The same Make interface for developers and CI: `prepare-prod`, `setup`, `up-dev`, `down-dev`,
-  `reset-dev`, `deps.lock`, `format`, `lint`, `typecheck`, `test`, `coverage`,
+  `reset-dev`, `deps-lock`, `format`, `lint`, `typecheck`, `test`, `coverage`,
   `migrations`, `migrate`, `superuser`, `shell`, `check`, `verify`, `precommit`,
   `build`, and `smoke`.
 - Ruff formatting and linting, strict MyPy, pytest, total and changed-line
@@ -129,12 +129,11 @@ Then exercise the profile through its stable contract:
 ```bash
 make ci-ephemeral
 make precommit
-make deps.lock
+make deps-lock
 ```
 
-`make deps.lock` updates only the selected profile's lockfile using a uv 0.8.17
-container with the profile's Python 3.12 and Bookworm runtime. It does not
-require uv on the host.
+`make deps-lock` refreshes the selected profile's package lockfile and image
+digest pins using Docker. It does not require uv on the host.
 
 Set a unique project name and unused port when the directory defaults are not
 suitable:

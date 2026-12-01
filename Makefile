@@ -15,7 +15,7 @@ RELEASE_PLATFORM ?=
 RELEASE_HTTP_PORT ?= 18080
 PROD_HTTPS_PORT ?= 18443
 export PROD_HTTPS_PORT
-UV_IMAGE ?= ghcr.io/astral-sh/uv:0.8.17-python3.12-bookworm-slim
+UV_IMAGE ?= ghcr.io/astral-sh/uv:0.8.17-python3.12-bookworm-slim@sha256:c6fad5e08092142ea53fc03cbebb6304c5d06a25dd53ab450114f6c5f03376a7
 SCAFFOLD_BACKUP_PROFILE ?= immutable-backup
 CI_BACKUP_PROFILES ?= immutable-backup
 PROD_ENV_FILE ?= deploy/.env.prod
@@ -260,14 +260,10 @@ help: ## List available commands
 
 help-verbose: help ## Alias for help
 
-.PHONY: deps.lock
-deps.lock: ## Update the selected profile's Python lockfile with pinned Dockerized uv
-	docker run --rm --user "$$(id -u):$$(id -g)" \
-		--env UV_CACHE_DIR=/tmp/uv-cache \
-		--tmpfs /tmp:rw,mode=1777 \
-		--volume "$(CURDIR):/workspace" \
-		--workdir /workspace --entrypoint /usr/local/bin/uv $(UV_IMAGE) \
-		lock --project $(PYTHON_PROJECT_DIR)
+.PHONY: deps-lock
+deps-lock: ## Refresh the selected package locks and image digest pins
+	python3 scripts/lock_dependencies.py --python-project $(PYTHON_PROJECT_DIR) \
+		$(if $(FRONTEND_DIR),--frontend $(FRONTEND_DIR)) Makefile $(DEPENDENCY_IMAGE_FILES)
 
 COMPOSE ?= $(COMPOSE_DEV)
 URL_ROOT ?= $(DEV_URL_ROOT)

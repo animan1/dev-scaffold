@@ -206,13 +206,13 @@ def test_server_rendered_ephemeral_wrapper_selects_the_profile() -> None:
     assert "https://127.0.0.1:18444/" in smoke
 
 
-def test_server_rendered_dependency_lock_uses_pinned_dockerized_uv() -> None:
-    output = _make("--dry-run", "deps.lock").stdout
+def test_server_rendered_dependency_lock_selects_its_python_project() -> None:
+    output = _make("--dry-run", "deps-lock").stdout
 
-    assert "docker run --rm" in output
-    assert "ghcr.io/astral-sh/uv:0.8.17-python3.12-bookworm-slim" in output
-    assert "lock --project profiles/server-rendered-django" in output
-    assert "deps.lock" in _make("help").stdout
+    assert "lock_dependencies.py --python-project profiles/server-rendered-django" in output
+    assert "--frontend" not in output
+    assert "profiles/server-rendered-django/standalone.compose.yml" in output
+    assert "deps-lock" in _make("help").stdout
 
 
 def test_server_rendered_django_migration_commands_use_docker() -> None:

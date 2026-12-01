@@ -31,14 +31,12 @@ def test_precommit_runs_as_a_recipe() -> None:
     assert "frontend corepack pnpm fmt-check" in output
 
 
-def test_react_profile_dependency_lock_uses_pinned_dockerized_uv() -> None:
-    output = _make("--dry-run", "deps.lock").stdout
+def test_react_profile_dependency_lock_selects_both_package_managers() -> None:
+    output = _make("--dry-run", "deps-lock").stdout
 
-    assert "docker run --rm" in output
-    assert "ghcr.io/astral-sh/uv:0.8.17-python3.12-bookworm-slim" in output
-    assert f'--volume "{_repository_root()}:/workspace"' in output
-    assert "lock --project backend" in output
-    assert "--entrypoint /usr/local/bin/uv" in output
+    assert "lock_dependencies.py --python-project backend" in output
+    assert "--frontend frontend" in output
+    assert "deploy/nginx/Dockerfile" in output
 
 
 def test_react_profile_exposes_django_migration_commands() -> None:

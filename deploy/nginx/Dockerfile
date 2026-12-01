@@ -1,6 +1,6 @@
 # ---------- Frontend build (prod) ----------
-ARG NODE_IMAGE=node:20
-ARG NGINX_IMAGE=nginx:1.27
+ARG NODE_IMAGE=node:20@sha256:8f693eaa7e0a8e71560c9a82b55fd54c2ae920a2ba5d2cde28bac7d1c01c9ba5
+ARG NGINX_IMAGE=nginx:1.27@sha256:6784fb0834aa7dbbe12e3d7471e69c290df3e6ba810dc38b34ae33d3c1c05f7d
 FROM ${NODE_IMAGE} AS frontend
 WORKDIR /fe
 RUN corepack enable
