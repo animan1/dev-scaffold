@@ -266,6 +266,8 @@ def test_help_lists_commands_when_optional_makefiles_are_loaded() -> None:
             assert "up-prod" in help_output
             assert "prepare-prod" in help_output
             assert "\x1b[36msetup " in help_output
+            assert "\x1b[36mprepare-ephemeral " in help_output
+            assert "\x1b[36mintegration-test-ephemeral\x1b[0m" in help_output
             assert ("verify-backup-image" in help_output) == (backup != "none")
             assert help_output == _make(*selectors, "help-verbose").stdout
             assert help_output == _make(*selectors).stdout

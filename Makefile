@@ -60,7 +60,6 @@ profiles:
 		--backup '$(SCAFFOLD_BACKUP_PROFILE)' --applications $(CI_PROFILES) \
 		--backups $(CI_BACKUP_PROFILES)
 
-HELP_FILES = $(MAKEFILE_LIST)
 EPHEMERAL_ENV_FILE ?= $(CURDIR)/.tmp/ephemeral.env
 UV_RUN = uv run --project $(CONTAINER_PYTHON_PROJECT_DIR)
 PRECOMMIT_CONFIG := .pre-commit-config.yaml
@@ -117,8 +116,6 @@ ci-ephemeral: ## Check source and exercise the recorded release in disposable Co
 		$(MAKE) down-ephemeral HOST_INGRESS=0 && \
 		$(MAKE) up-ephemeral HOST_INGRESS=1 && \
 		$(MAKE) verify-ephemeral HOST_INGRESS=1
-
-HELP_SHARED_COMMANDS := help|help-verbose|deps\.lock|setup|build|ci-ephemeral|prepare-prod|migrations|migrate|superuser|shell|up-dev|down-dev|reset-dev|logs-dev|ps-dev|down-prod|logs-prod|initialize-ephemeral|up-ephemeral|verify-ephemeral|down-ephemeral|rm-ephemeral|logs-ephemeral|up-prod|ps-prod|ps-ephemeral|wait-dev|wait-prod|restart-dev|restart-prod|format|format-check|smoke|smoke-prod|lint|typecheck|test|migrations-check|coverage|check|django-check|precommit|initialize-release|push-release-images|verify-monitoring-config|deploy-release|rollback-release|be\.bash-dev|be\.bash-prod|migrate-prod|ops\.check-prod|ops\.check-external-prod|ops\.monitor-prod|hooks|preflight|clean
 
 .PHONY: push-release-images
 push-release-images: ## Push verified images and record their immutable digests
@@ -257,10 +254,8 @@ be.format-check:
 
 .PHONY: help help-verbose
 help: ## List available commands
-	@{ \
-		grep -hE '^[a-zA-Z0-9_.-]+:.*?## ' $(HELP_FILES); \
-		grep -E '^($(HELP_SHARED_COMMANDS)):.*?## ' $(firstword $(MAKEFILE_LIST)); \
-	} | sort -u | awk 'BEGIN {FS=":.*?## "} \
+	@grep -hE '^[a-zA-Z0-9_.-]+:.*?## ' $(MAKEFILE_LIST) \
+		| sort -u | awk 'BEGIN {FS=":.*?## "} \
 		{printf "  \033[36m%-24s\033[0m %s\n", $$1, $$2}'
 
 help-verbose: help ## Alias for help
