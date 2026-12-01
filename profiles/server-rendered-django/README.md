@@ -141,7 +141,7 @@ suitable:
 ```bash
 make up-dev PROJECT_NAME=example-site DEV_HTTP_PORT=18123
 make migrate PROJECT_NAME=example-site DEV_HTTP_PORT=18123
-make smoke PROJECT_NAME=example-site DEV_HTTP_PORT=18123
+make verify-dev PROJECT_NAME=example-site DEV_HTTP_PORT=18123
 make down-dev PROJECT_NAME=example-site DEV_HTTP_PORT=18123
 ```
 

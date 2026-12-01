@@ -20,7 +20,7 @@ application work. Once a project contains real code, use the separate
 - **Backend**: Django with type hints, Ruff formatting and linting, MyPy type checking, pytest, and coverage enforcement.
 - **Frontend**: React (Vite + pnpm) with ESLint, Prettier, and TypeScript.
 - **Dev Experience**:
-  - Unified `Makefile` with common targets (`verify`, `check`, `test`, `smoke`, `up-dev`, `down-dev`, etc.)
+  - Unified `Makefile` with common targets (`verify-dev`, `check`, `test`, `up-dev`, `down-dev`, etc.)
   - Pre-commit hooks (Ruff, ESLint, Prettier, end-of-file fixes).
   - VS Code integration via workspace settings.
   - `.editorconfig` for consistent formatting across tools/editors.
@@ -63,7 +63,7 @@ On a clean checkout, a successful `make check` records source validation under
 make setup     # prepare dependencies without starting services
 make hooks     # install Git hooks explicitly
 make up-dev        # start backend + nginx (proxying API, static, and frontend)
-make smoke     # run API, static, and FE smokes
+make verify-dev # run API, static, and FE smokes
 make down-dev      # stop stack while preserving development volumes
 ```
 
@@ -91,13 +91,13 @@ ingress is configured; otherwise the next startup changes the exposed ports.
 make prepare-prod HOST_INGRESS=0 LOCAL_TLS=1
 make build     # build once and record this commit's images
 HOST_INGRESS=0 make up-prod RELEASE_PULL=true  # start the locally built release
-HOST_INGRESS=0 make smoke-prod                 # verify TLS, health, static, and homepage
+HOST_INGRESS=0 make verify-prod                # verify TLS, health, static, and homepage
 make down-prod HOST_INGRESS=0   # stop stack
 ```
 
 For server-rendered Django, Compose provides the TLS proxy in this mode.
 By default, `http://127.0.0.1:18080` redirects to `https://127.0.0.1:18443`.
-`smoke-prod` verifies the certificate using `deploy/nginx/certs/server.crt`.
+`verify-prod` verifies the certificate using `deploy/nginx/certs/server.crt`.
 The ephemeral release checks use the same proxy with disposable TLS inputs
 and separate loopback ports.
 
@@ -166,7 +166,7 @@ make prepare-prod HOST_INGRESS=0 LOCAL_TLS=1 PROD_COMPOSE_PROJECT=dev-scaffold
 make build RELEASE_PLATFORM=linux/arm64
 make release-bundle-config HOST_INGRESS=0 PROD_COMPOSE_PROJECT=dev-scaffold RELEASE_BIND_ADDRESS=127.0.0.1 RELEASE_HTTP_PORT=18080 PROD_HTTPS_PORT=18443 RELEASE_CONFIG_FILE=.tmp/private-release-compose.json
 make deploy-release HOST_INGRESS=0 PROD_COMPOSE_PROJECT=dev-scaffold RELEASE_BIND_ADDRESS=127.0.0.1 RELEASE_HTTP_PORT=18080 PROD_HTTPS_PORT=18443 RELEASE_PULL=true
-make smoke-prod HOST_INGRESS=0 PROD_COMPOSE_PROJECT=dev-scaffold
+make verify-prod HOST_INGRESS=0 PROD_COMPOSE_PROJECT=dev-scaffold
 ```
 
 Run from the existing `dev-scaffold` checkout, with its private `deploy/.env.prod`
@@ -247,12 +247,12 @@ delivery remain inside the application's Compose boundary.
 
 ```bash
 make up-prod HOST_INGRESS=1 HOST_INGRESS_PORT=18080
-make smoke-prod HOST_INGRESS_PORT=18080 \
+make verify-prod HOST_INGRESS_PORT=18080 \
   HOST_INGRESS_HOST=app.example.com
 make down-prod HOST_INGRESS=1 HOST_INGRESS_PORT=18080
 ```
 
-`wait-prod` and `smoke-prod` connect to `https://$(HOST_INGRESS_HOST)` on port 443
+`wait-prod` and `verify-prod` connect to `https://$(HOST_INGRESS_HOST)` on port 443
 with normal certificate verification. Set `PROD_HTTPS_URL` for a custom HTTPS
 endpoint or port.
 
@@ -269,7 +269,7 @@ Configure the host ingress to route `app.example.com` to
 Add the public hostname to `DJANGO_ALLOWED_HOSTS`; HTTPS origins used for unsafe
 requests must also be in `DJANGO_CSRF_TRUSTED_ORIGINS`. The loopback binding is
 the trust boundary, so do not republish the origin port on a public interface.
-The smoke target supplies synthetic routing headers and does not require or
+In host ingress mode, `verify-ephemeral` supplies synthetic routing headers and does not require or
 prescribe a particular ingress product.
 
 The React/Vite profile's application Nginx renders
