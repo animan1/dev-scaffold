@@ -247,7 +247,7 @@ def test_shared_lifecycle_commands_select_each_requested_environment(profile: st
     direct = _make(
         profile,
         "--dry-run",
-        "smoke-prod",
+        "verify-prod",
         "HOST_INGRESS=0",
         "HOST_INGRESS_PORT=19080",
         "HOST_INGRESS_HOST=tenant.example",
@@ -297,7 +297,7 @@ def test_restart_aborts_before_startup_when_teardown_fails(profile: str) -> None
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-@pytest.mark.parametrize("target", ["smoke", "smoke-prod", "verify-prod"])
+@pytest.mark.parametrize("target", ["smoke", "verify-prod"])
 @pytest.mark.parametrize("missing_static", [False, True])
 def test_smoke_requires_static_delivery_in_both_profiles(
     profile: str, target: str, missing_static: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

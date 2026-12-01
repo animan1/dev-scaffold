@@ -296,9 +296,8 @@ wait:
 wait-dev: wait ## Wait for development health
 wait-prod: wait ## Wait for production health
 
-.PHONY: smoke smoke-prod verify-prod
+.PHONY: smoke verify-prod
 verify-prod: smoke ## Check production health, static delivery, and homepage over HTTPS
-smoke-prod: verify-prod
 smoke: wait ## Check application health, static delivery, and homepage
 	$(CURL_CMD) "$(URL_ROOT)/api/healthz" >/dev/null
 	$(CURL_CMD) "$(URL_ROOT)/static/smoketest.txt" >/dev/null
