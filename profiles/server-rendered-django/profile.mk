@@ -1,5 +1,3 @@
-HELP_FILES = $(filter-out $(firstword $(MAKEFILE_LIST)),$(MAKEFILE_LIST))
-
 PYTHON_PROJECT_DIR := profiles/server-rendered-django
 SMOKE_HOME_PATTERN := <main
 DEV_COMPOSE_FILE := profiles/server-rendered-django/compose.yml
