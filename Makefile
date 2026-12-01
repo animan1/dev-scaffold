@@ -266,9 +266,9 @@ URL_ROOT ?= $(DEV_URL_ROOT)
 CURL_CMD = curl $(CURL_FLAGS) -fsS
 ENV ?= dev
 down-dev logs-dev ps-dev wait-dev: COMPOSE = $(COMPOSE_DEV)
-down-prod logs-prod ps-prod wait-prod smoke-prod: COMPOSE = $(COMPOSE_PROD)
-wait-prod smoke-prod: URL_ROOT = $(PROD_HTTPS_URL)
-wait-prod smoke-prod: CURL_CMD = curl $(PROD_HTTPS_CURL_FLAGS) -fsS
+down-prod logs-prod ps-prod wait-prod verify-prod: COMPOSE = $(COMPOSE_PROD)
+wait-prod verify-prod: URL_ROOT = $(PROD_HTTPS_URL)
+wait-prod verify-prod: CURL_CMD = curl $(PROD_HTTPS_CURL_FLAGS) -fsS
 down-ephemeral logs-ephemeral ps-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
 
 .PHONY: down logs ps wait restart restart-dev restart-prod ps-prod ps-ephemeral wait-dev wait-prod
@@ -296,8 +296,9 @@ wait:
 wait-dev: wait ## Wait for development health
 wait-prod: wait ## Wait for production health
 
-.PHONY: smoke smoke-prod
-smoke-prod: smoke ## Check production health, static delivery, and homepage over HTTPS
+.PHONY: smoke smoke-prod verify-prod
+verify-prod: smoke ## Check production health, static delivery, and homepage over HTTPS
+smoke-prod: verify-prod
 smoke: wait ## Check application health, static delivery, and homepage
 	$(CURL_CMD) "$(URL_ROOT)/api/healthz" >/dev/null
 	$(CURL_CMD) "$(URL_ROOT)/static/smoketest.txt" >/dev/null

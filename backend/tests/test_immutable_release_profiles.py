@@ -233,7 +233,7 @@ def test_shared_lifecycle_commands_select_each_requested_environment(profile: st
     smoke = _make(
         profile,
         "--dry-run",
-        "smoke-prod",
+        "verify-prod",
         "HOST_INGRESS_PORT=19080",
         "RELEASE_HTTP_PORT=28080",
         "APP_HOST=dev.example",
@@ -297,16 +297,16 @@ def test_restart_aborts_before_startup_when_teardown_fails(profile: str) -> None
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-@pytest.mark.parametrize("target", ["smoke", "smoke-prod"])
+@pytest.mark.parametrize("target", ["smoke", "smoke-prod", "verify-prod"])
 @pytest.mark.parametrize("missing_static", [False, True])
 def test_smoke_requires_static_delivery_in_both_profiles(
     profile: str, target: str, missing_static: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     curl = tmp_path / "curl"
     log = tmp_path / "requests"
-    scheme = "https" if target == "smoke-prod" else "http"
+    scheme = "http" if target == "smoke" else "https"
     url_root = f"{scheme}://smoke.test"
-    url_variable = "PROD_HTTPS_URL" if target == "smoke-prod" else "DEV_URL_ROOT"
+    url_variable = "DEV_URL_ROOT" if target == "smoke" else "PROD_HTTPS_URL"
     curl.write_text(
         "#!/bin/sh\n"
         "for url; do :; done\n"
