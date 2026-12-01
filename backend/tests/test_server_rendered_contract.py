@@ -109,15 +109,17 @@ def test_prod_and_ephemeral_use_the_same_recorded_release_workflow() -> None:
         assert "profiles/server-rendered-django/backend.Dockerfile" not in output
         assert "profiles/server-rendered-django/release-nginx.Dockerfile" not in output
         assert "Set RELEASE_FILE" in output
-        database_start = output.index("up -d --no-build db")
+        pull_flags = " --pull never" if suffix == "prod" else ""
+        database_start = output.index(f"up -d --no-build{pull_flags} db")
         production_check = output.index("python -m app.manage check --deploy")
         migration = output.index("python -m app.manage migrate")
         static_collection = output.index("python -m app.manage collectstatic --noinput --clear")
-        application_start = output.index("up -d --no-build\n")
+        application_start = output.index(f"up -d --no-build{pull_flags}\n")
         assert database_start < production_check < migration < static_collection < application_start
     assert "standalone.compose.yml" not in production
     assert "release-ci-only" not in production
-    assert "pull app web" in production
+    assert "pull app web" not in production
+    assert "--deployment-services" in production
     assert "standalone.compose.yml" in ephemeral
     assert "release-ci-only" in ephemeral
     assert "pull app web" not in ephemeral

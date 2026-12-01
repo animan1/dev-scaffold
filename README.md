@@ -90,7 +90,9 @@ ingress is configured; otherwise the next startup changes the exposed ports.
 ```bash
 make prepare-prod HOST_INGRESS=0 LOCAL_TLS=1
 make build     # build once and record this commit's images
-HOST_INGRESS=0 make up-prod RELEASE_PULL=true  # start the locally built release
+HOST_INGRESS=0 make up-ephemeral EPHEMERAL_HTTP_PORT=18082 EPHEMERAL_HTTPS_PORT=18445
+HOST_INGRESS=0 make rm-ephemeral EPHEMERAL_HTTP_PORT=18082 EPHEMERAL_HTTPS_PORT=18445
+HOST_INGRESS=0 make up-prod     # start from the recorded images already on this host
 HOST_INGRESS=0 make verify-prod                # verify TLS, health, static, and homepage
 make down-prod HOST_INGRESS=0   # stop stack
 ```
@@ -107,7 +109,8 @@ Local builds and registry releases use the same recorded-image deployment path.
 `up-prod` uses production inputs; `up-ephemeral` uses test inputs and the selected
 `HOST_INGRESS` mode. `verify-ephemeral` checks the loopback HTTP origin in host
 ingress mode and checks local HTTPS with `HOST_INGRESS=0`.
-Neither startup command rebuilds the application images.
+Neither startup command builds images. `up-prod` requires all configured runtime
+images to be available locally before it starts services.
 
 CI reads the committed scaffold selector and waits for that profile's
 verification. A skipped inactive-profile job does not suppress the release.

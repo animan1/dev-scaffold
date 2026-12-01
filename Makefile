@@ -31,7 +31,7 @@ COMPOSE_EPHEMERAL = COMPOSE_PROJECT_NAME=$(EPHEMERAL_COMPOSE_PROJECT) \
 	docker compose --project-directory $(COMPOSE_PROJECT_DIR) $(EPHEMERAL_COMPOSE_FILES) \
 	--env-file $(EPHEMERAL_ENV_FILE) --env-file $(RELEASE_FILE)
 RELEASE_PULL ?= $(COMPOSE_PROD) pull $(APPLICATION_SERVICE) $(PROD_WEB_SERVICE)
-RUN_PROD = $(COMPOSE_PROD) run --rm --no-deps $(APPLICATION_SERVICE)
+RUN_PROD = $(COMPOSE_PROD) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) $(APPLICATION_SERVICE)
 # Resolve production configuration before a release manifest or its images exist.
 PROD_CONFIG = RELEASE_BACKEND_IMAGE=$(RELEASE_BACKEND_TAG) RELEASE_WEB_IMAGE=$(RELEASE_WEB_TAG) \
 	RELEASE_IMAGE_PREFIX=$(RELEASE_IMAGE_PREFIX) RELEASE_REVISION=$(RELEASE_REVISION) $(COMPOSE_PROD_BASE)
@@ -97,6 +97,7 @@ build: ## Build and record production images from a clean checkout
 		docker build -f "$$context/$(RELEASE_WEB_DOCKERFILE)" \
 			-t $(RELEASE_WEB_TAG) $(if $(RELEASE_PLATFORM),--platform $(RELEASE_PLATFORM)) \
 			--label org.opencontainers.image.revision="$$head" "$$context"; \
+		$(if $(BACKUP_BUILD_COMMAND),$(call BACKUP_BUILD_COMMAND,"$$context");) \
 		python3 scripts/record_local_release.py --revision "$$head" \
 			--profile $(SCAFFOLD_PROFILE) --prefix $(RELEASE_IMAGE_PREFIX) \
 			--backend $(RELEASE_BACKEND_TAG) --web $(RELEASE_WEB_TAG) \
@@ -164,14 +165,14 @@ initialize-release: ## Initialize the database and static volume with the record
 	@test -f "$(RELEASE_FILE)" || { echo 'Set RELEASE_FILE to a recorded release manifest'; exit 1; }
 	$(COMPOSE_PROD) config --quiet
 	$(RELEASE_PULL)
-	$(COMPOSE_PROD) up -d --no-build db
+	$(COMPOSE_PROD) up -d --no-build$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) db
 	$(RUN_PROD) python -m app.manage check --deploy
 	$(RUN_PROD) python -m app.manage migrate
 	$(RUN_PROD) python -m app.manage collectstatic --noinput --clear
 
 .PHONY: deploy-release rollback-release
 deploy-release: initialize-release ## Deploy the recorded images through normal production initialization
-	$(COMPOSE_PROD) up -d --no-build
+	$(COMPOSE_PROD) up -d --no-build$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS))
 
 rollback-release: deploy-release ## Deploy a previously recorded release manifest
 
@@ -449,8 +450,11 @@ rm-ephemeral: ## Remove ephemeral services and disposable test volumes
 logs-ephemeral: ## Follow recent ephemeral logs
 
 LOCAL_TLS ?= 0
-up-prod: prepare-prod ## Deploy the recorded production release
-	$(MAKE) deploy-release
+up-prod: prepare-prod ## Deploy the recorded production release from local images
+	@set -o pipefail; $(COMPOSE_PROD) config --format json | \
+		python3 "$(SCAFFOLD_ROOT)scripts/check_release_images.py" --manifest "$(RELEASE_FILE)" \
+		--profile "$(SCAFFOLD_PROFILE)" --deployment-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)"
+	$(MAKE) deploy-release RELEASE_PULL=true 'RELEASE_START_FLAGS=--pull never'
 
 .PHONY: prepare-prod
 prepare-prod: ## Prepare and validate private production inputs without starting services

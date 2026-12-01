@@ -115,6 +115,7 @@ def test_release_build_targets_platform_and_labels_exact_revision(profile: str) 
         "build",
         "RELEASE_PLATFORM=linux/arm64",
         f"RELEASE_REVISION={revision}",
+        "SCAFFOLD_BACKUP_PROFILE=none",
     )
     build_commands = output.split("python3 scripts/record_local_release.py", 1)[0]
     assert build_commands.count("--platform linux/arm64") == 2
@@ -196,6 +197,82 @@ def test_normal_release_keeps_native_build_and_pull_behavior(profile: str) -> No
     output = dry_run(profile, "deploy-release")
     assert "pull " in output
     assert output.index("pull ") < output.index("up -d")
+
+
+@pytest.mark.parametrize("failure", ["", "revision", "override", "missing", "architecture"])
+def test_up_prod_checks_local_images_before_starting_services(
+    failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    backend = "sha256:" + "a" * 64
+    web = "sha256:" + "b" * 64
+    manifest = tmp_path / "release.env"
+    recorded_revision = "0" * 40 if failure == "revision" else revision
+    manifest.write_text(
+        f"SCAFFOLD_PROFILE=react-vite\nRELEASE_REVISION={recorded_revision}\n"
+        f"RELEASE_BACKEND_IMAGE={backend}\nRELEASE_WEB_IMAGE={web}\n"
+    )
+    docker = tmp_path / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        'echo "$*" >> "$DOCKER_LOG"\n'
+        'case "$*" in\n'
+        '  *"config --format json") printf "%s\\n" "$COMPOSE_JSON" ;;\n'
+        "  version*) echo linux/arm64 ;;\n"
+        '  image*"test/db:"*)\n'
+        '    case "$FAILURE" in\n'
+        "      missing) exit 1 ;;\n"
+        "      architecture) echo linux/amd64; exit 0 ;;\n"
+        "    esac\n"
+        "    echo linux/arm64 ;;\n"
+        "  image*) echo linux/arm64 ;;\n"
+        "esac\n"
+    )
+    docker.chmod(0o755)
+    log = tmp_path / "docker.log"
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("DOCKER_LOG", str(log))
+    monkeypatch.setenv("FAILURE", failure)
+    monkeypatch.delenv("DOCKER_DEFAULT_PLATFORM", raising=False)
+    monkeypatch.setenv(
+        "COMPOSE_JSON",
+        json.dumps(
+            {
+                "services": {
+                    "backend": {
+                        "image": "test/backend:latest" if failure == "override" else backend
+                    },
+                    "nginx": {"image": web},
+                    "db": {"image": "test/db:16"},
+                }
+            }
+        ),
+    )
+    result = subprocess.run(
+        [
+            "make",
+            "-o",
+            "prepare-prod",
+            "up-prod",
+            "SCAFFOLD_PROFILE=react-vite",
+            "SCAFFOLD_BACKUP_PROFILE=none",
+            f"RELEASE_FILE={manifest}",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode != 0) == bool(failure), result.stderr
+    calls = log.read_text()
+    assert "\nbuild " not in calls
+    assert " pull backend " not in calls
+    if failure:
+        assert " up -d" not in calls
+        assert " run --rm" not in calls
+    else:
+        assert " up -d --no-build --pull never db" in calls
+        assert " run --rm --no-deps --pull never backend python -m app.manage migrate" in calls
+        assert calls.rstrip().endswith("up -d --no-build --pull never")
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
