@@ -20,7 +20,7 @@ application work. Once a project contains real code, use the separate
 - **Backend**: Django with type hints, Ruff formatting and linting, MyPy type checking, pytest, and coverage enforcement.
 - **Frontend**: React (Vite + pnpm) with ESLint, Prettier, and TypeScript.
 - **Dev Experience**:
-  - Unified `Makefile` with common targets (`verify`, `check`, `test`, `smoke`, `up-dev`, `down-dev`, etc.)
+  - Unified `Makefile` with common targets (`verify-dev`, `check`, `test`, `up-dev`, `down-dev`, etc.)
   - Pre-commit hooks (Ruff, ESLint, Prettier, end-of-file fixes).
   - VS Code integration via workspace settings.
   - `.editorconfig` for consistent formatting across tools/editors.
@@ -63,7 +63,7 @@ On a clean checkout, a successful `make check` records source validation under
 make setup     # prepare dependencies without starting services
 make hooks     # install Git hooks explicitly
 make up-dev        # start backend + nginx (proxying API, static, and frontend)
-make smoke     # run API, static, and FE smokes
+make verify-dev # run API, static, and FE smokes
 make down-dev      # stop stack while preserving development volumes
 ```
 
@@ -269,7 +269,7 @@ Configure the host ingress to route `app.example.com` to
 Add the public hostname to `DJANGO_ALLOWED_HOSTS`; HTTPS origins used for unsafe
 requests must also be in `DJANGO_CSRF_TRUSTED_ORIGINS`. The loopback binding is
 the trust boundary, so do not republish the origin port on a public interface.
-The smoke target supplies synthetic routing headers and does not require or
+In host ingress mode, `verify-ephemeral` supplies synthetic routing headers and does not require or
 prescribe a particular ingress product.
 
 The React/Vite profile's application Nginx renders

@@ -296,9 +296,10 @@ wait:
 wait-dev: wait ## Wait for development health
 wait-prod: wait ## Wait for production health
 
-.PHONY: smoke verify-prod
-verify-prod: smoke ## Check production health, static delivery, and homepage over HTTPS
-smoke: wait ## Check application health, static delivery, and homepage
+.PHONY: .verify-http verify-dev verify-prod
+verify-dev: .verify-http ## Check development health, static delivery, and homepage
+verify-prod: .verify-http ## Check production health, static delivery, and homepage over HTTPS
+.verify-http: wait
 	$(CURL_CMD) "$(URL_ROOT)/api/healthz" >/dev/null
 	$(CURL_CMD) "$(URL_ROOT)/static/smoketest.txt" >/dev/null
 	$(CURL_CMD) "$(URL_ROOT)/" | grep -qi '$(SMOKE_HOME_PATTERN)'
@@ -340,7 +341,7 @@ EPHEMERAL_CURL = curl -fsS --cacert "$(EPHEMERAL_CERTS_PATH)/server.crt" -H 'Hos
 verify-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
 verify-ephemeral: URL_ROOT = $(EPHEMERAL_URL_ROOT)
 verify-ephemeral: CURL_CMD = $(EPHEMERAL_CURL_CMD)
-verify-ephemeral: smoke ## Verify the running ephemeral release in its selected ingress mode
+verify-ephemeral: .verify-http ## Verify the running ephemeral release in its selected ingress mode
 
 ifeq ($(HOST_INGRESS),1)
 EPHEMERAL_URL_ROOT = http://127.0.0.1:$(EPHEMERAL_HTTP_PORT)

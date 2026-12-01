@@ -50,7 +50,7 @@ def test_server_rendered_make_contract_and_quality_gates() -> None:
         "up-prod",
         "verify-prod",
         "down-prod",
-        "smoke",
+        "verify-dev",
     ):
         assert f"\n{target}:" in makefile
     check = _make("--dry-run", "check").stdout

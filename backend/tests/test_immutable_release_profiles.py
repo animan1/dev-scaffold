@@ -191,17 +191,17 @@ def test_release_configuration_resolves_production_project_and_volumes(
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 def test_shared_lifecycle_commands_select_each_requested_environment(profile: str) -> None:
-    default_dev = _make(profile, "--dry-run", "smoke")
+    default_dev = _make(profile, "--dry-run", "verify-dev")
     assert "http://127.0.0.1:8080/api/healthz" in default_dev
     assert "http://localhost" not in default_dev
     if profile == "server-rendered-django":
         assert "Host: 127.0.0.1" in default_dev
         assert "Host: localhost" not in default_dev
-    dev = _make(profile, "--dry-run", "smoke", "DEV_URL_ROOT=http://dev.example")
+    dev = _make(profile, "--dry-run", "verify-dev", "DEV_URL_ROOT=http://dev.example")
     assert "http://dev.example/api/healthz" in dev
     assert "http://dev.example/static/smoketest.txt" in dev
     custom_port = _make(
-        profile, "--dry-run", "smoke", "DEV_HTTP_PORT=18123", "APP_HOST=dev.example"
+        profile, "--dry-run", "verify-dev", "DEV_HTTP_PORT=18123", "APP_HOST=dev.example"
     )
     assert "http://127.0.0.1:18123/api/healthz" in custom_port
     assert "Host: dev.example" in custom_port
@@ -297,16 +297,16 @@ def test_restart_aborts_before_startup_when_teardown_fails(profile: str) -> None
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-@pytest.mark.parametrize("target", ["smoke", "verify-prod"])
+@pytest.mark.parametrize("target", ["verify-dev", "verify-prod"])
 @pytest.mark.parametrize("missing_static", [False, True])
 def test_smoke_requires_static_delivery_in_both_profiles(
     profile: str, target: str, missing_static: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     curl = tmp_path / "curl"
     log = tmp_path / "requests"
-    scheme = "http" if target == "smoke" else "https"
+    scheme = "http" if target == "verify-dev" else "https"
     url_root = f"{scheme}://smoke.test"
-    url_variable = "DEV_URL_ROOT" if target == "smoke" else "PROD_HTTPS_URL"
+    url_variable = "DEV_URL_ROOT" if target == "verify-dev" else "PROD_HTTPS_URL"
     curl.write_text(
         "#!/bin/sh\n"
         "for url; do :; done\n"
