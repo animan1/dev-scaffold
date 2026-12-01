@@ -10,8 +10,6 @@ DEPENDENCY_IMAGE_FILES := backend/Dockerfile deploy/nginx/Dockerfile \
 	deploy/docker-compose.dev.yml deploy/docker-compose.prod.yml
 MONITORING ?= 0
 MONITORING_COMPOSE_FILE := deploy/docker-compose.external-monitoring.yml
-EPHEMERAL_HTTP_PORT ?= $(RELEASE_HTTP_PORT)
-EPHEMERAL_HTTPS_PORT ?= 18443
 RELEASE_COMPOSE_FILES := -f deploy/docker-compose.prod.yml -f deploy/docker-compose.release.yml
 PROD_COMPOSE_FILES := $(RELEASE_COMPOSE_FILES)
 EPHEMERAL_COMPOSE_FILES = $(RELEASE_COMPOSE_FILES) \
