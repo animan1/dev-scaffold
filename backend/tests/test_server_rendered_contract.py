@@ -53,15 +53,16 @@ def test_server_rendered_make_contract_and_quality_gates() -> None:
         "smoke",
     ):
         assert f"\n{target}:" in makefile
-    for gate in (
-        "format-check",
-        "lint",
-        "typecheck",
-        "coverage",
-        "migrations-check",
-        "django-check",
+    check = _make("--dry-run", "check").stdout
+    for command in (
+        "ruff format",
+        "be.lint-in-container",
+        "be.typecheck-in-container",
+        "coverage-in-container",
+        "makemigrations --check --dry-run",
+        "app.manage check --deploy",
     ):
-        assert f"$(MAKE) {gate}" in makefile
+        assert command in check
 
 
 def test_server_rendered_teardown_is_safe_and_reset_is_guarded() -> None:
