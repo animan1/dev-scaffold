@@ -15,6 +15,8 @@ EPHEMERAL_COMPOSE_FILES = $(PROD_COMPOSE_FILES)
 RELEASE_BACKEND_CONTEXT := .
 RELEASE_BACKEND_DOCKERFILE := profiles/server-rendered-django/backend.Dockerfile
 RELEASE_WEB_DOCKERFILE := profiles/server-rendered-django/release-nginx.Dockerfile
+DEPENDENCY_IMAGE_FILES := $(RELEASE_BACKEND_DOCKERFILE) $(RELEASE_WEB_DOCKERFILE) \
+	$(DEV_COMPOSE_FILE) $(RELEASE_COMPOSE_FILE) profiles/server-rendered-django/standalone.compose.yml
 RELEASE_BACKEND_USER := app
 RELEASE_WEB_USER := nginx
 
