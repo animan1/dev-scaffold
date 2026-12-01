@@ -55,6 +55,8 @@ configuration and volumes when planning any later namespace migration.
 `make setup` prepares the selected profile's Docker development dependencies from
 committed lockfiles without starting the application or installing Git hooks.
 Git hooks remain an explicit `make hooks` operation.
+On a clean checkout, a successful `make check` records source validation under
+`.local/checks/<profile>/<revision>.json`.
 
 ```bash
 make setup     # prepare dependencies without starting services

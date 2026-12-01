@@ -202,12 +202,8 @@ coverage-in-container:
 
 .PHONY: check django-check
 check: ## Run source quality gates through the development toolchain
-	$(MAKE) format-check
-	$(MAKE) lint
-	$(MAKE) typecheck
-	$(MAKE) coverage
-	$(MAKE) migrations-check
-	$(MAKE) django-check
+	+@python3 "$(SCAFFOLD_ROOT)scripts/record_source_check.py" "$(SCAFFOLD_PROFILE)" "$(DIFF_BASE)" "$(MAKE)" \
+		format-check lint typecheck coverage migrations-check django-check
 
 django-check: ## Run Django's production deployment checks
 	$(COMPOSE_DEV) run --rm --no-deps \
