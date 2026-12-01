@@ -400,7 +400,8 @@ verify-monitoring-config: prepare-ephemeral ## Validate the optional monitoring 
 	$(COMPOSE_EPHEMERAL) $(if $(MONITORING_COMPOSE_FILE),-f $(MONITORING_COMPOSE_FILE)) --profile monitoring config --quiet
 
 .PHONY: integration-test-ephemeral
-integration-test-ephemeral: ## Check file delivery with the ephemeral application stopped
+integration-test-ephemeral: ## Check database writes and file delivery in the ephemeral release
+	$(COMPOSE_EPHEMERAL) exec -T $(APPLICATION_SERVICE) python -m app.manage test_deployment
 	@set -eo pipefail; \
 		$(COMPOSE_EPHEMERAL) stop $(APPLICATION_SERVICE); \
 		trap '$(COMPOSE_EPHEMERAL) start $(APPLICATION_SERVICE)' EXIT; \
