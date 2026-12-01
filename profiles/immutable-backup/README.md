@@ -27,8 +27,8 @@ Leave `SCAFFOLD_BACKUP_PROFILE` as `none` when the project does not use the
 profile. Set `CI_BACKUP_PROFILES` to an empty value when a derived repository
 does not need scaffold CI to exercise the catalog entry.
 
-Bare `make prepare-prod` prepares backup inputs and host storage. `make up-prod`
-also builds the backup image, initializes its status storage, and starts the
+Bare `make prepare-prod` prepares backup inputs and host storage. `make build`
+builds the backup image. `make up-prod` initializes its status storage and starts the
 scheduled worker after the database is healthy. Its first cycle takes a backup
 and verifies a restore; subsequent cycles use the configured intervals.
 Working storage uses the persistent Compose `backup_working` volume at `/backups`;

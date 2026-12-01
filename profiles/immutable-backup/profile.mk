@@ -44,8 +44,6 @@ else
 $(error The immutable-backup profile needs a production Compose contract for SCAFFOLD_PROFILE=$(SCAFFOLD_PROFILE))
 endif
 
-up-prod up-ephemeral: build-backup-image
-
 BACKUP_COMPOSE_CONTRACT = COMPOSE_PROJECT_NAME=$(BACKUP_COMPOSE_CONTRACT_PROJECT) \
 	PROD_ENV_FILE=$(BACKUP_COMPOSE_CONTRACT_ENV_FILE) \
 	BACKUP_LOCAL_PATH=$(BACKUP_EXERCISE_ROOT)/repository \
@@ -81,13 +79,15 @@ backup-images-digests: backup-images-pull ## Print candidate immutable backup co
 	docker image inspect $(BACKUP_POSTGRES_SOURCE) $(BACKUP_RESTIC_SOURCE) \
 		$(BACKUP_RCLONE_SOURCE) --format '{{index .RepoDigests 0}}'
 
-.PHONY: build-backup-image
-build-backup-image: ## Build the profile-owned backup tool image from immutable inputs
-	docker build -f $(BACKUP_DOCKERFILE) \
+BACKUP_BUILD_COMMAND = docker build -f $(if $(1),$(1)/)$(BACKUP_DOCKERFILE) \
 		--build-arg POSTGRES_IMAGE=$(BACKUP_POSTGRES_IMAGE) \
 		--build-arg RESTIC_IMAGE=$(BACKUP_RESTIC_IMAGE) \
 		--build-arg RCLONE_IMAGE=$(BACKUP_RCLONE_IMAGE) \
-		-t $(BACKUP_IMAGE) .
+		$(if $(RELEASE_PLATFORM),--platform $(RELEASE_PLATFORM)) -t $(BACKUP_IMAGE) $(or $(1),.)
+
+.PHONY: build-backup-image
+build-backup-image: ## Build the profile-owned backup tool image from immutable inputs
+	$(BACKUP_BUILD_COMMAND)
 
 .PHONY: verify-backup-image
 verify-backup-image: build-backup-image ## Verify the exact backup image tool and user contract

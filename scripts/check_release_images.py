@@ -1,15 +1,18 @@
 """Verify the application images in the recorded release without pulling them."""
 
 import argparse
+import json
+import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 from record_local_release import inspect_image
 from release_bundle import Rejected, manifest_values
 
 
-def check(options):
+def recorded_images(options):
     values = manifest_values(options.manifest)
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     if values.get("RELEASE_REVISION") != revision:
@@ -22,13 +25,18 @@ def check(options):
         if not re.fullmatch(r"(?:[a-zA-Z0-9_./:-]+@)?sha256:[0-9a-f]{64}", reference):
             raise ValueError(f"{role} image must have a pinned ID or digest")
         images[role] = reference
+    return revision, images
 
-    platform = (
-        options.platform
-        or subprocess.check_output(
-            ["docker", "version", "--format", "{{.Server.Os}}/{{.Server.Arch}}"], text=True
-        ).strip()
-    )
+
+def engine_platform():
+    return subprocess.check_output(
+        ["docker", "version", "--format", "{{.Server.Os}}/{{.Server.Arch}}"], text=True
+    ).strip()
+
+
+def check(options):
+    revision, images = recorded_images(options)
+    platform = options.platform or engine_platform()
     image_ids = {}
     for role, reference in images.items():
         image_id = inspect_image(
@@ -59,6 +67,30 @@ def check(options):
     print(f"Verified recorded application images for {revision} on {platform}")
 
 
+def check_deployment(options):
+    _, images = recorded_images(options)
+    services = json.load(sys.stdin)["services"]
+    backend, web = options.deployment_services
+    for role, service in (("backend", backend), ("web", web)):
+        if services.get(service, {}).get("image") != images[role]:
+            raise ValueError(f"{service} must use its recorded release image")
+    default_platform = os.environ.get("DOCKER_DEFAULT_PLATFORM") or engine_platform()
+    for name, service in services.items():
+        reference = service.get("image")
+        if not reference:
+            raise ValueError(f"{name} must have a local runtime image")
+        expected = service.get("platform") or default_platform
+        try:
+            actual = subprocess.check_output(
+                ["docker", "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", reference],
+                text=True,
+            ).strip()
+        except subprocess.CalledProcessError:
+            raise ValueError(f"load the runtime image for {name} before running up-prod") from None
+        if actual != expected:
+            raise ValueError(f"{name} image architecture is {actual}, expected {expected}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, required=True)
@@ -66,8 +98,13 @@ def main():
     parser.add_argument("--platform")
     parser.add_argument("--backend-user")
     parser.add_argument("--web-user")
+    parser.add_argument("--deployment-services", nargs=2, metavar=("BACKEND", "WEB"))
+    options = parser.parse_args()
     try:
-        check(parser.parse_args())
+        if options.deployment_services:
+            check_deployment(options)
+        else:
+            check(options)
     except (OSError, Rejected, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Image check failed: {error}\n")
 

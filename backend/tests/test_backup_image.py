@@ -106,7 +106,7 @@ def test_backup_profile_is_selected_and_verified_independently() -> None:
     assert "SCAFFOLD_BACKUP_PROFILE=immutable-backup verify-backup-image" in workflow
 
 
-def test_default_production_start_prepares_and_builds_backups_for_both_applications() -> None:
+def test_default_production_start_uses_prebuilt_backups_for_both_applications() -> None:
     root = _repository_root()
     compose = (root / "profiles/immutable-backup/compose.yml").read_text()
     assert 'profiles: ["backup-init"]' not in compose
@@ -116,8 +116,11 @@ def test_default_production_start_prepares_and_builds_backups_for_both_applicati
     assert "/config/rclone" not in compose
     for profile in ("react-vite", "server-rendered-django"):
         startup = _make(f"SCAFFOLD_PROFILE={profile}", "up-prod")
+        build = _make(f"SCAFFOLD_PROFILE={profile}", "build", "RELEASE_PLATFORM=linux/arm64")
         assert "scripts/validate_prod_config.py" in startup
-        assert "profiles/immutable-backup/Dockerfile" in startup
+        assert "profiles/immutable-backup/Dockerfile" not in startup
+        assert 'docker build -f "$context"/profiles/immutable-backup/Dockerfile' in build
+        assert "--platform linux/arm64 -t" in build
         assert "profiles/immutable-backup/compose.yml" in startup
         if profile == "server-rendered-django":
             assert "ephemeral-ingress" not in startup
