@@ -54,7 +54,10 @@ def test_hooks_installs_only_for_the_selected_worktree(
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     monkeypatch.setenv("HOOK_LOG", str(log))
     result = subprocess.run(
-        ["git", "commit", "--allow-empty", "-qm", "reject"], cwd=linked, capture_output=True
+        ["git", "commit", "--allow-empty", "-qm", "reject"],
+        cwd=linked,
+        capture_output=True,
+        text=True,
     )
     assert result.returncode != 0
     assert log.read_text().splitlines() == [str(linked), "--no-print-directory check"]
