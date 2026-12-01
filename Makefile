@@ -140,8 +140,8 @@ be.precommit:
 		--config "$(PRECOMMIT_CONFIG)" --all-files
 
 .PHONY: hooks preflight clean
-hooks: ## Install pre-commit hooks
-	cd backend && uv run pre-commit install
+hooks: ## Install the pre-commit check for this Git worktree
+	python3 "$(SCAFFOLD_ROOT)scripts/install_worktree_hooks.py"
 
 preflight: format lint typecheck coverage precommit ## Format, lint, typecheck, check coverage, and run pre-commit
 	@echo "✅ Preflight complete."
