@@ -193,10 +193,10 @@ def test_ci_cleans_up_release_validation_and_reports_failure(
     if failure not in ("check", "image-check"):
         expected.append("up-ephemeral")
         if failure != "up-ephemeral":
-            expected.append("verify-ephemeral")
-            if failure != "verify-ephemeral":
-                expected.append("integration-test-ephemeral")
-                if failure != "integration-test-ephemeral":
+            expected.append("integration-test-ephemeral")
+            if failure != "integration-test-ephemeral":
+                expected.append("verify-ephemeral")
+                if failure != "verify-ephemeral":
                     expected.extend(["down-ephemeral", "up-ephemeral", "verify-ephemeral"])
         expected.append("rm-ephemeral")
     assert log.read_text().splitlines() == expected

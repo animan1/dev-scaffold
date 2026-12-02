@@ -19,8 +19,3 @@ RELEASE_BACKEND_USER := app
 RELEASE_WEB_USER := nginx
 
 EPHEMERAL_MEDIA_SMOKE := /media/release-smoketest.txt
-integration-test-ephemeral: seed-ephemeral-media
-.PHONY: seed-ephemeral-media
-seed-ephemeral-media:
-	$(COMPOSE_EPHEMERAL) exec -T $(APPLICATION_SERVICE) \
-		sh -c "printf 'MEDIA_OK\\n' > $(EPHEMERAL_MEDIA_SMOKE)"
