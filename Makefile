@@ -19,6 +19,7 @@ UV_IMAGE ?= ghcr.io/astral-sh/uv:0.8.17-python3.12-bookworm-slim@sha256:c6fad5e0
 SCAFFOLD_BACKUP_PROFILE ?= immutable-backup
 CI_BACKUP_PROFILES ?= immutable-backup
 PROD_ENV_FILE ?= deploy/.env.prod
+DEPLOYMENT_STATE_DIR ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/dev-scaffold
 COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) \
 	PROD_ENV_FILE=$(abspath $(PROD_ENV_FILE)) docker compose --project-directory $(COMPOSE_PROJECT_DIR) \
 	$(PROD_COMPOSE_FILES) $(PROD_COMPOSE_PROFILES) --env-file $(PROD_ENV_FILE)
@@ -490,6 +491,8 @@ prepare-prod: ## Prepare and validate private production inputs without starting
 			openssl x509 -in deploy/nginx/certs/server.crt -noout -checkend 0 >/dev/null || \
 			{ echo 'Install valid production TLS inputs, or use LOCAL_TLS=1 for the laptop dummy'; exit 1; }; \
 	fi
+	@umask 077; python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" \
+		--deployment-state "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)"
 
 .PHONY: migrations migrations-check migrate superuser shell
 migrations: ## Create migrations for intentional model changes
