@@ -176,6 +176,9 @@ initialize-release: ## Initialize the database and static volume with the record
 .PHONY: deploy-release rollback-release
 deploy-release: initialize-release ## Deploy the recorded images through normal production initialization
 	$(COMPOSE_PROD) up -d --no-build$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS))
+	$(if $(filter 1,$(RECORD_PROD_DEPLOYMENT)),@python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" \
+		"$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --record "$(RELEASE_FILE)" \
+		--compose-project "$(PROD_COMPOSE_PROJECT)")
 
 rollback-release: deploy-release ## Deploy a previously recorded release manifest
 
@@ -459,7 +462,11 @@ up-prod: prepare-prod ## Deploy the recorded production release from local image
 	@set -o pipefail; $(COMPOSE_PROD) config --format json | \
 		python3 "$(SCAFFOLD_ROOT)scripts/check_release_images.py" --manifest "$(RELEASE_FILE)" \
 		--profile "$(SCAFFOLD_PROFILE)" --deployment-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)"
-	$(MAKE) deploy-release RELEASE_PULL=true 'RELEASE_START_FLAGS=--pull never'
+	$(MAKE) deploy-release RELEASE_PULL=true 'RELEASE_START_FLAGS=--pull never' RECORD_PROD_DEPLOYMENT=1
+
+.PHONY: history-prod
+history-prod: ## List recorded production deployments
+	@python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)"
 
 .PHONY: prepare-prod
 prepare-prod: ## Prepare and validate private production inputs without starting services

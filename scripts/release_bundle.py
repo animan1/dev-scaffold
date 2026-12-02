@@ -271,6 +271,7 @@ def inputs(path):
                 "COMPOSE_PROD",
                 "RELEASE_PULL",
                 "RELEASE_START_FLAGS",
+                "RECORD_PROD_DEPLOYMENT",
                 "SHELL",
                 "MAKE",
                 "MAKEFLAGS",
