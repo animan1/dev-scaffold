@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
+
+import pytest
 
 
 def _repository_root() -> Path:
@@ -69,6 +72,7 @@ fi
         "restic": """#!/bin/sh
 case "$1" in
   cat) exit 0 ;;
+  backup) printf '%s\\n' '{"message_type":"summary","snapshot_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}' ;;
   dump) printf 'fake custom dump' ;;
   *) exit 0 ;;
 esac
@@ -114,27 +118,37 @@ def test_backup_is_custom_format_and_validated_before_success() -> None:
     )
 
 
-def test_copy_failure_is_not_hidden_by_the_scheduled_conditional(tmp_path: Path) -> None:
+@pytest.mark.parametrize("copy_status", [0, 23])
+def test_backup_reports_exact_snapshot_only_after_copy(tmp_path: Path, copy_status: int) -> None:
     fake_bin = tmp_path / "bin"
     _fake_backup_commands(fake_bin)
     dump = fake_bin / "pg_dump"
     dump.write_text("#!/bin/sh\nexit 0\n")
     dump.chmod(0o755)
+    if not shutil.which("jq"):
+        jq = fake_bin / "jq"
+        jq.write_text(
+            "#!/usr/bin/env python\n"
+            "import json, sys\n"
+            "print(json.loads(list(sys.stdin)[-1])['snapshot_id'])\n"
+        )
+        jq.chmod(0o755)
     script = _script().split('case "${1:-watch}" in', 1)[0]
     script += """
 initialize_repository() { return 0; }
-copy_repository() { return 23; }
-record_latest_snapshot() { touch "${BACKUP_STATUS_DIR}/unexpected-success"; }
-if backup_once; then exit 99; else test "$?" = 23; fi
-test ! -e "${BACKUP_STATUS_DIR}/unexpected-success"
+copy_repository() { return "$COPY_STATUS"; }
+record_latest_snapshot() { :; }
+if backup_once; then exit 0; else exit "$?"; fi
 """
     result = subprocess.run(
         ["bash", "-c", script],
-        env=_verification_environment(fake_bin, tmp_path),
+        env=_verification_environment(fake_bin, tmp_path) | {"COPY_STATUS": str(copy_status)},
         capture_output=True,
         text=True,
     )
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == copy_status, result.stderr
+    expected = f"BACKUP_SNAPSHOT_ID={'a' * 64}\n" if copy_status == 0 else ""
+    assert result.stdout == expected
 
 
 def test_verification_uses_and_removes_an_isolated_database() -> None:

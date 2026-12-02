@@ -85,7 +85,8 @@ Infra consumes only the publication directory's native files, excluding Restic's
 runtime `locks/` directory, and owns transfer timing/coordination. No host-installed
 Restic, transport credentials in the container, or additional completion protocol
 is required. `make backup-prod` waits for the complete containerized backup/copy
-cycle; the scheduled worker performs the same cycle. Copy failure fails that
+cycle and prints `BACKUP_SNAPSHOT_ID=<full working-repository ID>` on success.
+The scheduled worker performs the same cycle. Copy failure fails that
 cycle. Publication snapshot IDs can differ from source IDs; after retrieval,
 select IDs from the retrieved repository with the normal snapshot/restore tools.
 Map only `BACKUP_PUBLICATION_PATH` into host transport; keep any legacy working
