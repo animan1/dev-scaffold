@@ -28,7 +28,9 @@ This command uses scaffold templates and tenant extensions for private inputs:
 project identity, ports/ingress, application/database secrets, and backup
 storage/keys when enabled. Supply required external credentials and ingress
 inputs, then rerun preparation to validate them. Production also needs durable
-`DEPLOYMENT_STATE_DIR` storage. Recovery uses the original identity and secrets.
+`DEPLOYMENT_STATE_DIR` storage. Set this host path in the environment or on the
+Make command line to override the default (`$XDG_STATE_HOME/dev-scaffold` or
+`~/.local/state/dev-scaffold`). Recovery uses the original identity and secrets.
 
 Continue with workflow 1 for development, workflow 2 for a local production
 build, workflow 3 for a published release, or workflow 6 for recovery. These

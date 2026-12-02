@@ -458,10 +458,37 @@ def prepare_backup_paths(config):
         ) from None
 
 
+def prepare_deployment_state(directory, project):
+    base = Path(directory)
+    if not base.is_absolute() or base.resolve().is_relative_to(Path.cwd().resolve()):
+        raise ConfigurationError(
+            "DEPLOYMENT_STATE_DIR must be absolute and outside the checkout"
+        )
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project):
+        raise ConfigurationError("Deployment state needs a valid Compose project name")
+    project_dir = base.resolve() / project
+    state = project_dir / "prod"
+    try:
+        if project_dir.is_symlink() or state.is_symlink():
+            raise ConfigurationError("Deployment state project and environment must be directories")
+        state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info = state.stat()
+        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise ConfigurationError(
+                "Deployment state directory must be owned by this user with mode 700"
+            )
+    except OSError:
+        raise ConfigurationError("Unable to prepare the deployment state directory") from None
+    print(f"Production deployment state directory ready: {state}")
+
+
 if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["--backup-path"]:
             prepare_backup_path()
+            sys.exit(0)
+        if sys.argv[1:2] == ["--deployment-state"]:
+            prepare_deployment_state(*sys.argv[2:])
             sys.exit(0)
         config = json.load(sys.stdin)
         if sys.argv[1:2] == ["--host-ingress"]:

@@ -15,6 +15,14 @@ from pathlib import Path
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def isolate_deployment_state(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("DEPLOYMENT_STATE_DIR", raising=False)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path_factory.mktemp("deployment-state")))
+
+
 def _repo_root() -> Path:
     candidates = (
         Path(os.environ.get("REPO_DIR", "")),
@@ -211,6 +219,10 @@ def test_local_tls_preparation_requires_opt_in_and_covers_browser_hosts(
     assert rejected.returncode != 0
     assert not (tmp_path / "deploy/nginx/certs/server.key").exists()
     subprocess.run([*command, "LOCAL_TLS=1"], cwd=tmp_path, capture_output=True, check=True)
+    state = Path(os.environ["XDG_STATE_HOME"]) / "dev-scaffold" / tmp_path.name / "prod"
+    assert state.is_dir()
+    assert state.stat().st_mode & 0o777 == 0o700
+    (state / "existing-record").write_text("preserve")
     certificate = tmp_path / "deploy/nginx/certs/server.crt"
     inspected = subprocess.run(
         [
@@ -232,6 +244,17 @@ def test_local_tls_preparation_requires_opt_in_and_covers_browser_hosts(
     assert "IP Address:127.0.0.1" in inspected.stdout
     assert "DNS:tenant.example" in inspected.stdout
     subprocess.run(command, cwd=tmp_path, capture_output=True, check=True)
+    assert (state / "existing-record").read_text() == "preserve"
+    invalid_state = tmp_path / "state"
+    rejected = subprocess.run(
+        [*command, f"DEPLOYMENT_STATE_DIR={invalid_state}"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert rejected.returncode != 0
+    assert "DEPLOYMENT_STATE_DIR must be absolute and outside the checkout" in rejected.stderr
+    assert not invalid_state.exists()
     assert private_env.read_text() == existing
     assert private_env.stat().st_mode & 0o077 == 0
     assert (tmp_path / "deploy/nginx/certs/server.key").stat().st_mode & 0o077 == 0
