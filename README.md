@@ -90,8 +90,8 @@ ingress is configured; otherwise the next startup changes the exposed ports.
 ```bash
 make prepare-prod HOST_INGRESS=0 LOCAL_TLS=1
 make build     # build once and record this commit's images
-HOST_INGRESS=0 make up-ephemeral EPHEMERAL_HTTP_PORT=18082 EPHEMERAL_HTTPS_PORT=18445
-HOST_INGRESS=0 make rm-ephemeral EPHEMERAL_HTTP_PORT=18082 EPHEMERAL_HTTPS_PORT=18445
+HOST_INGRESS=0 make up-ephemeral
+HOST_INGRESS=0 make rm-ephemeral
 HOST_INGRESS=0 make up-prod     # start from the recorded images already on this host
 HOST_INGRESS=0 make verify-prod                # verify TLS, health, static, and homepage
 make down-prod HOST_INGRESS=0   # stop stack
@@ -101,7 +101,7 @@ For server-rendered Django, Compose provides the TLS proxy in this mode.
 By default, `http://127.0.0.1:18080` redirects to `https://127.0.0.1:18443`.
 `verify-prod` verifies the certificate using `deploy/nginx/certs/server.crt`.
 The ephemeral release checks use the same proxy with disposable TLS inputs
-and separate loopback ports.
+and separate loopback ports (HTTP 18082 and HTTPS 18445 by default).
 
 ### Immutable releases
 

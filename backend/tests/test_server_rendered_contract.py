@@ -142,8 +142,8 @@ def test_server_rendered_ephemeral_uses_local_tls_ingress() -> None:
     assert "proxy_set_header Host $http_host" in ingress
     assert "proxy_set_header Host $http_host" in web
     assert "proxy_set_header X-Forwarded-Proto https" in ingress
-    assert "http://127.0.0.1:18081/" in smoke
-    assert "https://127.0.0.1:18444/" in smoke
+    assert "http://127.0.0.1:18082/" in smoke
+    assert "https://127.0.0.1:18445/" in smoke
     assert "/admin/login/\\?next=/admin/" in smoke
     assert "set-cookie: csrftoken=.*; secure" in smoke
     custom = _make(
@@ -205,8 +205,8 @@ def test_server_rendered_ephemeral_wrapper_selects_the_profile() -> None:
         capture_output=True,
         text=True,
     ).stdout
-    assert "http://127.0.0.1:18081/" in smoke
-    assert "https://127.0.0.1:18444/" in smoke
+    assert "http://127.0.0.1:18082/" in smoke
+    assert "https://127.0.0.1:18445/" in smoke
 
 
 def test_server_rendered_dependency_lock_selects_its_python_project() -> None:

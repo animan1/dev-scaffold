@@ -61,6 +61,8 @@ profiles:
 		--backups $(CI_BACKUP_PROFILES)
 
 EPHEMERAL_ENV_FILE ?= $(CURDIR)/.tmp/ephemeral.env
+EPHEMERAL_HTTP_PORT ?= 18082
+EPHEMERAL_HTTPS_PORT ?= 18445
 UV_RUN = uv run --project $(CONTAINER_PYTHON_PROJECT_DIR)
 PRECOMMIT_CONFIG := .pre-commit-config.yaml
 GIT_COMMON_DIR ?= $(shell git rev-parse --path-format=absolute --git-common-dir)
