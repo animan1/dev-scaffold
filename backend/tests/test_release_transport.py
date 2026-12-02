@@ -199,7 +199,9 @@ def test_normal_release_keeps_native_build_and_pull_behavior(profile: str) -> No
     assert output.index("pull ") < output.index("up -d")
 
 
-@pytest.mark.parametrize("failure", ["", "revision", "override", "missing", "architecture"])
+@pytest.mark.parametrize(
+    "failure", ["", "revision", "override", "runtime-revision", "missing", "architecture"]
+)
 def test_up_prod_checks_local_images_before_starting_services(
     failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -240,7 +242,12 @@ def test_up_prod_checks_local_images_before_starting_services(
             {
                 "services": {
                     "backend": {
-                        "image": "test/backend:latest" if failure == "override" else backend
+                        "image": "test/backend:latest" if failure == "override" else backend,
+                        "environment": {
+                            "RELEASE_REVISION": "local"
+                            if failure == "runtime-revision"
+                            else revision
+                        },
                     },
                     "nginx": {"image": web},
                     "db": {"image": "test/db:16"},
@@ -267,6 +274,8 @@ def test_up_prod_checks_local_images_before_starting_services(
     assert "\nbuild " not in calls
     assert " pull backend " not in calls
     if failure:
+        if failure == "runtime-revision":
+            assert "backend must report the recorded release revision" in result.stderr
         assert " up -d" not in calls
         assert " run --rm" not in calls
     else:
