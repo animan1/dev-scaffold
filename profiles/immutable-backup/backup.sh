@@ -142,18 +142,23 @@ copy_repository() (
 backup_once() {
   initialize_repository || return
 
-  pg_dump \
-    --host "${PGHOST}" \
-    --username "${POSTGRES_USER}" \
-    --format custom \
-    --no-owner \
-    --no-privileges \
-    "${POSTGRES_DB}" \
-    | restic backup \
+  local snapshot_id
+  snapshot_id="$(
+    pg_dump \
+      --host "${PGHOST}" \
+      --username "${POSTGRES_USER}" \
+      --format custom \
+      --no-owner \
+      --no-privileges \
+      "${POSTGRES_DB}" \
+      | restic backup \
+        --json --quiet \
         --stdin \
         --stdin-filename "${BACKUP_FILENAME}" \
         --host "${BACKUP_HOST}" \
-        --tag "${BACKUP_TAG}" || return
+        --tag "${BACKUP_TAG}" \
+      | jq -ser 'last | select(.message_type == "summary") | .snapshot_id | strings | select(test("^[0-9a-f]{64}$"))'
+  )" || return
 
   restic forget \
     --host "${BACKUP_HOST}" \
@@ -164,7 +169,8 @@ backup_once() {
     --prune || return
   restic check || return
   copy_repository || return
-  record_latest_snapshot
+  record_latest_snapshot || return
+  printf 'BACKUP_SNAPSHOT_ID=%s\n' "${snapshot_id}"
 }
 
 create_verification_database() {
