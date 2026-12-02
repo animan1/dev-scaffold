@@ -194,7 +194,7 @@ def test_build_checks_revision_and_uses_committed_context(
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 def test_normal_release_keeps_native_build_and_pull_behavior(profile: str) -> None:
     assert "--platform" not in dry_run(profile, "build", "RELEASE_PLATFORM=")
-    output = dry_run(profile, "deploy-release")
+    output = dry_run(profile, "deploy-release", "COMPOSE=$(COMPOSE_PROD)")
     assert "pull " in output
     assert output.index("pull ") < output.index("up -d")
 
@@ -305,15 +305,19 @@ def test_up_prod_checks_local_images_before_starting_services(
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 def test_installer_can_reuse_migrations_with_an_explicit_no_pull_command(profile: str) -> None:
-    output = dry_run(
-        profile, "deploy-release", "RELEASE_PULL=true", "COMPOSE_PROD=validated-compose"
-    )
+    output = dry_run(profile, "deploy-release", "RELEASE_PULL=true", "COMPOSE=validated-compose")
     assert "pull " not in output
     assert "validated-compose" in output
     assert "python -m app.manage migrate" in output
     assert "python -m app.manage collectstatic" in output
     assert output.count(" up -d --no-build\n") == 1
     assert "--force-recreate" not in output
+
+
+def test_shared_deploy_requires_an_explicit_compose_command() -> None:
+    result = subprocess.run(["make", "deploy-release"], cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "Set COMPOSE to the intended release Compose command" in result.stderr
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
