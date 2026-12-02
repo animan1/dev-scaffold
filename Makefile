@@ -122,8 +122,8 @@ ci-ephemeral: ## Check source and exercise the recorded release in disposable Co
 	$(MAKE) image-check
 	@trap 'status=$$?; $(MAKE) rm-ephemeral HOST_INGRESS=0 || { if [ "$$status" -eq 0 ]; then exit 1; fi; }; exit "$$status"' EXIT; \
 		$(MAKE) up-ephemeral HOST_INGRESS=0 && \
-		$(MAKE) verify-ephemeral HOST_INGRESS=0 && \
 		$(MAKE) integration-test-ephemeral HOST_INGRESS=0 && \
+		$(MAKE) verify-ephemeral HOST_INGRESS=0 && \
 		$(MAKE) down-ephemeral HOST_INGRESS=0 && \
 		$(MAKE) up-ephemeral HOST_INGRESS=1 && \
 		$(MAKE) verify-ephemeral HOST_INGRESS=1
@@ -349,9 +349,9 @@ EPHEMERAL_HTTPS_URL = https://127.0.0.1:$(EPHEMERAL_HTTPS_PORT)
 EPHEMERAL_CURL = curl -fsS --cacert "$(EPHEMERAL_CERTS_PATH)/server.crt" -H 'Host: $(HOST_INGRESS_HOST)'
 
 .PHONY: verify-ephemeral
-verify-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
-verify-ephemeral: URL_ROOT = $(EPHEMERAL_URL_ROOT)
-verify-ephemeral: CURL_CMD = $(EPHEMERAL_CURL_CMD)
+verify-ephemeral integration-test-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
+verify-ephemeral integration-test-ephemeral: URL_ROOT = $(EPHEMERAL_URL_ROOT)
+verify-ephemeral integration-test-ephemeral: CURL_CMD = $(EPHEMERAL_CURL_CMD)
 verify-ephemeral: .verify-http ## Verify the running ephemeral release in its selected ingress mode
 
 ifeq ($(HOST_INGRESS),1)
@@ -403,8 +403,10 @@ verify-monitoring-config: prepare-ephemeral ## Validate the optional monitoring 
 	$(COMPOSE_EPHEMERAL) $(if $(MONITORING_COMPOSE_FILE),-f $(MONITORING_COMPOSE_FILE)) --profile monitoring config --quiet
 
 .PHONY: integration-test-ephemeral
-integration-test-ephemeral: ## Check database writes and file delivery in the ephemeral release
+integration-test-ephemeral: wait ## Check database writes and file delivery in the ephemeral release
 	$(COMPOSE_EPHEMERAL) exec -T $(APPLICATION_SERVICE) python -m app.manage test_deployment
+	$(if $(EPHEMERAL_MEDIA_SMOKE),$(COMPOSE_EPHEMERAL) exec -T $(APPLICATION_SERVICE) \
+		sh -c "printf 'MEDIA_OK\\n' > $(EPHEMERAL_MEDIA_SMOKE)")
 	@set -eo pipefail; \
 		$(COMPOSE_EPHEMERAL) stop $(APPLICATION_SERVICE); \
 		trap '$(COMPOSE_EPHEMERAL) start $(APPLICATION_SERVICE)' EXIT; \
