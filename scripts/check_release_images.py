@@ -68,12 +68,14 @@ def check(options):
 
 
 def check_deployment(options):
-    _, images = recorded_images(options)
+    revision, images = recorded_images(options)
     services = json.load(sys.stdin)["services"]
     backend, web = options.deployment_services
     for role, service in (("backend", backend), ("web", web)):
         if services.get(service, {}).get("image") != images[role]:
             raise ValueError(f"{service} must use its recorded release image")
+    if services[backend].get("environment", {}).get("RELEASE_REVISION") != revision:
+        raise ValueError(f"{backend} must report the recorded release revision")
     default_platform = os.environ.get("DOCKER_DEFAULT_PLATFORM") or engine_platform()
     for name, service in services.items():
         reference = service.get("image")
