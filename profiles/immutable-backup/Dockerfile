@@ -7,7 +7,7 @@ FROM ${RCLONE_IMAGE} AS rclone
 FROM ${POSTGRES_IMAGE}
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends jq \
+    && apt-get install -y --no-install-recommends jq util-linux \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 scaffold-backup \
     && useradd --uid 10001 --gid scaffold-backup --create-home scaffold-backup \
