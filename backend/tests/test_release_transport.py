@@ -248,7 +248,7 @@ def test_up_prod_checks_local_images_before_starting_services(
         '    grep -q \'"outcome": "pending"\' "$ATTEMPT_RECORD_DIR"/*.json || exit 99\n'
         '    if [ "$FAILURE" = backup ]; then\n'
         '      grep -q \'"snapshot":\' "$ATTEMPT_RECORD_DIR"/*.json || exit 98\n'
-        '    fi\n'
+        "    fi\n"
         '    [ "$FAILURE" != migration ] ;;\n'
         "esac\n"
     )
