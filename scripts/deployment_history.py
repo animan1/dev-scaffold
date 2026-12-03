@@ -1,8 +1,10 @@
 """Record production startup attempts outside the checkout."""
 
 import argparse
+import fcntl
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -14,7 +16,43 @@ from release_bundle import Rejected, manifest_values
 from validate_prod_config import ConfigurationError, deployment_state_path
 
 
-def deploy(directory, manifest, compose_project, command):
+def previous_success(entries, project):
+    for path in sorted(entries.glob("*.json"), reverse=True):
+        entry = json.loads(path.read_text())
+        if entry["compose_project"] == project:
+            if entry["outcome"] == "succeeded":
+                return entry
+            if entry.get("deployment_started", True):
+                raise Rejected(
+                    "the previous deployment outcome leaves the database revision uncertain"
+                )
+    return None
+
+
+def take_snapshot(make):
+    result = subprocess.run(
+        [
+            make,
+            "-o",
+            "prepare-prod",
+            "backup-prod",
+            "BACKUP_BUILD=true",
+            "RELEASE_START_FLAGS=--pull never",
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    print(result.stdout, end="", flush=True)
+    if result.returncode:
+        raise Rejected("pre-migration backup failed")
+    snapshots = re.findall(r"^BACKUP_SNAPSHOT_ID=([0-9a-f]{64})$", result.stdout, re.MULTILINE)
+    if len(snapshots) != 1:
+        raise Rejected("pre-migration backup did not report one snapshot ID")
+    return snapshots[0]
+
+
+def deploy(directory, manifest, compose_project, command, backup):
     values = manifest_values(manifest)
     now = time.time_ns()
     entry = {
@@ -24,16 +62,23 @@ def deploy(directory, manifest, compose_project, command):
             "web": values["RELEASE_WEB_IMAGE"],
         },
         "compose_project": compose_project,
+        "deployment_started": False,
         "outcome": "pending",
         "recorded_at": datetime.fromtimestamp(now / 1_000_000_000).astimezone().isoformat(),
     }
     entries = directory / "deployments"
     entries.mkdir(mode=0o700, exist_ok=True)
+    previous = previous_success(entries, compose_project) if backup else None
     destination = entries / f"{now}-{uuid4().hex}.json"
     write_entry(destination, entry)
     try:
+        if previous and previous["revision"] != entry["revision"]:
+            entry["previous"] = {"revision": previous["revision"], "images": previous["images"]}
+            entry["snapshot"] = take_snapshot(command[0])
+        entry["deployment_started"] = True
+        write_entry(destination, entry)
         result = subprocess.run(command, check=False)
-    except OSError:
+    except (OSError, Rejected):
         entry["outcome"] = "failed"
         write_entry(destination, entry)
         raise
@@ -63,6 +108,7 @@ def main():
     parser.add_argument("project")
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--compose-project")
+    parser.add_argument("--backup", action="store_true")
     parser.add_argument("--deploy", nargs=argparse.REMAINDER)
     options = parser.parse_args()
     try:
@@ -70,7 +116,15 @@ def main():
         if options.deploy:
             if not (options.manifest and options.compose_project):
                 parser.error("--deploy requires --manifest and --compose-project")
-            return deploy(directory, options.manifest, options.compose_project, options.deploy)
+            with (directory / "deployment.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                return deploy(
+                    directory,
+                    options.manifest,
+                    options.compose_project,
+                    options.deploy,
+                    options.backup,
+                )
         else:
             for entry in sorted((directory / "deployments").glob("*.json")):
                 print(entry.read_text().rstrip())

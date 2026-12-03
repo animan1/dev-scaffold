@@ -56,7 +56,7 @@ BACKUP_COMPOSE_CONTRACT = COMPOSE_PROJECT_NAME=$(BACKUP_COMPOSE_CONTRACT_PROJECT
 	$(BACKUP_COMPOSE_CONTRACT_FILES) --env-file $(BACKUP_COMPOSE_CONTRACT_ENV_FILE) \
 	--profile monitoring
 
-BACKUP_RUN_PROD = $(COMPOSE_PROD) run --rm --no-deps $(BACKUP_SERVICE)
+BACKUP_RUN_PROD = $(COMPOSE_PROD) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) $(BACKUP_SERVICE)
 BACKUP_EXERCISE_COMPOSE = COMPOSE_PROJECT_NAME=$(BACKUP_EXERCISE_PROJECT) \
 	BACKUP_IMAGE=$(BACKUP_IMAGE) BACKUP_LOCAL_PATH=$(BACKUP_EXERCISE_ROOT)/repository \
 	BACKUP_PUBLICATION_PATH=$(BACKUP_EXERCISE_ROOT)/publication \
@@ -164,17 +164,16 @@ backup-image-versions: build-backup-image ## Print the exact tools installed in 
 
 .PHONY: backup-database-ready-prod
 backup-database-ready-prod:
-	$(COMPOSE_PROD) up -d --wait $(BACKUP_DATABASE_SERVICE)
+	$(COMPOSE_PROD) up -d --wait$(if $(RELEASE_START_FLAGS), --no-build $(RELEASE_START_FLAGS)) $(BACKUP_DATABASE_SERVICE)
 
 .PHONY: backup-storage-ready-prod
-backup-storage-ready-prod:
-	$(MAKE) prepare-prod
-	$(COMPOSE_PROD) run --rm --no-deps backup-init
+backup-storage-ready-prod: prepare-prod
+	$(COMPOSE_PROD) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) backup-init
 
 .PHONY: backup-prod
-backup-prod: ## Create, retain, prune, and integrity-check an encrypted database backup
+backup-prod: prepare-prod ## Create, retain, prune, and integrity-check an encrypted database backup
 	$(BACKUP_BUILD)
-	$(MAKE) backup-storage-ready-prod
+	$(MAKE) -o prepare-prod backup-storage-ready-prod
 	$(MAKE) backup-database-ready-prod
 	$(BACKUP_RUN_PROD) once
 

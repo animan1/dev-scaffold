@@ -210,6 +210,9 @@ def test_normal_release_keeps_native_build_and_pull_behavior(profile: str) -> No
         "architecture",
         "state",
         "migration",
+        "backup",
+        "backup-same-revision",
+        "backup-failure",
     ],
 )
 def test_up_prod_checks_local_images_before_starting_services(
@@ -238,8 +241,14 @@ def test_up_prod_checks_local_images_before_starting_services(
         "    esac\n"
         "    echo linux/arm64 ;;\n"
         "  image*) echo linux/arm64 ;;\n"
+        '  *"backup once")\n'
+        '    [ "$FAILURE" != backup-failure ] || exit 23\n'
+        '    printf "BACKUP_SNAPSHOT_ID=%064d\\n" 1 ;;\n'
         '  *"app.manage migrate")\n'
         '    grep -q \'"outcome": "pending"\' "$ATTEMPT_RECORD_DIR"/*.json || exit 99\n'
+        '    if [ "$FAILURE" = backup ]; then\n'
+        '      grep -q \'"snapshot":\' "$ATTEMPT_RECORD_DIR"/*.json || exit 98\n'
+        '    fi\n'
         '    [ "$FAILURE" != migration ] ;;\n'
         "esac\n"
     )
@@ -272,7 +281,24 @@ def test_up_prod_checks_local_images_before_starting_services(
     state = tmp_path / "state"
     if failure != "state":
         (state / project / "prod").mkdir(parents=True, mode=0o700)
-    monkeypatch.setenv("ATTEMPT_RECORD_DIR", str(state / project / "prod" / "deployments"))
+    entries = state / project / "prod" / "deployments"
+    monkeypatch.setenv("ATTEMPT_RECORD_DIR", str(entries))
+    with_backup = failure.startswith("backup")
+    previous = {
+        "revision": revision if failure == "backup-same-revision" else "0" * 40,
+        "images": {"backend": backend, "web": web},
+    }
+    if with_backup:
+        entries.mkdir()
+        (entries / "0.json").write_text(
+            json.dumps(
+                {
+                    **previous,
+                    "compose_project": f"{project}-prod",
+                    "outcome": "succeeded",
+                }
+            )
+        )
     state_args = [f"DEPLOYMENT_STATE_DIR={state}", f"PROJECT_NAME={project}"]
     result = subprocess.run(
         [
@@ -281,7 +307,7 @@ def test_up_prod_checks_local_images_before_starting_services(
             "prepare-prod",
             "up-prod",
             "SCAFFOLD_PROFILE=react-vite",
-            "SCAFFOLD_BACKUP_PROFILE=none",
+            f"SCAFFOLD_BACKUP_PROFILE={'immutable-backup' if with_backup else 'none'}",
             f"RELEASE_FILE={manifest}",
             *state_args,
         ],
@@ -289,14 +315,18 @@ def test_up_prod_checks_local_images_before_starting_services(
         capture_output=True,
         text=True,
     )
-    assert (result.returncode != 0) == bool(failure), result.stderr
+    expected_failure = failure not in ("", "backup", "backup-same-revision")
+    assert (result.returncode != 0) == expected_failure, result.stderr
     calls = log.read_text()
     assert "\nbuild " not in calls
     assert " pull backend " not in calls
     history = subprocess.check_output(
         ["make", "--no-print-directory", "history-prod", *state_args], cwd=ROOT, text=True
     )
-    if failure and failure != "migration":
+    if failure == "backup-failure":
+        assert "app.manage migrate" not in calls
+        assert json.loads(history.splitlines()[-1])["outcome"] == "failed"
+    elif expected_failure and failure != "migration":
         assert not history
         if failure == "runtime-revision":
             assert "backend must report the recorded release revision" in result.stderr
@@ -305,16 +335,23 @@ def test_up_prod_checks_local_images_before_starting_services(
     else:
         assert " up -d --no-build --pull never db" in calls
         assert " run --rm --no-deps --pull never backend python -m app.manage migrate" in calls
-        if failure:
+        if expected_failure:
             assert calls.rstrip().endswith("python -m app.manage migrate")
         else:
             assert calls.rstrip().endswith("up -d --no-build --pull never")
-        entry = json.loads(history)
+        entry = json.loads(history.splitlines()[-1])
         assert entry["revision"] == revision
         assert entry["images"] == {"backend": backend, "web": web}
         assert entry["compose_project"] == f"{project}-prod"
-        assert entry["outcome"] == ("failed" if failure else "succeeded")
-        (record,) = (state / project / "prod" / "deployments").glob("*.json")
+        assert entry["outcome"] == ("failed" if expected_failure else "succeeded")
+        if failure == "backup":
+            assert calls.index("--pull never backup once") < calls.index("app.manage migrate")
+            assert entry["previous"] == previous
+            assert entry["snapshot"] == f"{1:064d}"
+        if failure == "backup-same-revision":
+            assert "backup once" not in calls
+            assert "snapshot" not in entry
+        (record,) = (path for path in entries.glob("*.json") if path.name != "0.json")
         assert record.stat().st_mode & 0o777 == 0o600
 
 

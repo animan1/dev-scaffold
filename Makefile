@@ -464,7 +464,9 @@ up-prod: prepare-prod ## Deploy the recorded production release from local image
 		--profile "$(SCAFFOLD_PROFILE)" --deployment-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" \
 		"$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --manifest "$(RELEASE_FILE)" \
-		--compose-project "$(PROD_COMPOSE_PROJECT)" --deploy "$(MAKE_COMMAND)" deploy-release \
+		--compose-project "$(PROD_COMPOSE_PROJECT)" \
+		$(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),--backup) \
+		--deploy "$(MAKE_COMMAND)" deploy-release \
 		'COMPOSE=$(COMPOSE_PROD)' RELEASE_PULL=true 'RELEASE_START_FLAGS=--pull never'
 
 .PHONY: history-prod
