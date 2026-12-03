@@ -67,9 +67,11 @@ if [ -n "${CREATE_ATTEMPT_FILE:-}" ]; then
 fi
 """,
         "dropdb": "#!/bin/sh\nexit 0\n",
+        "flock": "#!/bin/sh\nexit 0\n",
         "pg_restore": "#!/bin/sh\ncat >/dev/null\n",
         "psql": "#!/bin/sh\nexit 0\n",
         "restic": """#!/bin/sh
+if [ -n "${RESTIC_LOG:-}" ]; then printf '%s\\n' "$*" >>"$RESTIC_LOG"; fi
 case "$1" in
   cat) exit 0 ;;
   backup) printf '%s\\n' '{"message_type":"summary","snapshot_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}' ;;
@@ -125,6 +127,9 @@ def test_backup_reports_exact_snapshot_only_after_copy(tmp_path: Path, copy_stat
     dump = fake_bin / "pg_dump"
     dump.write_text("#!/bin/sh\nexit 0\n")
     dump.chmod(0o755)
+    previous_tag = f"rollback:{'a' * 32}"
+    new_tag = f"rollback:{'b' * 32}"
+    restic_log = tmp_path / "restic.log"
     if not shutil.which("jq"):
         jq = fake_bin / "jq"
         jq.write_text(
@@ -138,17 +143,30 @@ def test_backup_reports_exact_snapshot_only_after_copy(tmp_path: Path, copy_stat
 initialize_repository() { return 0; }
 copy_repository() { return "$COPY_STATUS"; }
 record_latest_snapshot() { :; }
-if backup_once; then exit 0; else exit "$?"; fi
+backup_once || exit "$?"
+unset BACKUP_ROLLBACK_TAG BACKUP_PREVIOUS_ROLLBACK_TAG
+backup_once >/dev/null
 """
     result = subprocess.run(
         ["bash", "-c", script],
-        env=_verification_environment(fake_bin, tmp_path) | {"COPY_STATUS": str(copy_status)},
+        env=_verification_environment(fake_bin, tmp_path)
+        | {
+            "COPY_STATUS": str(copy_status),
+            "BACKUP_ROLLBACK_TAG": new_tag,
+            "BACKUP_PREVIOUS_ROLLBACK_TAG": previous_tag,
+            "RESTIC_LOG": str(restic_log),
+        },
         capture_output=True,
         text=True,
     )
     assert result.returncode == copy_status, result.stderr
     expected = f"BACKUP_SNAPSHOT_ID={'a' * 64}\n" if copy_status == 0 else ""
     assert result.stdout == expected
+    assert (tmp_path / "rollback-tags").read_text().splitlines() == [previous_tag, new_tag]
+    operations = restic_log.read_text()
+    assert f"--tag postgres-rollback --tag {new_tag}" in operations
+    protections = f"--keep-tag {previous_tag} --keep-tag {new_tag} --prune"
+    assert operations.count(protections) == (2 if copy_status == 0 else 1)
 
 
 def test_verification_uses_and_removes_an_isolated_database() -> None:

@@ -12,6 +12,7 @@ export PGPASSWORD="${POSTGRES_PASSWORD}"
 readonly PGHOST="${PGHOST:-db}"
 readonly BACKUP_HOST="${BACKUP_HOST:-production}"
 readonly BACKUP_TAG="${BACKUP_TAG:-postgres}"
+readonly ROLLBACK_SCOPE="${BACKUP_TAG}-rollback"
 readonly BACKUP_FILENAME="${BACKUP_FILENAME:-database.dump}"
 readonly BACKUP_STATUS_DIR="${BACKUP_STATUS_DIR:-/backup-status}"
 VERIFICATION_DB=""
@@ -47,7 +48,7 @@ record_latest_snapshot() {
   if ! snapshot_time="$(
     restic snapshots --latest 1 --json \
       --host "${BACKUP_HOST}" \
-      --tag "${BACKUP_TAG}" \
+      --tag "${BACKUP_TAG}" --tag "${ROLLBACK_SCOPE}" \
       | jq -er '.[0].time'
   )"; then
     record_unavailable "last-backup"
@@ -135,14 +136,27 @@ copy_repository() (
     share_new_repository /publication || exit
   fi
   RESTIC_FROM_PASSWORD="${RESTIC_PASSWORD}" restic -r /publication copy \
-    --from-repo "${RESTIC_REPOSITORY}" --host "${BACKUP_HOST}" --tag "${BACKUP_TAG}" || exit
+    --from-repo "${RESTIC_REPOSITORY}" --host "${BACKUP_HOST}" \
+    --tag "${BACKUP_TAG}" --tag "${ROLLBACK_SCOPE}" || exit
   restic -r /publication check
 )
 
-backup_once() {
+backup_once() (
+  mkdir -p "${BACKUP_STATUS_DIR}" || return
+  exec 9>"${BACKUP_STATUS_DIR}/retention.lock" || return
+  flock -x 9 || return
   initialize_repository || return
 
-  local snapshot_id
+  local snapshot_id tag
+  local snapshot_tags=(--tag "${BACKUP_TAG}") keep_tags=()
+  local rollback_tag="${BACKUP_ROLLBACK_TAG:-}"
+  local previous_tag="${BACKUP_PREVIOUS_ROLLBACK_TAG:-}"
+  if [[ -n "${rollback_tag}" ]]; then
+    [[ "${rollback_tag}" =~ ^rollback:[0-9a-f]{32}$ ]] || return 1
+    [[ -z "${previous_tag}" || "${previous_tag}" =~ ^rollback:[0-9a-f]{32}$ ]] || return 1
+    # Older workers that select only BACKUP_TAG cannot prune a rollback snapshot.
+    snapshot_tags=(--tag "${ROLLBACK_SCOPE}" --tag "${rollback_tag}")
+  fi
   snapshot_id="$(
     pg_dump \
       --host "${PGHOST}" \
@@ -156,22 +170,32 @@ backup_once() {
         --stdin \
         --stdin-filename "${BACKUP_FILENAME}" \
         --host "${BACKUP_HOST}" \
-        --tag "${BACKUP_TAG}" \
+        "${snapshot_tags[@]}" \
       | jq -ser 'last | select(.message_type == "summary") | .snapshot_id | strings | select(test("^[0-9a-f]{64}$"))'
   )" || return
 
+  if [[ -n "${rollback_tag}" ]]; then
+    record_timestamp rollback-tags "$(printf '%s\n' "${previous_tag}" "${rollback_tag}")" || return
+  fi
+  if [[ -e "${BACKUP_STATUS_DIR}/rollback-tags" ]]; then
+    while IFS= read -r tag; do
+      [[ -n "${tag}" ]] || continue
+      [[ "${tag}" =~ ^rollback:[0-9a-f]{32}$ ]] || return 1
+      keep_tags+=(--keep-tag "${tag}")
+    done <"${BACKUP_STATUS_DIR}/rollback-tags"
+  fi
   restic forget \
     --host "${BACKUP_HOST}" \
-    --tag "${BACKUP_TAG}" \
+    --tag "${BACKUP_TAG}" --tag "${ROLLBACK_SCOPE}" \
     --keep-daily "${BACKUP_KEEP_DAILY:-7}" \
     --keep-weekly "${BACKUP_KEEP_WEEKLY:-4}" \
     --keep-monthly "${BACKUP_KEEP_MONTHLY:-6}" \
-    --prune || return
+    "${keep_tags[@]}" --prune || return
   restic check || return
   copy_repository || return
   record_latest_snapshot || return
   printf 'BACKUP_SNAPSHOT_ID=%s\n' "${snapshot_id}"
-}
+)
 
 create_verification_database() {
   local attempt
@@ -217,7 +241,7 @@ verify_restore() {
   create_verification_database
   restic dump \
     --host "${BACKUP_HOST}" \
-    --tag "${BACKUP_TAG}" \
+    --tag "${BACKUP_TAG}" --tag "${ROLLBACK_SCOPE}" \
     latest "${BACKUP_FILENAME}" \
     | pg_restore \
         --host "${PGHOST}" \
@@ -241,7 +265,7 @@ verify_restore() {
 
 list_snapshots() {
   require_repository
-  restic snapshots --host "${BACKUP_HOST}" --tag "${BACKUP_TAG}"
+  restic snapshots --host "${BACKUP_HOST}" --tag "${BACKUP_TAG}" --tag "${ROLLBACK_SCOPE}"
 }
 
 restore_database() {
@@ -265,7 +289,7 @@ restore_database() {
   RESTORE_FILE="$(mktemp)"
   restic dump \
     --host "${BACKUP_HOST}" \
-    --tag "${BACKUP_TAG}" \
+    --tag "${BACKUP_TAG}" --tag "${ROLLBACK_SCOPE}" \
     "${BACKUP_RESTORE_SNAPSHOT:-latest}" "${BACKUP_FILENAME}" \
     >"${RESTORE_FILE}"
   pg_restore --list "${RESTORE_FILE}" >/dev/null

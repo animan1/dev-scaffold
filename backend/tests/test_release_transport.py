@@ -345,9 +345,13 @@ def test_up_prod_checks_local_images_before_starting_services(
         assert entry["compose_project"] == f"{project}-prod"
         assert entry["outcome"] == ("failed" if expected_failure else "succeeded")
         if failure == "backup":
-            assert calls.index("--pull never backup once") < calls.index("app.manage migrate")
+            backup = (
+                "--pull never -e BACKUP_ROLLBACK_TAG -e BACKUP_PREVIOUS_ROLLBACK_TAG backup once"
+            )
+            assert calls.index(backup) < calls.index("app.manage migrate")
             assert entry["previous"] == previous
             assert entry["snapshot"] == f"{1:064d}"
+            assert entry["rollback_tag"].startswith("rollback:")
         if failure == "backup-same-revision":
             assert "backup once" not in calls
             assert "snapshot" not in entry

@@ -29,7 +29,15 @@ def previous_success(entries, project):
     return None
 
 
-def take_snapshot(make):
+def previous_rollback_tag(entries, project):
+    for path in sorted(entries.glob("*.json"), reverse=True):
+        entry = json.loads(path.read_text())
+        if entry["compose_project"] == project and entry.get("rollback_tag"):
+            return entry["rollback_tag"]
+    return ""
+
+
+def take_snapshot(make, tag, previous_tag):
     result = subprocess.run(
         [
             make,
@@ -38,6 +46,8 @@ def take_snapshot(make):
             "backup-prod",
             "BACKUP_BUILD=true",
             "RELEASE_START_FLAGS=--pull never",
+            f"BACKUP_ROLLBACK_TAG={tag}",
+            f"BACKUP_PREVIOUS_ROLLBACK_TAG={previous_tag}",
         ],
         stdout=subprocess.PIPE,
         text=True,
@@ -69,12 +79,17 @@ def deploy(directory, manifest, compose_project, command, backup):
     entries = directory / "deployments"
     entries.mkdir(mode=0o700, exist_ok=True)
     previous = previous_success(entries, compose_project) if backup else None
-    destination = entries / f"{now}-{uuid4().hex}.json"
+    attempt = uuid4().hex
+    destination = entries / f"{now}-{attempt}.json"
     write_entry(destination, entry)
     try:
         if previous and previous["revision"] != entry["revision"]:
             entry["previous"] = {"revision": previous["revision"], "images": previous["images"]}
-            entry["snapshot"] = take_snapshot(command[0])
+            tag = f"rollback:{attempt}"
+            entry["snapshot"] = take_snapshot(
+                command[0], tag, previous_rollback_tag(entries, compose_project)
+            )
+            entry["rollback_tag"] = tag
         entry["deployment_started"] = True
         write_entry(destination, entry)
         result = subprocess.run(command, check=False)
