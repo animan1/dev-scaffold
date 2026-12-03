@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -12,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
-from release_bundle import Rejected, manifest_values
+from release_bundle import Rejected, image_id, manifest_values, revision
 from validate_prod_config import ConfigurationError, deployment_state_path
 
 
@@ -62,6 +63,45 @@ def take_snapshot(make, tag, previous_tag):
     return snapshots[0]
 
 
+def retain_release(directory, attempt, previous, manifest):
+    rev = revision(previous["revision"])
+    previous_manifest = Path(previous.get("manifest", manifest.with_name(f"{rev}.env")))
+    releases = directory / "releases"
+    releases.mkdir(mode=0o700, exist_ok=True)
+    destination = releases / attempt
+    with tempfile.TemporaryDirectory(dir=releases) as temporary:
+        work = Path(temporary)
+        shutil.copyfile(previous_manifest, work / "release.env")
+        values = manifest_values(work / "release.env")
+        if values["RELEASE_REVISION"] != rev or any(
+            values[f"RELEASE_{role.upper()}_IMAGE"] != reference
+            for role, reference in previous["images"].items()
+        ):
+            raise Rejected("previous release manifest differs from deployment history")
+        subprocess.run(["git", "archive", "-o", str(work / "source.tar"), rev], check=True)
+        image_ids = {}
+        for role, reference in previous["images"].items():
+            resolved = subprocess.check_output(
+                ["docker", "image", "inspect", "--format", "{{.Id}}", reference], text=True
+            ).strip()
+            image_ids[role] = image_id(resolved)
+            if reference.startswith("sha256:") and reference != resolved:
+                raise Rejected("previous release image differs from deployment history")
+        subprocess.run(
+            ["docker", "image", "save", "--output", str(work / "images.tar"), *image_ids.values()],
+            check=True,
+        )
+        (work / "image-ids.json").write_text(json.dumps(image_ids, sort_keys=True) + "\n")
+        profile = values["SCAFFOLD_PROFILE"]
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", profile):
+            raise Rejected("invalid previous release profile")
+        evidence = Path(".local/checks") / profile / f"{rev}.json"
+        if evidence.is_file():
+            shutil.copyfile(evidence, work / "source-check.json")
+        work.rename(destination)
+    return str(destination.relative_to(directory))
+
+
 def deploy(directory, manifest, compose_project, command, backup):
     values = manifest_values(manifest)
     now = time.time_ns()
@@ -72,6 +112,7 @@ def deploy(directory, manifest, compose_project, command, backup):
             "web": values["RELEASE_WEB_IMAGE"],
         },
         "compose_project": compose_project,
+        "manifest": str(manifest.resolve()),
         "deployment_started": False,
         "outcome": "pending",
         "recorded_at": datetime.fromtimestamp(now / 1_000_000_000).astimezone().isoformat(),
@@ -85,6 +126,7 @@ def deploy(directory, manifest, compose_project, command, backup):
     try:
         if previous and previous["revision"] != entry["revision"]:
             entry["previous"] = {"revision": previous["revision"], "images": previous["images"]}
+            entry["previous"]["artifacts"] = retain_release(directory, attempt, previous, manifest)
             tag = f"rollback:{attempt}"
             entry["snapshot"] = take_snapshot(
                 command[0], tag, previous_rollback_tag(entries, compose_project)
@@ -93,7 +135,7 @@ def deploy(directory, manifest, compose_project, command, backup):
         entry["deployment_started"] = True
         write_entry(destination, entry)
         result = subprocess.run(command, check=False)
-    except (OSError, Rejected):
+    except (OSError, Rejected, subprocess.CalledProcessError):
         entry["outcome"] = "failed"
         write_entry(destination, entry)
         raise
@@ -143,7 +185,13 @@ def main():
         else:
             for entry in sorted((directory / "deployments").glob("*.json")):
                 print(entry.read_text().rstrip())
-    except (ConfigurationError, KeyError, OSError, Rejected) as error:
+    except (
+        ConfigurationError,
+        KeyError,
+        OSError,
+        Rejected,
+        subprocess.CalledProcessError,
+    ) as error:
         parser.exit(1, f"Production history: {error}\n")
 
 
