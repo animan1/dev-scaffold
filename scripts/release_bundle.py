@@ -269,6 +269,7 @@ def inputs(path):
             not in {
                 "COMPOSE_RELEASE",
                 "COMPOSE_PROD",
+                "COMPOSE",
                 "RELEASE_PULL",
                 "RELEASE_START_FLAGS",
                 "SHELL",

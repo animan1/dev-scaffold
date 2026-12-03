@@ -194,13 +194,14 @@ def test_build_checks_revision_and_uses_committed_context(
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 def test_normal_release_keeps_native_build_and_pull_behavior(profile: str) -> None:
     assert "--platform" not in dry_run(profile, "build", "RELEASE_PLATFORM=")
-    output = dry_run(profile, "deploy-release")
+    output = dry_run(profile, "deploy-release", "COMPOSE=$(COMPOSE_PROD)")
     assert "pull " in output
     assert output.index("pull ") < output.index("up -d")
 
 
 @pytest.mark.parametrize(
-    "failure", ["", "revision", "override", "runtime-revision", "missing", "architecture"]
+    "failure",
+    ["", "revision", "override", "runtime-revision", "missing", "architecture", "migration"],
 )
 def test_up_prod_checks_local_images_before_starting_services(
     failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -228,6 +229,7 @@ def test_up_prod_checks_local_images_before_starting_services(
         "    esac\n"
         "    echo linux/arm64 ;;\n"
         "  image*) echo linux/arm64 ;;\n"
+        '  *"app.manage migrate") [ "$FAILURE" != migration ] ;;\n'
         "esac\n"
     )
     docker.chmod(0o755)
@@ -255,6 +257,10 @@ def test_up_prod_checks_local_images_before_starting_services(
             }
         ),
     )
+    project = "recorded-tenant"
+    state = tmp_path / "state"
+    (state / project / "prod").mkdir(parents=True, mode=0o700)
+    state_args = [f"DEPLOYMENT_STATE_DIR={state}", f"PROJECT_NAME={project}"]
     result = subprocess.run(
         [
             "make",
@@ -264,6 +270,7 @@ def test_up_prod_checks_local_images_before_starting_services(
             "SCAFFOLD_PROFILE=react-vite",
             "SCAFFOLD_BACKUP_PROFILE=none",
             f"RELEASE_FILE={manifest}",
+            *state_args,
         ],
         cwd=ROOT,
         capture_output=True,
@@ -273,28 +280,44 @@ def test_up_prod_checks_local_images_before_starting_services(
     calls = log.read_text()
     assert "\nbuild " not in calls
     assert " pull backend " not in calls
+    history = subprocess.check_output(
+        ["make", "--no-print-directory", "history-prod", *state_args], cwd=ROOT, text=True
+    )
     if failure:
+        assert not history
         if failure == "runtime-revision":
             assert "backend must report the recorded release revision" in result.stderr
-        assert " up -d" not in calls
-        assert " run --rm" not in calls
+        if failure != "migration":
+            assert " up -d" not in calls
+            assert " run --rm" not in calls
     else:
         assert " up -d --no-build --pull never db" in calls
         assert " run --rm --no-deps --pull never backend python -m app.manage migrate" in calls
         assert calls.rstrip().endswith("up -d --no-build --pull never")
+        entry = json.loads(history)
+        assert entry["revision"] == revision
+        assert entry["images"] == {"backend": backend, "web": web}
+        assert entry["compose_project"] == f"{project}-prod"
+        assert entry["outcome"] == "succeeded"
+        (record,) = (state / project / "prod" / "deployments").glob("*.json")
+        assert record.stat().st_mode & 0o777 == 0o600
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 def test_installer_can_reuse_migrations_with_an_explicit_no_pull_command(profile: str) -> None:
-    output = dry_run(
-        profile, "deploy-release", "RELEASE_PULL=true", "COMPOSE_PROD=validated-compose"
-    )
+    output = dry_run(profile, "deploy-release", "RELEASE_PULL=true", "COMPOSE=validated-compose")
     assert "pull " not in output
     assert "validated-compose" in output
     assert "python -m app.manage migrate" in output
     assert "python -m app.manage collectstatic" in output
     assert output.count(" up -d --no-build\n") == 1
     assert "--force-recreate" not in output
+
+
+def test_shared_deploy_requires_an_explicit_compose_command() -> None:
+    result = subprocess.run(["make", "deploy-release"], cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "Set COMPOSE to the intended release Compose command" in result.stderr
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])

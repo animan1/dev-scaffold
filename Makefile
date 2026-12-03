@@ -31,8 +31,8 @@ COMPOSE_EPHEMERAL = COMPOSE_PROJECT_NAME=$(EPHEMERAL_COMPOSE_PROJECT) \
 	PROD_HTTPS_PORT=$(EPHEMERAL_HTTPS_PORT) INGRESS_CERTS_PATH="$(EPHEMERAL_CERTS_PATH)" \
 	docker compose --project-directory $(COMPOSE_PROJECT_DIR) $(EPHEMERAL_COMPOSE_FILES) \
 	--env-file $(EPHEMERAL_ENV_FILE) --env-file $(RELEASE_FILE)
-RELEASE_PULL ?= $(COMPOSE_PROD) pull $(APPLICATION_SERVICE) $(PROD_WEB_SERVICE)
-RUN_PROD = $(COMPOSE_PROD) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) $(APPLICATION_SERVICE)
+RELEASE_PULL ?= $(COMPOSE) pull $(APPLICATION_SERVICE) $(PROD_WEB_SERVICE)
+RUN_RELEASE = $(COMPOSE) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) $(APPLICATION_SERVICE)
 # Resolve production configuration before a release manifest or its images exist.
 PROD_CONFIG = RELEASE_BACKEND_IMAGE=$(RELEASE_BACKEND_TAG) RELEASE_WEB_IMAGE=$(RELEASE_WEB_TAG) \
 	RELEASE_IMAGE_PREFIX=$(RELEASE_IMAGE_PREFIX) RELEASE_REVISION=$(RELEASE_REVISION) $(COMPOSE_PROD_BASE)
@@ -164,18 +164,20 @@ clean: ## Remove regenerable tool caches
 	rm -rf backend/.pytest_cache backend/.mypy_cache
 
 .PHONY: initialize-release
+initialize-release: COMPOSE =
 initialize-release: ## Initialize the database and static volume with the recorded backend image
+	$(if $(strip $(COMPOSE)),,@echo 'Set COMPOSE to the intended release Compose command' >&2; exit 1)
 	@test -f "$(RELEASE_FILE)" || { echo 'Set RELEASE_FILE to a recorded release manifest'; exit 1; }
-	$(COMPOSE_PROD) config --quiet
+	$(COMPOSE) config --quiet
 	$(RELEASE_PULL)
-	$(COMPOSE_PROD) up -d --no-build$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) db
-	$(RUN_PROD) python -m app.manage check --deploy
-	$(RUN_PROD) python -m app.manage migrate
-	$(RUN_PROD) python -m app.manage collectstatic --noinput --clear
+	$(COMPOSE) up -d --no-build$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) db
+	$(RUN_RELEASE) python -m app.manage check --deploy
+	$(RUN_RELEASE) python -m app.manage migrate
+	$(RUN_RELEASE) python -m app.manage collectstatic --noinput --clear
 
 .PHONY: deploy-release rollback-release
 deploy-release: initialize-release ## Deploy the recorded images through normal production initialization
-	$(COMPOSE_PROD) up -d --no-build$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS))
+	$(COMPOSE) up -d --no-build$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS))
 
 rollback-release: deploy-release ## Deploy a previously recorded release manifest
 
@@ -442,10 +444,10 @@ prepare-ephemeral: ## Prepare isolated, non-secret release smoke-test configurat
 	fi
 
 initialize-ephemeral: prepare-ephemeral ## Initialize test data through the recorded-release workflow
-	$(MAKE) initialize-release 'COMPOSE_PROD=$(COMPOSE_EPHEMERAL)' RELEASE_PULL=true
+	$(MAKE) initialize-release 'COMPOSE=$(COMPOSE_EPHEMERAL)' RELEASE_PULL=true
 
 up-ephemeral: prepare-ephemeral ## Start the recorded release with test-environment inputs
-	$(MAKE) deploy-release 'COMPOSE_PROD=$(COMPOSE_EPHEMERAL)' RELEASE_PULL=true
+	$(MAKE) deploy-release 'COMPOSE=$(COMPOSE_EPHEMERAL)' RELEASE_PULL=true
 
 down-ephemeral: ## Stop ephemeral services while preserving test volumes
 
@@ -459,7 +461,14 @@ up-prod: prepare-prod ## Deploy the recorded production release from local image
 	@set -o pipefail; $(COMPOSE_PROD) config --format json | \
 		python3 "$(SCAFFOLD_ROOT)scripts/check_release_images.py" --manifest "$(RELEASE_FILE)" \
 		--profile "$(SCAFFOLD_PROFILE)" --deployment-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)"
-	$(MAKE) deploy-release RELEASE_PULL=true 'RELEASE_START_FLAGS=--pull never'
+	$(MAKE) deploy-release 'COMPOSE=$(COMPOSE_PROD)' RELEASE_PULL=true 'RELEASE_START_FLAGS=--pull never'
+	@python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" \
+		"$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --record "$(RELEASE_FILE)" \
+		--compose-project "$(PROD_COMPOSE_PROJECT)"
+
+.PHONY: history-prod
+history-prod: ## List recorded production deployments
+	@python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)"
 
 .PHONY: prepare-prod
 prepare-prod: ## Prepare and validate private production inputs without starting services

@@ -34,7 +34,7 @@ def test_react_release_path_remains_selected_by_the_react_profile() -> None:
     verify = _make("react-vite", "--dry-run", "up-ephemeral", "verify-ephemeral", "HOST_INGRESS=0")
     integration = _make("react-vite", "--dry-run", "integration-test-ephemeral", "HOST_INGRESS=0")
     logs = _make("react-vite", "--dry-run", "logs-ephemeral", "HOST_INGRESS=0")
-    initialize = _make("react-vite", "--dry-run", "initialize-release")
+    initialize = _make("react-vite", "--dry-run", "initialize-release", "COMPOSE=$(COMPOSE_PROD)")
 
     assert 'backend/Dockerfile" --target prod' in build
     assert 'docker build -f "$context/deploy/nginx/Dockerfile"' in build
@@ -65,7 +65,7 @@ def test_environment_namespaces_do_not_inherit_global_compose_project(
     monkeypatch.setenv("COMPOSE_PROJECT_NAME", "tenant-prod")
     for suffix, targets in (
         ("dev", ("up-dev", "down-dev", "reset-dev", "logs-dev", "ps-dev")),
-        ("prod", ("up-prod", "down-prod", "deploy-release", "rollback-release", "prepare-prod")),
+        ("prod", ("up-prod", "down-prod", "prepare-prod")),
         ("ephemeral", ("up-ephemeral", "verify-ephemeral", "logs-ephemeral", "down-ephemeral")),
     ):
         output = _make(profile, "PROJECT_NAME=tenant", "--dry-run", *targets)
@@ -422,7 +422,7 @@ def test_server_rendered_release_preserves_manifest_deploy_and_rollback_contract
             "up-ephemeral",
             ("EPHEMERAL_ENV_FILE={ci_env_file}", "RELEASE_FILE={release_file}"),
         ),
-        ("deploy-release", ("RELEASE_FILE={release_file}",)),
+        ("deploy-release", ("RELEASE_FILE={release_file}", "COMPOSE=$(COMPOSE_PROD)")),
     ),
 )
 def test_failed_migration_never_starts_a_persistent_application(

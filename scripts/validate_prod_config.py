@@ -458,7 +458,7 @@ def prepare_backup_paths(config):
         ) from None
 
 
-def prepare_deployment_state(directory, project):
+def deployment_state_path(directory, project):
     base = Path(directory)
     if not base.is_absolute() or base.resolve().is_relative_to(Path.cwd().resolve()):
         raise ConfigurationError(
@@ -468,9 +468,14 @@ def prepare_deployment_state(directory, project):
         raise ConfigurationError("Deployment state needs a valid Compose project name")
     project_dir = base.resolve() / project
     state = project_dir / "prod"
+    if project_dir.is_symlink() or state.is_symlink():
+        raise ConfigurationError("Deployment state project and environment must be directories")
+    return state
+
+
+def prepare_deployment_state(directory, project):
+    state = deployment_state_path(directory, project)
     try:
-        if project_dir.is_symlink() or state.is_symlink():
-            raise ConfigurationError("Deployment state project and environment must be directories")
         state.mkdir(mode=0o700, parents=True, exist_ok=True)
         info = state.stat()
         if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
