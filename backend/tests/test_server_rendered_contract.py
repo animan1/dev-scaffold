@@ -102,7 +102,17 @@ def test_server_rendered_precommit_is_a_recipe() -> None:
 
 def test_prod_and_ephemeral_use_the_same_recorded_release_workflow() -> None:
     project_name = _repository_root().name
-    production = _make("--dry-run", "up-prod").stdout
+    up_prod = _make("--dry-run", "up-prod").stdout
+    assert "--deployment-services" in up_prod
+    assert "deploy-release" in up_prod
+    assert f"COMPOSE=COMPOSE_PROJECT_NAME={project_name}-prod" in up_prod
+    production = _make(
+        "--dry-run",
+        "deploy-release",
+        "COMPOSE=$(COMPOSE_PROD)",
+        "RELEASE_PULL=true",
+        "RELEASE_START_FLAGS=--pull never",
+    ).stdout
     ephemeral = _make("--dry-run", "up-ephemeral", "HOST_INGRESS=0").stdout
     for suffix, output in (("prod", production), ("ephemeral", ephemeral)):
         assert f"COMPOSE_PROJECT_NAME={project_name}-{suffix}" in output
@@ -119,7 +129,6 @@ def test_prod_and_ephemeral_use_the_same_recorded_release_workflow() -> None:
     assert "standalone.compose.yml" not in production
     assert "release-ci-only" not in production
     assert "pull app web" not in production
-    assert "--deployment-services" in production
     assert "standalone.compose.yml" in ephemeral
     assert "release-ci-only" in ephemeral
     assert "pull app web" not in ephemeral
