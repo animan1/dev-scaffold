@@ -43,8 +43,11 @@ def record(options):
         "SCAFFOLD_PROFILE": options.profile,
         "RELEASE_REVISION": options.revision,
         "RELEASE_IMAGE_PREFIX": options.prefix,
-        **{f"RELEASE_{role.upper()}_IMAGE": identity for role, identity in images.items()},
+        "RELEASE_BACKEND_IMAGE": images["backend"],
+        "RELEASE_WEB_IMAGE": images["web"],
     }
+    if "backup" in images:
+        values["BACKUP_IMAGE"] = images["backup"]
     if any(not re.fullmatch("[a-zA-Z0-9_./:@+-]+", value) for value in values.values()):
         raise ValueError("unsafe release manifest value")
     output = Path(options.output)

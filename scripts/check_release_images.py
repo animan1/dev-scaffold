@@ -26,11 +26,12 @@ def recorded_images(options):
     images = {}
     roles = (
         ("backend", "web", "backup")
-        if (options.require_backup or "RELEASE_BACKUP_IMAGE" in values)
+        if (options.require_backup or "BACKUP_IMAGE" in values)
         else ("backend", "web")
     )
     for role in roles:
-        reference = values.get(f"RELEASE_{role.upper()}_IMAGE", "")
+        key = "BACKUP_IMAGE" if role == "backup" else f"RELEASE_{role.upper()}_IMAGE"
+        reference = values.get(key, "")
         if not PINNED_IMAGE.fullmatch(reference):
             raise ValueError(f"{role} image must have a pinned ID or digest")
         images[role] = reference

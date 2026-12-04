@@ -266,7 +266,7 @@ def test_up_prod_checks_local_images_before_starting_services(
     manifest.write_text(
         f"SCAFFOLD_PROFILE=react-vite\nRELEASE_REVISION={recorded_revision}\n"
         f"RELEASE_BACKEND_IMAGE={backend}\nRELEASE_WEB_IMAGE={web}\n"
-        + (f"RELEASE_BACKUP_IMAGE={backup_image}\n" if with_backup else "")
+        + (f"BACKUP_IMAGE={backup_image}\n" if with_backup else "")
     )
     docker = tmp_path / "docker"
     docker.write_text(
@@ -478,6 +478,19 @@ def test_runtime_inventory_includes_optional_services(profile: str) -> None:
     assert "PROD_ENV_FILE=/tmp/private-production.env" in output
 
 
+def test_recorded_backup_image_takes_precedence_over_the_build_tag(tmp_path: Path) -> None:
+    manifest = tmp_path / "release.env"
+    args = (
+        "release-bundle-config",
+        "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
+        f"RELEASE_FILE={manifest}",
+    )
+    manifest.write_text("RELEASE_REVISION=test\n")
+    assert 'BACKUP_IMAGE="local/' in dry_run("react-vite", *args)
+    manifest.write_text(f"BACKUP_IMAGE=sha256:{'a' * 64}\n")
+    assert "BACKUP_IMAGE=" not in dry_run("react-vite", *args)
+
+
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 @pytest.mark.parametrize("missing_digest", [False, True])
 def test_push_records_both_digests_and_selected_profile(
@@ -593,5 +606,5 @@ def test_local_manifest_pins_verified_images_or_preserves_previous_manifest(
         module.record(options)
         assert f"RELEASE_BACKEND_IMAGE={image['Id']}" in output.read_text()
         assert f"RELEASE_WEB_IMAGE={image['Id']}" in output.read_text()
-        assert (f"RELEASE_BACKUP_IMAGE={image['Id']}" in output.read_text()) == include_backup
+        assert (f"BACKUP_IMAGE={image['Id']}" in output.read_text()) == include_backup
         assert output.stat().st_mode & 0o077 == 0

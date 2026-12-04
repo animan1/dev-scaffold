@@ -19,7 +19,9 @@ BACKUP_SERVICE ?= backup
 BACKUP_SNAPSHOT ?= latest
 BACKUP_RESTORE_CONFIRM_VALUE := restore-production-database
 BACKUP_BUILD ?= $(MAKE) build-backup-image
-export BACKUP_IMAGE
+# Legacy manifests have no backup pin. Let recorded manifests supply BACKUP_IMAGE
+# through Compose's env file instead of overriding them with the build tag.
+BACKUP_IMAGE_ENV = $(if $(shell grep -s -m 1 '^BACKUP_IMAGE=' "$(RELEASE_FILE)"),,BACKUP_IMAGE="$(BACKUP_IMAGE)" )
 ifneq ($(origin BACKUP_LOCAL_PATH),undefined)
 export BACKUP_LOCAL_PATH
 endif

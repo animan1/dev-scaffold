@@ -73,7 +73,8 @@ def retain_release(directory, attempt, previous, manifest):
         shutil.copyfile(previous_manifest, work / "release.env")
         values = manifest_values(work / "release.env")
         if values["RELEASE_REVISION"] != rev or any(
-            values[f"RELEASE_{role.upper()}_IMAGE"] != reference
+            values["BACKUP_IMAGE" if role == "backup" else f"RELEASE_{role.upper()}_IMAGE"]
+            != reference
             for role, reference in previous["images"].items()
         ):
             raise Rejected("previous release manifest differs from deployment history")
@@ -136,7 +137,7 @@ def deploy(directory, manifest, compose_project, command, backup, runtime_images
         "recorded_at": datetime.fromtimestamp(now / 1_000_000_000).astimezone().isoformat(),
     }
     if backup:
-        entry["images"]["backup"] = values["RELEASE_BACKUP_IMAGE"]
+        entry["images"]["backup"] = values["BACKUP_IMAGE"]
     entries = directory / "deployments"
     entries.mkdir(mode=0o700, exist_ok=True)
     previous = previous_success(entries, compose_project) if backup else None
