@@ -418,19 +418,26 @@ def test_server_rendered_release_preserves_manifest_deploy_and_rollback_contract
 
 
 @pytest.mark.parametrize(
-    ("target", "extra_arguments"),
+    ("target", "extra_arguments", "stale"),
     (
         (
             "up-ephemeral",
             ("EPHEMERAL_ENV_FILE={ci_env_file}", "RELEASE_FILE={release_file}"),
+            False,
         ),
-        ("deploy-release", ("RELEASE_FILE={release_file}", "COMPOSE=$(COMPOSE_PROD)")),
+        (
+            "up-ephemeral",
+            ("EPHEMERAL_ENV_FILE={ci_env_file}", "RELEASE_FILE={release_file}"),
+            True,
+        ),
+        ("deploy-release", ("RELEASE_FILE={release_file}", "COMPOSE=$(COMPOSE_PROD)"), False),
     ),
 )
 def test_failed_migration_never_starts_a_persistent_application(
     tmp_path: Path,
     target: str,
     extra_arguments: tuple[str, ...],
+    stale: bool,
 ) -> None:
     docker_log = tmp_path / "docker.log"
     fake_docker = tmp_path / "docker"
@@ -438,19 +445,26 @@ def test_failed_migration_never_starts_a_persistent_application(
     config_check = (
         f'  *" config --quiet") {shlex.quote(real_docker)} "$@" ;;\n' if real_docker else ""
     )
+    revision = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=_repository_root(), text=True
+    ).strip()
+    image = "sha256:" + "a" * 64
     fake_docker.write_text(
         "#!/bin/sh\n"
         'printf "%s %s\\n" "${COMPOSE_PROJECT_NAME:-build}" "$*" >> "$DOCKER_LOG"\n'
         'case "$*" in\n'
         + config_check
-        + '  *"run --rm --no-deps app python -m app.manage migrate"*) exit 23 ;;\n'
+        + '  *" config --format json") printf "%s\\n" "$COMPOSE_JSON" ;;\n'
+        f"  image*) echo linux/arm64 {image} ;;\n"
+        '  *"run --rm --no-deps app python -m app.manage migrate"*) exit 23 ;;\n'
         "esac\n"
     )
     fake_docker.chmod(0o755)
     release_file = tmp_path / "release.env"
     release_file.write_text(
-        "SCAFFOLD_PROFILE=server-rendered-django\nRELEASE_BACKEND_IMAGE=local/backend:test\n"
-        "RELEASE_WEB_IMAGE=local/web:test\nRELEASE_REVISION=test\nRELEASE_IMAGE_PREFIX=local/app\n"
+        f"SCAFFOLD_PROFILE=server-rendered-django\nRELEASE_BACKEND_IMAGE={image}\n"
+        f"RELEASE_WEB_IMAGE={image}\nRELEASE_REVISION={'0' * 40 if stale else revision}\n"
+        "RELEASE_IMAGE_PREFIX=local/app\n"
     )
     prod_file = tmp_path / "production.env"
     prod_file.write_text("POSTGRES_USER=app\nPOSTGRES_PASSWORD=test-only\nPOSTGRES_DB=app\n")
@@ -463,6 +477,16 @@ def test_failed_migration_never_starts_a_persistent_application(
     environment["DOCKER_LOG"] = str(docker_log)
     environment["PATH"] = f"{tmp_path}:{environment['PATH']}"
     environment["DOCKER_HOST"] = "unix:///nonexistent"
+    environment["DOCKER_DEFAULT_PLATFORM"] = "linux/arm64"
+    environment["COMPOSE_JSON"] = json.dumps(
+        {
+            "services": {
+                "app": {"image": image, "environment": {"RELEASE_REVISION": revision}},
+                "web": {"image": image},
+                "db": {"image": "postgres@" + image},
+            }
+        }
+    )
 
     result = subprocess.run(
         [
@@ -483,6 +507,10 @@ def test_failed_migration_never_starts_a_persistent_application(
 
     assert result.returncode != 0
     commands = docker_log.read_text().splitlines()
+    if stale:
+        assert "recorded release revision does not match HEAD" in result.stderr
+        assert all(" config --format json" in command for command in commands)
+        return
     suffix = "ephemeral" if target == "up-ephemeral" else "prod"
     assert all(
         command.startswith(f"{_repository_root().name}-{suffix} ")
