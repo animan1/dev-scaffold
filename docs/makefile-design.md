@@ -19,10 +19,11 @@ lifecycle commands must not start, stop, or recreate other persistent services;
 required dependencies must already be available.
 Unknown service selectors must fail before service changes.
 
-Source tooling scoped to an application component uses `<component>.<command>`.
-Use `be.` for backend tooling and `fe.` for frontend tooling, as in
-`make be.lint` and `make fe.typecheck`. Lifecycle commands use the actual
-Compose service name as their final suffix, as in `make up-prod-db`.
+Use the same name for an application component and its Compose service. For
+example, use `backend` for Django in both profiles, as in `make backend.lint`
+and `make up-prod-backend`. Use `frontend` only for a separate frontend
+component. In the server-rendered profile, `backend` renders the UI.
+Component tooling uses `<component>.<command>`.
 
 ## Command types
 
