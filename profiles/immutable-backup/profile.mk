@@ -84,7 +84,8 @@ BACKUP_BUILD_COMMAND = docker build -f $(if $(1),$(1)/)$(BACKUP_DOCKERFILE) \
 		--build-arg POSTGRES_IMAGE=$(BACKUP_POSTGRES_IMAGE) \
 		--build-arg RESTIC_IMAGE=$(BACKUP_RESTIC_IMAGE) \
 		--build-arg RCLONE_IMAGE=$(BACKUP_RCLONE_IMAGE) \
-		$(if $(RELEASE_PLATFORM),--platform $(RELEASE_PLATFORM)) -t $(BACKUP_IMAGE) $(or $(1),.)
+		$(if $(RELEASE_PLATFORM),--platform $(RELEASE_PLATFORM)) -t $(BACKUP_IMAGE) \
+		$(if $(2),--label org.opencontainers.image.revision="$(2)" )$(or $(1),.)
 
 .PHONY: build-backup-image
 build-backup-image: ## Build the profile-owned backup tool image from immutable inputs

@@ -135,6 +135,8 @@ def deploy(directory, manifest, compose_project, command, backup, runtime_images
         "outcome": "pending",
         "recorded_at": datetime.fromtimestamp(now / 1_000_000_000).astimezone().isoformat(),
     }
+    if backup:
+        entry["images"]["backup"] = values["RELEASE_BACKUP_IMAGE"]
     entries = directory / "deployments"
     entries.mkdir(mode=0o700, exist_ok=True)
     previous = previous_success(entries, compose_project) if backup else None

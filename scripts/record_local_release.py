@@ -28,22 +28,22 @@ def inspect_image(reference, role, revision, platform, user):
 def record(options):
     if not re.fullmatch("[0-9a-f]{40}", options.revision):
         raise ValueError("a full committed revision is required")
+    roles = ("backend", "web", "backup") if getattr(options, "backup", None) else ("backend", "web")
     images = {
         role: inspect_image(
             getattr(options, role),
             role,
             options.revision,
             options.platform,
-            getattr(options, role + "_user"),
+            "scaffold-backup" if role == "backup" else getattr(options, role + "_user"),
         )
-        for role in ("backend", "web")
+        for role in roles
     }
     values = {
         "SCAFFOLD_PROFILE": options.profile,
         "RELEASE_REVISION": options.revision,
         "RELEASE_IMAGE_PREFIX": options.prefix,
-        "RELEASE_BACKEND_IMAGE": images["backend"],
-        "RELEASE_WEB_IMAGE": images["web"],
+        **{f"RELEASE_{role.upper()}_IMAGE": identity for role, identity in images.items()},
     }
     if any(not re.fullmatch("[a-zA-Z0-9_./:@+-]+", value) for value in values.values()):
         raise ValueError("unsafe release manifest value")
@@ -66,6 +66,7 @@ def main():
     for name in ("revision", "profile", "prefix", "backend", "web", "output"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--platform")
+    parser.add_argument("--backup")
     parser.add_argument("--backend-user")
     parser.add_argument("--web-user")
     record(parser.parse_args())

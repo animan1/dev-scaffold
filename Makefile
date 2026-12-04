@@ -100,10 +100,11 @@ build: ## Build and record production images from a clean checkout
 		docker build -f "$$context/$(RELEASE_WEB_DOCKERFILE)" \
 			-t $(RELEASE_WEB_TAG) $(if $(RELEASE_PLATFORM),--platform $(RELEASE_PLATFORM)) \
 			--label org.opencontainers.image.revision="$$head" "$$context"; \
-		$(if $(BACKUP_BUILD_COMMAND),$(call BACKUP_BUILD_COMMAND,"$$context");) \
+		$(if $(BACKUP_BUILD_COMMAND),$(call BACKUP_BUILD_COMMAND,"$$context",$$head);) \
 		python3 scripts/record_local_release.py --revision "$$head" \
 			--profile $(SCAFFOLD_PROFILE) --prefix $(RELEASE_IMAGE_PREFIX) \
 			--backend $(RELEASE_BACKEND_TAG) --web $(RELEASE_WEB_TAG) \
+			$(if $(BACKUP_BUILD_COMMAND),--backup "$(BACKUP_IMAGE)") \
 			$(if $(RELEASE_BACKEND_USER),--backend-user $(RELEASE_BACKEND_USER)) \
 			$(if $(RELEASE_WEB_USER),--web-user $(RELEASE_WEB_USER)) \
 			$(if $(RELEASE_PLATFORM),--platform $(RELEASE_PLATFORM)) --output $(RELEASE_FILE)
@@ -112,6 +113,7 @@ build: ## Build and record production images from a clean checkout
 image-check: ## Validate recorded application images and report installed versions
 	@python3 "$(SCAFFOLD_ROOT)scripts/check_release_images.py" --manifest "$(RELEASE_FILE)" \
 		--profile "$(SCAFFOLD_PROFILE)" $(if $(RELEASE_PLATFORM),--platform "$(RELEASE_PLATFORM)") \
+		$(if $(BACKUP_BUILD_COMMAND),--require-backup) \
 		$(if $(RELEASE_BACKEND_USER),--backend-user "$(RELEASE_BACKEND_USER)") \
 		$(if $(RELEASE_WEB_USER),--web-user "$(RELEASE_WEB_USER)")
 
@@ -461,7 +463,8 @@ LOCAL_TLS ?= 0
 up-prod: prepare-prod ## Deploy the recorded production release from local images
 	@set -e -o pipefail; runtime_images="$$( $(COMPOSE_PROD) config --format json | \
 		python3 "$(SCAFFOLD_ROOT)scripts/check_release_images.py" --manifest "$(RELEASE_FILE)" \
-		--profile "$(SCAFFOLD_PROFILE)" --deployment-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)" )"; \
+		--profile "$(SCAFFOLD_PROFILE)" $(if $(BACKUP_BUILD_COMMAND),--require-backup) \
+		--deployment-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)" )"; \
 	python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" \
 		"$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --manifest "$(RELEASE_FILE)" \
 		--compose-project "$(PROD_COMPOSE_PROJECT)" --runtime-images "$$runtime_images" \
