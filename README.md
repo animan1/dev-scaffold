@@ -114,9 +114,9 @@ images to be available locally before it starts services.
 
 CI reads the committed scaffold selector and waits for that profile's
 verification. A skipped inactive-profile job does not suppress the release.
-Both profiles retain the same two-package contract (`-backend` and `-web`),
-tagged with the full commit SHA, but each profile supplies its own build and
-production topology:
+Both profiles publish `-backend` and `-web`, plus `-backup` when backups are
+enabled. Packages are tagged with the full commit SHA. Each profile supplies
+its own build and production topology:
 
 - `react-vite` keeps the existing Django backend plus built React/Vite Nginx
   image and release Compose path unchanged.
