@@ -403,7 +403,7 @@ def test_server_rendered_release_preserves_manifest_deploy_and_rollback_contract
         "initialize-ephemeral",
         "initialize-release",
         "verify-ephemeral",
-        "push-release-images",
+        "publish",
         "deploy-release",
         "rollback-release",
         "down-ephemeral",
@@ -563,7 +563,7 @@ def test_server_rendered_only_selector_runs_the_shared_release_publication() -> 
     assert "RELEASE_BACKEND_SBOM" in release_job
     assert "RELEASE_WEB_SBOM" in release_job
     assert "RELEASE_BACKUP_SBOM" in release_job
-    assert "make push-release-images" in release_job
+    assert "make publish" in release_job
     assert "RELEASE_BACKEND_IMAGE=//p" in release_job
     assert "RELEASE_WEB_IMAGE=//p" in release_job
     assert "RELEASE_BACKUP_IMAGE=//p" in release_job
