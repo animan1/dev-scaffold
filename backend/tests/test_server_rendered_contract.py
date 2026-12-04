@@ -56,8 +56,8 @@ def test_server_rendered_make_contract_and_quality_gates() -> None:
     check = _make("--dry-run", "check").stdout
     for command in (
         "ruff format",
-        "lint-in-container-backend",
-        "typecheck-in-container-backend",
+        "lint-backend-in-container",
+        "typecheck-backend-in-container",
         "coverage-in-container",
         "makemigrations --check --dry-run",
         "app.manage check --deploy",
@@ -336,11 +336,11 @@ def test_server_rendered_help_includes_selected_optional_profiles() -> None:
 def test_server_rendered_tools_explicitly_load_profile_configuration() -> None:
     assert (
         "ruff check --config /workspace/backend/pyproject.toml"
-        in _make("--dry-run", "lint-in-container-backend").stdout
+        in _make("--dry-run", "lint-backend-in-container").stdout
     )
     assert (
         "mypy --config-file /workspace/backend/pyproject.toml"
-        in _make("--dry-run", "typecheck-in-container-backend").stdout
+        in _make("--dry-run", "typecheck-backend-in-container").stdout
     )
     test_output = _make("--dry-run", "test-in-container").stdout
     assert "pytest -q -c" in test_output
@@ -348,7 +348,7 @@ def test_server_rendered_tools_explicitly_load_profile_configuration() -> None:
     assert "docker compose" not in test_output
     assert "pnpm" not in test_output
     host_test = _make("--dry-run", "test").stdout
-    assert "test-in-container-backend" in host_test
+    assert "test-backend-in-container" in host_test
     assert "test-frontend" not in host_test
     assert "frontend sh" not in host_test
     coverage_output = _make("--dry-run", "coverage-in-container").stdout

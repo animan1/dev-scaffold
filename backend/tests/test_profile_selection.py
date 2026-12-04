@@ -238,15 +238,15 @@ def test_setup_builds_development_dependencies(profile: str, service: str) -> No
 
     assert f"build {service}\n" in output
     assert " up " not in output
-    assert ("setup-in-container-frontend" in output) == (profile == "react-vite")
+    assert ("setup-frontend-in-container" in output) == (profile == "react-vite")
 
 
 def test_react_setup_and_ci_share_the_container_install() -> None:
     selectors = ("SCAFFOLD_PROFILE=react-vite", "--dry-run")
     ci = _make(*selectors, "coverage-frontend").stdout
-    install = _make(*selectors, "setup-in-container-frontend").stdout
+    install = _make(*selectors, "setup-frontend-in-container").stdout
 
-    assert "COVERAGE=1 setup-in-container-frontend test-in-container-frontend" in ci
+    assert "COVERAGE=1 setup-frontend-in-container test-frontend-in-container" in ci
     assert install.strip() == "corepack pnpm install --frozen-lockfile"
 
 
@@ -257,7 +257,7 @@ def test_react_setup_and_ci_share_the_container_install() -> None:
         "lint-frontend",
         "typecheck-frontend",
         "test-frontend",
-        "test-in-container-frontend",
+        "test-frontend-in-container",
         "format-check-frontend",
         "coverage-frontend",
     ],

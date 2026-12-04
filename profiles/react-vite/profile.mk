@@ -30,16 +30,16 @@ SMOKE_HOME_PATTERN := dev-scaffold\|id="root"
 
 # ---- Frontend (Vite/React/TS) ----
 # List backend prerequisites first to preserve serial execution order.
-.PHONY: setup-frontend setup-in-container-frontend
+.PHONY: setup-frontend setup-frontend-in-container
 setup: setup-backend setup-frontend
 setup-frontend: ## Install locked frontend dependencies in Docker
 	@mkdir -p "$(FRONTEND_DIR)/node_modules"
 	$(COMPOSE_DEV) run --rm --no-deps --user "$$(id -u):$$(id -g)" \
 		--env HOME=/tmp --env COREPACK_HOME=/tmp/corepack \
 		--volume "$(abspath $(FRONTEND_DIR))/node_modules:/app/node_modules" \
-		frontend make -f /workspace/Makefile SCAFFOLD_PROFILE=react-vite setup-in-container-frontend
+		frontend make -f /workspace/Makefile SCAFFOLD_PROFILE=react-vite setup-frontend-in-container
 
-setup-in-container-frontend:
+setup-frontend-in-container:
 	corepack pnpm install --frozen-lockfile
 
 .PHONY: run-dev-frontend
@@ -69,19 +69,19 @@ format-check-frontend: ## Prettier check (frontend)
 		--volume "$(abspath $(FRONTEND_DIR))/node_modules:/app/node_modules" \
 		frontend corepack pnpm fmt-check
 
-.PHONY: test-frontend test-in-container-frontend
+.PHONY: test-frontend test-frontend-in-container
 test: test-backend test-frontend
-test-in-container: test-in-container-backend test-in-container-frontend
+test-in-container: test-backend-in-container test-frontend-in-container
 test-frontend: ## Run frontend tests in Docker
 	$(COMPOSE_DEV) run --rm --no-deps frontend sh -ec 'corepack pnpm install --frozen-lockfile && \
 		make --no-print-directory -f /workspace/Makefile SCAFFOLD_PROFILE=react-vite \
-		FRONTEND_DIR=/app COVERAGE=$(COVERAGE) test-in-container-frontend'
+		FRONTEND_DIR=/app COVERAGE=$(COVERAGE) test-frontend-in-container'
 
 FE_COVERAGE_ARGS :=
 ifeq ($(COVERAGE),1)
 FE_COVERAGE_ARGS := --coverage
 endif
-test-in-container-frontend:
+test-frontend-in-container:
 	cd $(FRONTEND_DIR) && corepack pnpm run test $(FE_COVERAGE_ARGS)
 
 .PHONY: typecheck-frontend
@@ -96,7 +96,7 @@ coverage: coverage-backend coverage-frontend
 coverage-frontend:
 	$(COMPOSE_DEV) run --rm --no-deps --workdir /workspace/frontend \
 		frontend make --no-print-directory -f /workspace/Makefile SCAFFOLD_PROFILE=react-vite \
-		FRONTEND_DIR=/workspace/frontend COVERAGE=1 setup-in-container-frontend test-in-container-frontend
+		FRONTEND_DIR=/workspace/frontend COVERAGE=1 setup-frontend-in-container test-frontend-in-container
 	$(COMPOSE_DEV) run --rm --no-deps --workdir /workspace/frontend \
 		--volume "$(GIT_COMMON_DIR):$(GIT_COMMON_DIR):ro" \
 		$(APPLICATION_SERVICE) $(CONTAINER_PYTHON_PROJECT_DIR)/.venv/bin/diff-cover coverage/lcov.info \

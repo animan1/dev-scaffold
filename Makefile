@@ -229,30 +229,30 @@ django-check: ## Run Django's production deployment checks
 		--env DATABASE_URL=postgresql://app:app@db:5432/app \
 		$(APPLICATION_SERVICE) $(UV_RUN) python -m app.manage check --deploy
 
-.PHONY: lint lint-backend lint-in-container-backend
+.PHONY: lint lint-backend lint-backend-in-container
 lint: lint-backend ## Run lint checks in Docker
 lint-backend:
-	$(call DEV_RUN_BACKEND_MAKE,--no-deps) lint-in-container-backend
+	$(call DEV_RUN_BACKEND_MAKE,--no-deps) lint-backend-in-container
 
-lint-in-container-backend:
+lint-backend-in-container:
 	$(UV_RUN) python /workspace/backend/scripts/check_no_any.py
 	$(UV_RUN) ruff check --config /workspace/backend/pyproject.toml .
 
-.PHONY: typecheck typecheck-backend typecheck-in-container-backend
+.PHONY: typecheck typecheck-backend typecheck-backend-in-container
 typecheck: typecheck-backend ## Run type checks in Docker
 typecheck-backend:
-	$(call DEV_RUN_BACKEND_MAKE,--no-deps) typecheck-in-container-backend
+	$(call DEV_RUN_BACKEND_MAKE,--no-deps) typecheck-backend-in-container
 
-typecheck-in-container-backend:
+typecheck-backend-in-container:
 	$(UV_RUN) mypy --config-file /workspace/backend/pyproject.toml .
 
-.PHONY: test test-in-container test-backend test-in-container-backend
+.PHONY: test test-in-container test-backend test-backend-in-container
 test: test-backend ## Run tests in Docker
 test-backend:
-	$(call DEV_RUN_BACKEND_MAKE,--env PYTEST_ADDOPTS) test-in-container-backend
+	$(call DEV_RUN_BACKEND_MAKE,--env PYTEST_ADDOPTS) test-backend-in-container
 
-test-in-container: test-in-container-backend
-test-in-container-backend:
+test-in-container: test-backend-in-container
+test-backend-in-container:
 	cd "$(SCAFFOLD_ROOT)backend" && $(UV_RUN) pytest -q -c "$(SCAFFOLD_ROOT)$(PYTHON_PROJECT_DIR)/pyproject.toml"
 
 .PHONY: format format-check format-check-backend
