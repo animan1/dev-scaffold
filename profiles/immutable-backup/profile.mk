@@ -197,12 +197,20 @@ snapshots-prod: ## List restorable database snapshots without creating a reposit
 	$(MAKE) backup-storage-ready-prod
 	$(BACKUP_RUN_PROD) snapshots
 
-.PHONY: up-backup-prod
-up-backup-prod: ## Start the scheduled backup and restore-verification worker
-	$(BACKUP_BUILD)
-	$(MAKE) backup-storage-ready-prod
-	$(MAKE) backup-database-ready-prod
-	$(COMPOSE_PROD) up -d --no-build $(BACKUP_SERVICE)
+.PHONY: up-prod-backup down-prod-backup
+up-prod-backup: ## Start only the backup worker using the recorded release
+	@set -o pipefail; $(PROD_RUNTIME_IMAGES) --only-service backup >/dev/null
+	@set -e; \
+		db="$$( $(COMPOSE_PROD) ps -q $(BACKUP_DATABASE_SERVICE) )"; \
+		init="$$( $(COMPOSE_PROD) ps --all -q backup-init )"; \
+		test -n "$$db" && test "$$(docker container inspect --format '{{.State.Health.Status}}' "$$db")" = healthy || \
+			{ echo 'Start the production database and wait for it to be healthy before starting the backup worker.' >&2; exit 1; }; \
+		test -n "$$init" && test "$$(docker container inspect --format '{{.State.Status}}:{{.State.ExitCode}}' "$$init")" = exited:0 || \
+			{ echo 'Run the full production startup to initialize backup storage before starting the backup worker.' >&2; exit 1; }
+	$(COMPOSE_PROD) up -d --wait --no-deps --no-build --pull never backup
+
+down-prod-backup: ## Stop only the backup worker
+	$(COMPOSE_PROD) stop backup
 
 .PHONY: logs-prod-backup
 logs-prod-backup: ## Show recent scheduled backup worker logs

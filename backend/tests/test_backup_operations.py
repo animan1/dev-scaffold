@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -321,6 +322,71 @@ def test_active_make_targets_dispatch_through_selected_backup_container() -> Non
         assert "backup once" in backup
         assert "backup verify" in verification
         assert "backup snapshots" in snapshots
+
+
+@pytest.mark.parametrize("dependency", ["ready", "db", "init"])
+def test_up_prod_backup_leaves_other_services_alone(
+    dependency: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repository_root()
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    image = "sha256:" + "a" * 64
+    manifest = tmp_path / "release.env"
+    manifest.write_text(
+        f"SCAFFOLD_PROFILE=react-vite\nRELEASE_REVISION={revision}\n"
+        f"RELEASE_BACKEND_IMAGE={image}\nRELEASE_WEB_IMAGE={image}\nRELEASE_BACKUP_IMAGE={image}\n"
+    )
+    log = tmp_path / "docker.log"
+    docker = tmp_path / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        'echo "$*" >> "$DOCKER_LOG"\n'
+        'case "$*" in\n'
+        '  "config --format json") printf "%s\\n" "$COMPOSE_JSON" ;;\n'
+        "  version*) echo linux/arm64 ;;\n"
+        f"  image*) echo linux/arm64 {image} ;;\n"
+        '  "ps -q db") [ "$DEPENDENCY" = db ] || echo db-container ;;\n'
+        '  "ps --all -q backup-init") [ "$DEPENDENCY" = init ] || echo init-container ;;\n'
+        "  container*db-container) echo healthy ;;\n"
+        "  container*init-container) echo exited:0 ;;\n"
+        "esac\n"
+    )
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("DOCKER_LOG", str(log))
+    monkeypatch.setenv("DEPENDENCY", dependency)
+    monkeypatch.delenv("DOCKER_DEFAULT_PLATFORM", raising=False)
+    monkeypatch.setenv(
+        "COMPOSE_JSON",
+        json.dumps(
+            {
+                "services": {
+                    "backend": {"image": image, "environment": {"RELEASE_REVISION": revision}},
+                    **dict.fromkeys(("nginx", "backup", "backup-init"), {"image": image}),
+                }
+            }
+        ),
+    )
+    result = subprocess.run(
+        [
+            "make",
+            "up-prod-backup",
+            "SCAFFOLD_PROFILE=react-vite",
+            "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
+            "COMPOSE_PROD=docker",
+            f"RELEASE_FILE={manifest}",
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode == 0) == (dependency == "ready"), result.stderr
+    calls = log.read_text().splitlines()
+    assert [call for call in calls if call.startswith("up ")] == (
+        ["up -d --wait --no-deps --no-build --pull never backup"] if dependency == "ready" else []
+    )
+    assert all(not call.startswith(("build ", "run ", "pull ")) for call in calls)
+    assert " stop backup" in _make("down-prod-backup").stdout
 
 
 def test_resolved_compose_contract_shares_project_scoped_monitor_status() -> None:
