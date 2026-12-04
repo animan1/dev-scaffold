@@ -7,9 +7,10 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from time import time
 
 from record_local_release import inspect_image
-from release_bundle import Rejected, manifest_values
+from release_bundle import Rejected, manifest_values, write_json_atomic
 
 
 def recorded_images(options):
@@ -35,6 +36,8 @@ def engine_platform():
 
 
 def check(options):
+    evidence = options.manifest.with_suffix(".image-check.json")
+    evidence.unlink(missing_ok=True)
     revision, images = recorded_images(options)
     platform = options.platform or engine_platform()
     image_ids = {}
@@ -46,9 +49,10 @@ def check(options):
             raise ValueError(f"{role} image ID does not match the recorded ID")
         image_ids[role] = image_id
 
+    versions = {}
     for role, tool in (("backend", "python"), ("backend", "gunicorn"), ("web", "nginx")):
         flag = "-v" if tool == "nginx" else "--version"
-        subprocess.run(
+        result = subprocess.run(
             [
                 "docker",
                 "run",
@@ -62,8 +66,25 @@ def check(options):
                 image_ids[role],
                 flag,
             ],
-            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
         )
+        print(result.stdout, end="", flush=True)
+        result.check_returncode()
+        versions[tool] = result.stdout.strip()
+    write_json_atomic(
+        evidence,
+        {
+            "revision": revision,
+            "profile": options.profile,
+            "platform": platform,
+            "image_ids": image_ids,
+            "versions": versions,
+            "passed_at": time(),
+        },
+    )
     print(f"Verified recorded application images for {revision} on {platform}")
 
 

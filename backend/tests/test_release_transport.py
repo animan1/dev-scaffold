@@ -27,7 +27,7 @@ def test_image_check_uses_only_recorded_local_images(
         'case "$1" in\n'
         "  version) echo linux/arm64 ;;\n"
         '  image) printf "%s\\n" "$IMAGE_INSPECT" ;;\n'
-        '  run) [ "$FAILURE" != tool ] ;;\n'
+        '  run) [ "$FAILURE" != tool ] && echo "example tool version" >&2 ;;\n'
         "  *) exit 99 ;;\n"
         "esac\n"
     )
@@ -62,6 +62,8 @@ def test_image_check_uses_only_recorded_local_images(
         f"RELEASE_BACKEND_IMAGE={backend}\nRELEASE_WEB_IMAGE=local/web@{image_id}\n"
     )
     manifest.write_text(original)
+    evidence = manifest.with_suffix(".image-check.json")
+    evidence.write_text("stale")
     result = subprocess.run(
         [
             "make",
@@ -77,6 +79,17 @@ def test_image_check_uses_only_recorded_local_images(
     )
     assert (result.returncode != 0) == bool(failure), result.stderr
     assert manifest.read_text() == original
+    if failure:
+        assert not evidence.exists()
+    else:
+        entry = json.loads(evidence.read_text())
+        assert entry["revision"] == revision
+        assert entry["profile"] == "react-vite"
+        assert entry["platform"] == "linux/arm64"
+        assert entry["image_ids"] == {"backend": image_id, "web": image_id}
+        assert entry["versions"] == dict.fromkeys(
+            ("python", "gunicorn", "nginx"), "example tool version"
+        )
     calls = log.read_text().splitlines() if log.exists() else []
     runs = [call for call in calls if call.startswith("run ")]
     if failure in ("", "tool"):
@@ -301,6 +314,16 @@ def test_up_prod_checks_local_images_before_starting_services(
         manifest.with_name(f"{previous_revision}.env").write_text(
             manifest.read_text().replace(revision, previous_revision)
         )
+        image_evidence = manifest.with_name(f"{previous_revision}.image-check.json")
+        image_evidence.write_text(
+            json.dumps(
+                {
+                    "revision": previous_revision,
+                    "profile": "react-vite",
+                    "image_ids": previous["images"],
+                }
+            )
+        )
         (entries / "0.json").write_text(
             json.dumps(
                 {
@@ -368,6 +391,7 @@ def test_up_prod_checks_local_images_before_starting_services(
             assert entry["previous"]["images"] == previous["images"]
             assert (artifact_path / "source.tar").is_file()
             assert (artifact_path / "images.tar").is_file()
+            assert (artifact_path / "image-check.json").read_bytes() == image_evidence.read_bytes()
             assert (artifact_path / "release.env").read_bytes() == (
                 manifest.with_name(f"{previous_revision}.env").read_bytes()
             )

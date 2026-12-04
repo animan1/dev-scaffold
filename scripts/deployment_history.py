@@ -3,7 +3,6 @@
 import argparse
 import fcntl
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -13,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
-from release_bundle import Rejected, image_id, manifest_values, revision
+from release_bundle import Rejected, image_id, manifest_values, revision, write_json_atomic
 from validate_prod_config import ConfigurationError, deployment_state_path
 
 
@@ -98,6 +97,16 @@ def retain_release(directory, attempt, previous, manifest):
         evidence = Path(".local/checks") / profile / f"{rev}.json"
         if evidence.is_file():
             shutil.copyfile(evidence, work / "source-check.json")
+        image_evidence = previous_manifest.with_suffix(".image-check.json")
+        if image_evidence.is_file():
+            contents = image_evidence.read_text()
+            check = json.loads(contents)
+            if (check.get("revision"), check.get("profile"), check.get("image_ids")) == (
+                rev,
+                profile,
+                image_ids,
+            ):
+                (work / "image-check.json").write_text(contents)
         work.rename(destination)
     return str(destination.relative_to(directory))
 
@@ -122,7 +131,7 @@ def deploy(directory, manifest, compose_project, command, backup):
     previous = previous_success(entries, compose_project) if backup else None
     attempt = uuid4().hex
     destination = entries / f"{now}-{attempt}.json"
-    write_entry(destination, entry)
+    write_json_atomic(destination, entry)
     try:
         if previous and previous["revision"] != entry["revision"]:
             entry["previous"] = {"revision": previous["revision"], "images": previous["images"]}
@@ -133,30 +142,15 @@ def deploy(directory, manifest, compose_project, command, backup):
             )
             entry["rollback_tag"] = tag
         entry["deployment_started"] = True
-        write_entry(destination, entry)
+        write_json_atomic(destination, entry)
         result = subprocess.run(command, check=False)
     except (OSError, Rejected, subprocess.CalledProcessError):
         entry["outcome"] = "failed"
-        write_entry(destination, entry)
+        write_json_atomic(destination, entry)
         raise
     entry["outcome"] = "failed" if result.returncode else "succeeded"
-    write_entry(destination, entry)
+    write_json_atomic(destination, entry)
     return result.returncode if result.returncode >= 0 else 128 - result.returncode
-
-
-def write_entry(destination, entry):
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", dir=destination.parent, delete=False) as stream:
-            temporary = Path(stream.name)
-            json.dump(entry, stream, sort_keys=True)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, destination)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
 
 
 def main():
