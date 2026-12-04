@@ -700,9 +700,21 @@ def test_runtime_inventory_includes_optional_services(profile: str) -> None:
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-@pytest.mark.parametrize("missing_digest", [False, True])
-def test_push_records_both_digests_and_selected_profile(
-    profile: str, missing_digest: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("backup_profile", "missing_digest"),
+    [
+        ("none", ""),
+        ("immutable-backup", ""),
+        ("immutable-backup", "web"),
+        ("immutable-backup", "backup"),
+    ],
+)
+def test_push_records_all_enabled_release_digests(
+    profile: str,
+    backup_profile: str,
+    missing_digest: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     docker = tmp_path / "docker"
     docker.write_text(
@@ -710,7 +722,7 @@ def test_push_records_both_digests_and_selected_profile(
         'case "$1" in\n'
         '  push) printf "%s\\n" "$2" >> "$PUSH_LOG" ;;\n'
         '  image) case "$4" in\n'
-        '    *-web:*) [ "$MISSING_DIGEST" = 0 ] || exit 0 ;;\n'
+        '    *-"$MISSING_DIGEST":*) exit 0 ;;\n'
         '  esac; printf "%s@sha256:%s\\n" "$(echo "$4" | cut -d: -f1)" "$DIGEST" ;;\n'
         "  *) exit 1 ;;\nesac\n"
     )
@@ -723,7 +735,7 @@ def test_push_records_both_digests_and_selected_profile(
     prefix = "registry.example/tenant"
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     monkeypatch.setenv("PUSH_LOG", str(log))
-    monkeypatch.setenv("MISSING_DIGEST", str(int(missing_digest)))
+    monkeypatch.setenv("MISSING_DIGEST", missing_digest)
     monkeypatch.setenv("DIGEST", digest)
 
     result = subprocess.run(
@@ -731,6 +743,7 @@ def test_push_records_both_digests_and_selected_profile(
             "make",
             "push-release-images",
             f"SCAFFOLD_PROFILE={profile}",
+            f"SCAFFOLD_BACKUP_PROFILE={backup_profile}",
             f"RELEASE_REVISION={revision}",
             f"RELEASE_IMAGE_PREFIX={prefix}",
             f"RELEASE_FILE={manifest}",
@@ -739,11 +752,14 @@ def test_push_records_both_digests_and_selected_profile(
         capture_output=True,
         text=True,
     )
-    assert log.read_text().splitlines() == [
+    expected_pushes = [
         f"{prefix}-backend:{revision}",
         f"{prefix}-web:{revision}",
     ]
-    assert (result.returncode != 0) is missing_digest
+    if backup_profile == "immutable-backup":
+        expected_pushes.append(f"{prefix}-backup:{revision}")
+    assert log.read_text().splitlines() == expected_pushes
+    assert (result.returncode != 0) == bool(missing_digest)
     expected = (
         "previous manifest\n"
         if missing_digest
@@ -755,6 +771,8 @@ def test_push_records_both_digests_and_selected_profile(
             f"RELEASE_WEB_IMAGE={prefix}-web@sha256:{digest}\n"
         )
     )
+    if backup_profile == "immutable-backup" and not missing_digest:
+        expected += f"RELEASE_BACKUP_IMAGE={prefix}-backup@sha256:{digest}\n"
     assert manifest.read_text() == expected
 
 

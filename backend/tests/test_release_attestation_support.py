@@ -55,16 +55,17 @@ def test_release_workflow_uploads_before_optional_attestations() -> None:
     fallback = release_job.index("Report reduced provenance fallback")
     backend_attestation = release_job.index("Attest backend SBOM")
     web_attestation = release_job.index("Attest web SBOM")
+    backup_attestation = release_job.index("Attest backup SBOM")
     upload_step = release_job[upload:fallback]
 
     assert "scripts/release-attestation-support" in release_job
     assert "vars.ENABLE_NONPUBLIC_ATTESTATIONS" in release_job
-    assert release_job.count("steps.provenance.outputs.supported == 'true'") == 2
+    assert release_job.count("steps.provenance.outputs.supported == 'true'") == 3
     assert "steps.provenance.outputs.supported != 'true'" in release_job
     assert "${{ env.RELEASE_FILE }}" in upload_step
-    assert "${{ env.RELEASE_BACKEND_SBOM }}" in upload_step
-    assert "${{ env.RELEASE_WEB_SBOM }}" in upload_step
+    assert "deploy/releases/${{ github.sha }}-*.spdx.json" in upload_step
     assert "steps.provenance.outputs.supported" not in upload_step
-    assert upload < fallback < backend_attestation < web_attestation
-    assert release_job.count("uses: actions/attest@v4") == 2
+    assert upload < fallback < backend_attestation < web_attestation < backup_attestation
+    assert "steps.release.outputs.backup_digest != ''" in release_job[backup_attestation:]
+    assert release_job.count("uses: actions/attest@v4") == 3
     assert release_job.count("uses: actions/upload-artifact@v4") == 1

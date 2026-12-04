@@ -42,9 +42,14 @@ jobs:
           manifest="deploy/releases/${GITHUB_SHA}.env"
           docker image tag "$(sed -n 's/^RELEASE_BACKEND_IMAGE=//p' "$manifest")" "local/tested-backend:${GITHUB_SHA}"
           docker image tag "$(sed -n 's/^RELEASE_WEB_IMAGE=//p' "$manifest")" "local/tested-web:${GITHUB_SHA}"
+          images=("local/tested-backend:${GITHUB_SHA}" "local/tested-web:${GITHUB_SHA}")
+          backup="$(sed -n 's/^RELEASE_BACKUP_IMAGE=//p' "$manifest")"
+          if [ -n "$backup" ]; then
+            docker image tag "$backup" "local/tested-backup:${GITHUB_SHA}"
+            images+=("local/tested-backup:${GITHUB_SHA}")
+          fi
           cp "$manifest" "$RUNNER_TEMP/tested-release.env"
-          docker image save --output "$RUNNER_TEMP/tested-release.tar" \
-            "local/tested-backend:${GITHUB_SHA}" "local/tested-web:${GITHUB_SHA}"
+          docker image save --output "$RUNNER_TEMP/tested-release.tar" "${images[@]}"
 
       - uses: actions/upload-artifact@v4
         if: needs.profile-selection.outputs.selected-profile == 'server-rendered-django'
@@ -130,6 +135,7 @@ jobs:
       packages: write
     env:
       RELEASE_BACKEND_SBOM: deploy/releases/${{ github.sha }}-backend.spdx.json
+      RELEASE_BACKUP_SBOM: deploy/releases/${{ github.sha }}-backup.spdx.json
       RELEASE_REVISION: ${{ github.sha }}
       RELEASE_FILE: deploy/releases/${{ github.sha }}.env
       RELEASE_WEB_SBOM: deploy/releases/${{ github.sha }}-web.spdx.json
@@ -153,6 +159,7 @@ jobs:
           echo "RELEASE_IMAGE_PREFIX=${prefix}" >> "$GITHUB_ENV"
           echo "RELEASE_BACKEND_TAG=${prefix}-backend:${GITHUB_SHA}" >> "$GITHUB_ENV"
           echo "RELEASE_WEB_TAG=${prefix}-web:${GITHUB_SHA}" >> "$GITHUB_ENV"
+          echo "RELEASE_BACKUP_TAG=${prefix}-backup:${GITHUB_SHA}" >> "$GITHUB_ENV"
           project="${GITHUB_REPOSITORY//\//-}"
           echo "EPHEMERAL_COMPOSE_PROJECT=${project,,}-ephemeral-${GITHUB_RUN_ID}" >> "$GITHUB_ENV"
 
@@ -162,6 +169,7 @@ jobs:
           path: ${{ runner.temp }}/tested-release
 
       - name: Load the images verified by ci-ephemeral
+        id: tested
         env:
           SELECTED_PROFILE: ${{ needs.profile-selection.outputs.selected-profile }}
         run: |
@@ -176,6 +184,12 @@ jobs:
           test "$(docker image inspect --format '{{.Id}}' "local/tested-web:${GITHUB_SHA}")" = "$web"
           docker image tag "$backend" "$RELEASE_BACKEND_TAG"
           docker image tag "$web" "$RELEASE_WEB_TAG"
+          backup="$(sed -n 's/^RELEASE_BACKUP_IMAGE=//p' "$manifest")"
+          if [ -n "$backup" ]; then
+            test "$(docker image inspect --format '{{.Id}}' "local/tested-backup:${GITHUB_SHA}")" = "$backup"
+            docker image tag "$backup" "$RELEASE_BACKUP_TAG"
+            echo 'backup=true' >> "$GITHUB_OUTPUT"
+          fi
           mkdir -p "$(dirname "$RELEASE_FILE")"
           cp "$manifest" "$RELEASE_FILE"
 
@@ -208,6 +222,16 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Generate backup SPDX SBOM
+        if: steps.tested.outputs.backup == 'true'
+        uses: anchore/sbom-action@v0
+        with:
+          image: ${{ env.RELEASE_BACKUP_TAG }}
+          format: spdx-json
+          output-file: ${{ env.RELEASE_BACKUP_SBOM }}
+          upload-artifact: false
+          upload-release-assets: false
+
       - name: Push verified images and record digests
         id: release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -221,6 +245,11 @@ jobs:
           echo "backend_digest=${backend#*@}" >> "$GITHUB_OUTPUT"
           echo "web_name=${web%@*}" >> "$GITHUB_OUTPUT"
           echo "web_digest=${web#*@}" >> "$GITHUB_OUTPUT"
+          backup="$(sed -n 's/^RELEASE_BACKUP_IMAGE=//p' "$RELEASE_FILE")"
+          if [ -n "$backup" ]; then
+            echo "backup_name=${backup%@*}" >> "$GITHUB_OUTPUT"
+            echo "backup_digest=${backup#*@}" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Publish digest-pinned release manifest and SBOMs
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -229,8 +258,7 @@ jobs:
           name: release-${{ github.sha }}
           path: |
             ${{ env.RELEASE_FILE }}
-            ${{ env.RELEASE_BACKEND_SBOM }}
-            ${{ env.RELEASE_WEB_SBOM }}
+            deploy/releases/${{ github.sha }}-*.spdx.json
           if-no-files-found: error
           retention-days: 90
 
@@ -266,5 +294,19 @@ jobs:
           subject-name: ${{ steps.release.outputs.web_name }}
           subject-digest: ${{ steps.release.outputs.web_digest }}
           sbom-path: ${{ env.RELEASE_WEB_SBOM }}
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest backup SBOM
+        if: >-
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' &&
+          steps.provenance.outputs.supported == 'true' &&
+          steps.release.outputs.backup_digest != ''
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ steps.release.outputs.backup_name }}
+          subject-digest: ${{ steps.release.outputs.backup_digest }}
+          sbom-path: ${{ env.RELEASE_BACKUP_SBOM }}
           push-to-registry: true
           create-storage-record: false
