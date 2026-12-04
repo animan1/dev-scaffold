@@ -49,6 +49,11 @@ jobs:
             images+=("local/tested-backup:${GITHUB_SHA}")
           fi
           cp "$manifest" "$RUNNER_TEMP/tested-release.env"
+          profile="$(sed -n 's/^SCAFFOLD_PROFILE=//p' "$manifest")"
+          cp ".local/checks/${profile}/${GITHUB_SHA}.json" "$RUNNER_TEMP/${GITHUB_SHA}-source-check.json"
+          for check in image-check integration-check runtime-check; do
+            cp "${manifest%.env}.${check}.json" "$RUNNER_TEMP/${GITHUB_SHA}-${check}.json"
+          done
           docker image save --output "$RUNNER_TEMP/tested-release.tar" "${images[@]}"
 
       - uses: actions/upload-artifact@v4
@@ -58,6 +63,7 @@ jobs:
           path: |
             ${{ runner.temp }}/tested-release.env
             ${{ runner.temp }}/tested-release.tar
+            ${{ runner.temp }}/${{ github.sha }}-*-check.json
           if-no-files-found: error
           retention-days: 1
           compression-level: 1
@@ -192,6 +198,9 @@ jobs:
           fi
           mkdir -p "$(dirname "$RELEASE_FILE")"
           cp "$manifest" "$RELEASE_FILE"
+          for check in source-check image-check integration-check runtime-check; do
+            cp "$directory/${RELEASE_REVISION}-${check}.json" "$(dirname "$RELEASE_FILE")/"
+          done
 
       - name: Verify optional monitoring profile
         run: make verify-monitoring-config
@@ -259,6 +268,7 @@ jobs:
           path: |
             ${{ env.RELEASE_FILE }}
             deploy/releases/${{ github.sha }}-*.spdx.json
+            deploy/releases/${{ github.sha }}-*-check.json
           if-no-files-found: error
           retention-days: 90
 

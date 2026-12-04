@@ -126,9 +126,9 @@ its own build and production topology:
 
 CI verifies and smoke-tests the exact selected images before pushing them to
 the repository's GHCR namespace. A successful `main` run publishes an ordinary
-workflow artifact containing digest-pinned image references, release identity
-metadata, and an SPDX JSON SBOM for each image. When GitHub artifact
-attestations are available, the workflow also signs each SBOM and attaches the
+workflow artifact containing validation evidence, digest-pinned
+image references, release identity metadata, and an SPDX JSON SBOM for each image.
+When GitHub artifact attestations are available, the workflow also signs each SBOM and attaches the
 attestation to the corresponding image digest in GHCR. Public repositories
 enable attestations automatically. Private and internal repositories use the
 fallback by default, regardless of whether a user or organization owns them;

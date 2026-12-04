@@ -554,6 +554,10 @@ def test_server_rendered_only_selector_runs_the_shared_release_publication() -> 
     assert release_job.count("docker image inspect --format '{{.Id}}'") == 3
     assert 'docker image tag "$backup" "$RELEASE_BACKUP_TAG"' in release_job
     assert "docker image save" in server_job
+    assert "for check in image-check integration-check runtime-check; do" in server_job
+    assert (
+        "for check in source-check image-check integration-check runtime-check; do" in release_job
+    )
     assert "tested-release-images" in server_job and "tested-release-images" in release_job
     assert release_job.count("uses: anchore/sbom-action@v0") == 3
     assert "RELEASE_BACKEND_SBOM" in release_job
