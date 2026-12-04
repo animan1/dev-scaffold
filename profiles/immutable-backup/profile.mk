@@ -178,8 +178,8 @@ backup-prod: prepare-prod ## Create, retain, prune, and integrity-check an encry
 	$(MAKE) backup-database-ready-prod
 	$(BACKUP_RUN_PROD) once
 
-.PHONY: verify-backup-prod
-verify-backup-prod: ## Restore the latest backup into an isolated temporary database
+.PHONY: backup-test-prod
+backup-test-prod: ## Restore the latest backup into an isolated temporary database
 	$(BACKUP_BUILD)
 	$(MAKE) backup-storage-ready-prod
 	$(MAKE) backup-database-ready-prod
@@ -204,8 +204,8 @@ up-backup-prod: ## Start the scheduled backup and restore-verification worker
 	$(MAKE) backup-database-ready-prod
 	$(COMPOSE_PROD) up -d --no-build $(BACKUP_SERVICE)
 
-.PHONY: logs-backup-prod
-logs-backup-prod: ## Show recent scheduled backup worker logs
+.PHONY: logs-prod-backup
+logs-prod-backup: ## Show recent scheduled backup worker logs
 	$(COMPOSE_PROD) logs --tail=200 $(BACKUP_SERVICE)
 
 .PHONY: restore-prod

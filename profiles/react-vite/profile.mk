@@ -30,73 +30,73 @@ SMOKE_HOME_PATTERN := dev-scaffold\|id="root"
 
 # ---- Frontend (Vite/React/TS) ----
 # List backend prerequisites first to preserve serial execution order.
-.PHONY: fe.setup fe.setup-in-container
-setup: be.setup fe.setup
-fe.setup: ## Install locked frontend dependencies in Docker
+.PHONY: setup-frontend setup-in-container-frontend
+setup: setup-backend setup-frontend
+setup-frontend: ## Install locked frontend dependencies in Docker
 	@mkdir -p "$(FRONTEND_DIR)/node_modules"
 	$(COMPOSE_DEV) run --rm --no-deps --user "$$(id -u):$$(id -g)" \
 		--env HOME=/tmp --env COREPACK_HOME=/tmp/corepack \
 		--volume "$(abspath $(FRONTEND_DIR))/node_modules:/app/node_modules" \
-		frontend make -f /workspace/Makefile SCAFFOLD_PROFILE=react-vite fe.setup-in-container
+		frontend make -f /workspace/Makefile SCAFFOLD_PROFILE=react-vite setup-in-container-frontend
 
-fe.setup-in-container:
+setup-in-container-frontend:
 	corepack pnpm install --frozen-lockfile
 
-.PHONY: fe.run
-fe.run: ## Run Vite dev server
+.PHONY: run-dev-frontend
+run-dev-frontend: ## Run Vite dev server
 	cd $(FRONTEND_DIR) && pnpm dev
 
-.PHONY: fe.build
-fe.build: ## Build frontend (Vite)
+.PHONY: build-frontend
+build-frontend: ## Build frontend (Vite)
 	cd $(FRONTEND_DIR) && pnpm build
 
-.PHONY: fe.lint
-precommit: be.precommit fe.lint fe.fmt-check
-lint: be.lint fe.lint
-fe.lint: ## ESLint (frontend)
+.PHONY: lint-frontend
+precommit: precommit-backend lint-frontend format-check-frontend
+lint: lint-backend lint-frontend
+lint-frontend: ## ESLint (frontend)
 	$(COMPOSE_DEV) run --rm --no-deps \
 		--volume "$(abspath $(FRONTEND_DIR))/node_modules:/app/node_modules" \
 		frontend corepack pnpm lint --max-warnings 0
 
-.PHONY: fe.format
-fe.format: ## Prettier write (frontend)
+.PHONY: format-frontend
+format-frontend: ## Prettier write (frontend)
 	cd $(FRONTEND_DIR) && pnpm format
 
-.PHONY: fe.fmt-check
-format-check: be.format-check fe.fmt-check
-fe.fmt-check: ## Prettier check (frontend)
+.PHONY: format-check-frontend
+format-check: format-check-backend format-check-frontend
+format-check-frontend: ## Prettier check (frontend)
 	$(COMPOSE_DEV) run --rm --no-deps \
 		--volume "$(abspath $(FRONTEND_DIR))/node_modules:/app/node_modules" \
 		frontend corepack pnpm fmt-check
 
-.PHONY: fe.test fe.test-in-container
-test: be.test fe.test
-test-in-container: be.test-in-container fe.test-in-container
-fe.test: ## Run frontend tests in Docker
+.PHONY: test-frontend test-in-container-frontend
+test: test-backend test-frontend
+test-in-container: test-in-container-backend test-in-container-frontend
+test-frontend: ## Run frontend tests in Docker
 	$(COMPOSE_DEV) run --rm --no-deps frontend sh -ec 'corepack pnpm install --frozen-lockfile && \
 		make --no-print-directory -f /workspace/Makefile SCAFFOLD_PROFILE=react-vite \
-		FRONTEND_DIR=/app COVERAGE=$(COVERAGE) fe.test-in-container'
+		FRONTEND_DIR=/app COVERAGE=$(COVERAGE) test-in-container-frontend'
 
 FE_COVERAGE_ARGS :=
 ifeq ($(COVERAGE),1)
 FE_COVERAGE_ARGS := --coverage
 endif
-fe.test-in-container:
+test-in-container-frontend:
 	cd $(FRONTEND_DIR) && corepack pnpm run test $(FE_COVERAGE_ARGS)
 
-.PHONY: fe.typecheck
-typecheck: be.typecheck fe.typecheck
-fe.typecheck: ## TypeScript typecheck (frontend)
+.PHONY: typecheck-frontend
+typecheck: typecheck-backend typecheck-frontend
+typecheck-frontend: ## TypeScript typecheck (frontend)
 	$(COMPOSE_DEV) run --rm --no-deps \
 		--volume "$(abspath $(FRONTEND_DIR))/node_modules:/app/node_modules" \
 		frontend corepack pnpm typecheck
 
-.PHONY: fe.coverage
-coverage: be.coverage fe.coverage
-fe.coverage:
+.PHONY: coverage-frontend
+coverage: coverage-backend coverage-frontend
+coverage-frontend:
 	$(COMPOSE_DEV) run --rm --no-deps --workdir /workspace/frontend \
 		frontend make --no-print-directory -f /workspace/Makefile SCAFFOLD_PROFILE=react-vite \
-		FRONTEND_DIR=/workspace/frontend COVERAGE=1 fe.setup-in-container fe.test-in-container
+		FRONTEND_DIR=/workspace/frontend COVERAGE=1 setup-in-container-frontend test-in-container-frontend
 	$(COMPOSE_DEV) run --rm --no-deps --workdir /workspace/frontend \
 		--volume "$(GIT_COMMON_DIR):$(GIT_COMMON_DIR):ro" \
 		$(APPLICATION_SERVICE) $(CONTAINER_PYTHON_PROJECT_DIR)/.venv/bin/diff-cover coverage/lcov.info \

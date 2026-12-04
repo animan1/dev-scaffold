@@ -56,8 +56,8 @@ def test_server_rendered_make_contract_and_quality_gates() -> None:
     check = _make("--dry-run", "check").stdout
     for command in (
         "ruff format",
-        "be.lint-in-container",
-        "be.typecheck-in-container",
+        "lint-in-container-backend",
+        "typecheck-in-container-backend",
         "coverage-in-container",
         "makemigrations --check --dry-run",
         "app.manage check --deploy",
@@ -308,8 +308,8 @@ def test_server_rendered_django_development_helpers_use_docker() -> None:
 
     assert "superuser" in help_output
     assert "shell" in help_output
-    assert "fe.run" not in help_output
-    assert "be.run" not in help_output
+    assert "run-dev-frontend" not in help_output
+    assert "run-dev-backend" not in help_output
     assert "docker compose" in superuser
     assert "run --rm --workdir /workspace/profiles/server-rendered-django app" in superuser
     assert superuser.index("python -m app.manage migrate") < superuser.index(
@@ -329,18 +329,18 @@ def test_server_rendered_help_includes_selected_optional_profiles() -> None:
     assert "build-backup-image" in help_output
     assert "verify-backup-image" in help_output
     assert "backup-image-versions" in help_output
-    assert "fe.run" not in help_output
-    assert "be.run" not in help_output
+    assert "run-dev-frontend" not in help_output
+    assert "run-dev-backend" not in help_output
 
 
 def test_server_rendered_tools_explicitly_load_profile_configuration() -> None:
     assert (
         "ruff check --config /workspace/backend/pyproject.toml"
-        in _make("--dry-run", "be.lint-in-container").stdout
+        in _make("--dry-run", "lint-in-container-backend").stdout
     )
     assert (
         "mypy --config-file /workspace/backend/pyproject.toml"
-        in _make("--dry-run", "be.typecheck-in-container").stdout
+        in _make("--dry-run", "typecheck-in-container-backend").stdout
     )
     test_output = _make("--dry-run", "test-in-container").stdout
     assert "pytest -q -c" in test_output
@@ -348,8 +348,8 @@ def test_server_rendered_tools_explicitly_load_profile_configuration() -> None:
     assert "docker compose" not in test_output
     assert "pnpm" not in test_output
     host_test = _make("--dry-run", "test").stdout
-    assert "be.test-in-container" in host_test
-    assert "fe.test" not in host_test
+    assert "test-in-container-backend" in host_test
+    assert "test-frontend" not in host_test
     assert "frontend sh" not in host_test
     coverage_output = _make("--dry-run", "coverage-in-container").stdout
     assert "pytest -c" in coverage_output

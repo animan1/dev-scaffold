@@ -238,28 +238,28 @@ def test_setup_builds_development_dependencies(profile: str, service: str) -> No
 
     assert f"build {service}\n" in output
     assert " up " not in output
-    assert ("fe.setup-in-container" in output) == (profile == "react-vite")
+    assert ("setup-in-container-frontend" in output) == (profile == "react-vite")
 
 
 def test_react_setup_and_ci_share_the_container_install() -> None:
     selectors = ("SCAFFOLD_PROFILE=react-vite", "--dry-run")
-    ci = _make(*selectors, "fe.coverage").stdout
-    install = _make(*selectors, "fe.setup-in-container").stdout
+    ci = _make(*selectors, "coverage-frontend").stdout
+    install = _make(*selectors, "setup-in-container-frontend").stdout
 
-    assert "COVERAGE=1 fe.setup-in-container fe.test-in-container" in ci
+    assert "COVERAGE=1 setup-in-container-frontend test-in-container-frontend" in ci
     assert install.strip() == "corepack pnpm install --frozen-lockfile"
 
 
 @pytest.mark.parametrize(
     "target",
     [
-        "fe.setup",
-        "fe.lint",
-        "fe.typecheck",
-        "fe.test",
-        "fe.test-in-container",
-        "fe.fmt-check",
-        "fe.coverage",
+        "setup-frontend",
+        "lint-frontend",
+        "typecheck-frontend",
+        "test-frontend",
+        "test-in-container-frontend",
+        "format-check-frontend",
+        "coverage-frontend",
     ],
 )
 def test_server_rendered_profile_does_not_define_frontend_targets(target: str) -> None:
@@ -281,7 +281,7 @@ def test_help_lists_commands_when_optional_makefiles_are_loaded() -> None:
             assert ("verify-backup-image" in help_output) == (backup != "none")
             assert help_output == _make(*selectors, "help-verbose").stdout
             assert help_output == _make(*selectors).stdout
-            assert ("fe.setup" in help_output) == (profile == "react-vite")
+            assert ("setup-frontend" in help_output) == (profile == "react-vite")
 
 
 @pytest.mark.parametrize(
@@ -291,7 +291,7 @@ def test_application_shells_and_production_migrations_are_shared(
     profile: str, application: str
 ) -> None:
     for environment in ("dev", "prod"):
-        shell = _make(f"SCAFFOLD_PROFILE={profile}", "--dry-run", f"be.bash-{environment}").stdout
+        shell = _make(f"SCAFFOLD_PROFILE={profile}", "--dry-run", f"shell-{environment}").stdout
         assert f"-{environment} " in shell
         assert f"exec {application} bash" in shell
     migration = _make(f"SCAFFOLD_PROFILE={profile}", "--dry-run", "migrate-prod").stdout

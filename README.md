@@ -323,7 +323,7 @@ printf '%s\n' 'https://provider.example/ping/backup-id' \
 printf '%s\n' 'https://provider.example/ping/restore-id' \
   > deploy/secrets/monitor-restore-url
 chmod 0600 deploy/secrets/monitor-*-url
-make ops.check-external-prod
+make monitor-check-external-prod
 ```
 
 The files are ignored by Git and mounted read-only under `/run/secrets`. With
@@ -343,13 +343,13 @@ Intervals are constrained to 60 seconds through 7 days; grace periods are
 constrained to 60 seconds through 24 hours. Override a value in `.env.prod`
 with `MONITOR_<CHANNEL>_INTERVAL_SECONDS` or
 `MONITOR_<CHANNEL>_GRACE_SECONDS`, update the provider to the same values, then
-run `make ops.check-external-prod` again.
+run `make monitor-check-external-prod` again.
 
 Start the restartable operational watcher explicitly:
 
 ```bash
 make up-prod MONITORING=1
-make ops.monitor-prod
+make logs-prod-monitor
 make down-prod MONITORING=1
 ```
 
