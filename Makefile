@@ -349,7 +349,14 @@ down-prod: ## Stop production services while preserving volumes
 
 logs-prod: ## Follow recent production logs
 
-.PHONY: initialize-ephemeral up-ephemeral down-ephemeral rm-ephemeral logs-ephemeral
+.PHONY: initialize-ephemeral up-ephemeral down-ephemeral rm-ephemeral logs-ephemeral .check-ephemeral-project
+.check-ephemeral-project:
+	@if [ "$(EPHEMERAL_COMPOSE_PROJECT)" = "$(PROD_COMPOSE_PROJECT)" ] || \
+		[ "$(EPHEMERAL_COMPOSE_PROJECT)" = "$(DEV_COMPOSE_PROJECT)" ]; then \
+		echo 'The ephemeral Compose project must be distinct from both prod and dev.' >&2; exit 1; \
+	fi
+
+down-ephemeral rm-ephemeral: .check-ephemeral-project
 EPHEMERAL_CERTS_PATH := $(dir $(abspath $(EPHEMERAL_ENV_FILE)))certs
 EPHEMERAL_HTTPS_URL = https://127.0.0.1:$(EPHEMERAL_HTTPS_PORT)
 EPHEMERAL_CURL = curl -fsS --cacert "$(EPHEMERAL_CERTS_PATH)/server.crt" -H 'Host: $(HOST_INGRESS_HOST)'
@@ -361,7 +368,7 @@ RECORD_EPHEMERAL_CHECK = containers="$$( $(COMPOSE_EPHEMERAL) ps -q $(APPLICATIO
 verify-ephemeral integration-test-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
 verify-ephemeral integration-test-ephemeral: URL_ROOT = $(EPHEMERAL_URL_ROOT)
 verify-ephemeral integration-test-ephemeral: CURL_CMD = $(EPHEMERAL_CURL_CMD)
-verify-ephemeral: .verify-http ## Verify the running ephemeral release in its selected ingress mode
+verify-ephemeral: .check-ephemeral-project .verify-http ## Verify the running ephemeral release in its selected ingress mode
 
 ifeq ($(HOST_INGRESS),1)
 EPHEMERAL_URL_ROOT = http://127.0.0.1:$(EPHEMERAL_HTTP_PORT)
@@ -413,7 +420,7 @@ verify-monitoring-config: prepare-ephemeral ## Validate the optional monitoring 
 	$(COMPOSE_EPHEMERAL) $(if $(MONITORING_COMPOSE_FILE),-f $(MONITORING_COMPOSE_FILE)) --profile monitoring config --quiet
 
 .PHONY: integration-test-ephemeral
-integration-test-ephemeral: wait ## Check database writes and file delivery in the ephemeral release
+integration-test-ephemeral: .check-ephemeral-project wait ## Check database writes and file delivery in the ephemeral release
 	$(COMPOSE_EPHEMERAL) exec -T $(APPLICATION_SERVICE) python -m app.manage test_deployment
 	$(if $(EPHEMERAL_MEDIA_SMOKE),$(COMPOSE_EPHEMERAL) exec -T $(APPLICATION_SERVICE) \
 		sh -c "printf 'MEDIA_OK\\n' > $(EPHEMERAL_MEDIA_SMOKE)")
@@ -427,7 +434,7 @@ integration-test-ephemeral: wait ## Check database writes and file delivery in t
 	@$(call RECORD_EPHEMERAL_CHECK,integration-check)
 
 .PHONY: prepare-ephemeral
-prepare-ephemeral: ## Prepare isolated, non-secret release smoke-test configuration
+prepare-ephemeral: .check-ephemeral-project ## Prepare isolated, non-secret release smoke-test configuration
 	@mkdir -p "$(dir $(EPHEMERAL_ENV_FILE))publication" "$(EPHEMERAL_CERTS_PATH)"
 	@chmod 2770 "$(dir $(EPHEMERAL_ENV_FILE))publication"
 	@printf '%s\n' \
