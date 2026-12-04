@@ -465,18 +465,25 @@ rm-ephemeral: ## Remove ephemeral services and disposable test volumes
 logs-ephemeral: ## Follow recent ephemeral logs
 
 LOCAL_TLS ?= 0
+PROD_RUNTIME_IMAGES = $(COMPOSE_PROD) config --format json | \
+	python3 "$(SCAFFOLD_ROOT)scripts/check_release_images.py" --manifest "$(RELEASE_FILE)" \
+	--profile "$(SCAFFOLD_PROFILE)" $(if $(BACKUP_BUILD_COMMAND),--require-backup) \
+	--deployment-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)"
+
 # MAKE_COMMAND avoids marking the history wrapper recursive during --dry-run.
 up-prod: prepare-prod ## Deploy the recorded production release from local images
-	@set -e -o pipefail; runtime_images="$$( $(COMPOSE_PROD) config --format json | \
-		python3 "$(SCAFFOLD_ROOT)scripts/check_release_images.py" --manifest "$(RELEASE_FILE)" \
-		--profile "$(SCAFFOLD_PROFILE)" $(if $(BACKUP_BUILD_COMMAND),--require-backup) \
-		--deployment-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)" )"; \
+	@set -e -o pipefail; runtime_images="$$( $(PROD_RUNTIME_IMAGES) )"; \
 	python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" \
 		"$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --manifest "$(RELEASE_FILE)" \
 		--compose-project "$(PROD_COMPOSE_PROJECT)" --runtime-images "$$runtime_images" \
 		$(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),--backup) \
 		--deploy "$(MAKE_COMMAND)" deploy-release \
 		'COMPOSE=$(COMPOSE_PROD)' RELEASE_PULL=true 'RELEASE_START_FLAGS=--pull never'
+
+.PHONY: up-prod-db
+up-prod-db: prepare-prod ## Start only the local production database and wait for readiness
+	@set -o pipefail; $(PROD_RUNTIME_IMAGES) --only-service db >/dev/null
+	$(COMPOSE_PROD) up -d --wait --no-deps --no-build --pull never db
 
 .PHONY: history-prod
 history-prod: ## List recorded production deployments
