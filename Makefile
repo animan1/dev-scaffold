@@ -202,7 +202,7 @@ shell-prod: ## Shell into the production application container
 
 migrate-prod: prepare-prod ## Back up production and apply migrations without starting the application
 	$(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),,@echo 'migrate-prod requires the production backup profile.' >&2; exit 1)
-	@$(call RUN_PROD_RELEASE,.migrate-release,--migration-only --backup,'RELEASE_START_FLAGS=--pull never')
+	@$(call RUN_PROD_RELEASE,.migrate-release,--migration-only --backup)
 
 .PHONY: .migrate-release
 .migrate-release: COMPOSE =
@@ -513,7 +513,7 @@ RUN_PROD_RELEASE = set -e -o pipefail; runtime_images="$$( $(PROD_RUNTIME_IMAGES
 		"$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --manifest "$(RELEASE_FILE)" \
 		--compose-project "$(PROD_COMPOSE_PROJECT)" --runtime-images "$$runtime_images" \
 		$(2) --deploy "$(MAKE_COMMAND)" $(1) \
-		'COMPOSE=$(COMPOSE_PROD)' RELEASE_PULL=true $(3)
+		'COMPOSE=$(COMPOSE_PROD)' RELEASE_PULL=true
 
 up-prod: ## Deploy the recorded production release using prepared inputs and local images
 	@$(CHECK_PROD_TLS)

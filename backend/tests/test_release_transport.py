@@ -412,7 +412,7 @@ def test_standalone_migration_requires_a_backup(
     calls = log.read_text()
     assert "backup once" in calls
     assert "collectstatic" not in calls
-    assert not any(line.endswith("up -d --no-build --pull never") for line in calls.splitlines())
+    assert not any(line.endswith("up -d --no-build") for line in calls.splitlines())
     (record,) = (state / "migration-test" / "prod" / "deployments").glob("*.json")
     entry = json.loads(record.read_text())
     assert entry["operation"] == "migrate"
@@ -420,7 +420,8 @@ def test_standalone_migration_requires_a_backup(
         assert "app.manage migrate" not in calls
         assert entry["outcome"] == "failed"
     else:
-        assert calls.index("backup once") < calls.index("app.manage migrate")
+        migration = "run --rm --no-deps backend python -m app.manage migrate"
+        assert calls.index("backup once") < calls.index(migration)
         assert entry["snapshot"] == f"{1:064d}"
         assert entry["outcome"] == "succeeded"
 
