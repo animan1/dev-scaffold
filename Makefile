@@ -324,10 +324,14 @@ verify-prod: .verify-http ## Check production health, static delivery, and homep
 restart-dev: ENV := dev
 restart-prod: ENV := prod
 restart-dev: ## Restart development services
-restart-prod: ## Restart production services
+restart-prod: .check-prod-restart ## Restart production services
 restart restart-dev restart-prod:
 	$(MAKE) down-$(ENV)
 	$(MAKE) up-$(ENV)
+
+.PHONY: .check-prod-restart
+.check-prod-restart:
+	@set -o pipefail; $(PROD_RUNTIME_IMAGES) >/dev/null
 
 .PHONY: up-dev down-dev reset-dev logs-dev ps-dev up-prod down-prod logs-prod
 up-dev: ## Build and start development services
