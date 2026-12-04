@@ -4,6 +4,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 
 def _repository_root() -> Path:
     configured_root = os.getenv("REPO_DIR")
@@ -20,6 +22,31 @@ def _make(*arguments: str, check: bool = True) -> subprocess.CompletedProcess[st
         capture_output=True,
         text=True,
     )
+
+
+@pytest.mark.parametrize("target", ["up-ephemeral", "down-ephemeral", "rm-ephemeral"])
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+def test_ephemeral_refuses_to_mutate_a_persistent_project(
+    target: str, environment: str, tmp_path: Path
+) -> None:
+    marker = tmp_path / "compose-ran"
+    compose = tmp_path / "compose.sh"
+    compose.write_text(f'touch "{marker}"\n')
+    private = tmp_path / "ephemeral.env"
+    private.write_text("existing configuration\n")
+    result = _make(
+        target,
+        "DEV_COMPOSE_PROJECT=existing-dev",
+        "PROD_COMPOSE_PROJECT=existing-prod",
+        f"EPHEMERAL_COMPOSE_PROJECT=existing-{environment}",
+        f"EPHEMERAL_ENV_FILE={private}",
+        f"COMPOSE_EPHEMERAL=sh {compose}",
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "must be distinct from both prod and dev" in result.stderr
+    assert not marker.exists()
+    assert private.read_text() == "existing configuration\n"
 
 
 def test_precommit_runs_as_a_recipe() -> None:
