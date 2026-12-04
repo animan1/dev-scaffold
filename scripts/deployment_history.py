@@ -12,7 +12,14 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
-from release_bundle import Rejected, image_id, manifest_values, revision, write_json_atomic
+from release_bundle import (
+    Rejected,
+    archive_source,
+    image_id,
+    manifest_values,
+    revision,
+    write_json_atomic,
+)
 from validate_prod_config import ConfigurationError, deployment_state_path
 
 
@@ -77,7 +84,7 @@ def retain_release(directory, attempt, previous, manifest):
             for role, reference in previous["images"].items()
         ):
             raise Rejected("previous release manifest differs from deployment history")
-        subprocess.run(["git", "archive", "-o", str(work / "source.tar"), rev], check=True)
+        archive_source(Path.cwd(), rev, work)
         image_ids = {}
         for role, reference in previous["images"].items():
             resolved = subprocess.check_output(

@@ -502,6 +502,12 @@ def test_up_prod_checks_local_images_before_starting_services(
             assert entry["previous"]["revision"] == previous_revision
             assert entry["previous"]["images"] == previous["images"]
             assert (artifact_path / "source.tar").is_file()
+            refs = subprocess.check_output(
+                ["git", "bundle", "list-heads", str(artifact_path / "history.bundle")],
+                text=True,
+            )
+            assert refs.split()[0] == previous_revision
+            assert not (artifact_path / "history.git").exists()
             assert (artifact_path / "images.tar").is_file()
             assert (
                 json.loads((artifact_path / "runtime-images.json").read_text())
