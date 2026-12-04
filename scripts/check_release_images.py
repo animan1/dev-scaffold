@@ -138,6 +138,14 @@ def check_deployment(options):
             raise ValueError(f"{service} must use its recorded release image")
     if services[backend].get("environment", {}).get("RELEASE_REVISION") != revision:
         raise ValueError(f"{backend} must report the recorded release revision")
+    if options.only_service:
+        if options.only_service not in services:
+            raise ValueError(f"release does not configure service {options.only_service}")
+        services = {options.only_service: services[options.only_service]}
+    print(json.dumps(runtime_inventory(services), sort_keys=True))
+
+
+def runtime_inventory(services):
     default_platform = os.environ.get("DOCKER_DEFAULT_PLATFORM") or engine_platform()
     runtime_images = {}
     for name, service in services.items():
@@ -165,7 +173,7 @@ def check_deployment(options):
         if reference.startswith("sha256:") and reference != durable_id:
             raise ValueError(f"{name} image ID does not match the recorded ID")
         runtime_images[name] = {"id": durable_id, "reference": reference, "platform": actual}
-    print(json.dumps(runtime_images, sort_keys=True))
+    return runtime_images
 
 
 def main():
@@ -177,6 +185,7 @@ def main():
     parser.add_argument("--web-user")
     parser.add_argument("--require-backup", action="store_true")
     parser.add_argument("--deployment-services", nargs=2, metavar=("BACKEND", "WEB"))
+    parser.add_argument("--only-service")
     options = parser.parse_args()
     try:
         if options.deployment_services:

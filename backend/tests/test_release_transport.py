@@ -285,6 +285,69 @@ def test_normal_release_keeps_native_build_and_pull_behavior(profile: str) -> No
     assert output.index("pull ") < output.index("up -d")
 
 
+@pytest.mark.parametrize("stale", [False, True])
+def test_up_prod_db_validates_and_starts_only_the_database(
+    stale: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    image = "sha256:" + "a" * 64
+    manifest = tmp_path / "release.env"
+    manifest.write_text(
+        f"SCAFFOLD_PROFILE=react-vite\nRELEASE_REVISION={'0' * 40 if stale else revision}\n"
+        f"RELEASE_BACKEND_IMAGE={image}\nRELEASE_WEB_IMAGE={image}\n"
+    )
+    docker = tmp_path / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        'echo "$*" >> "$DOCKER_LOG"\n'
+        'case "$1" in\n'
+        "  version) echo linux/arm64 ;;\n"
+        f"  image) echo linux/arm64 {image} ;;\n"
+        '  config) printf "%s\\n" "$COMPOSE_JSON" ;;\n'
+        "esac\n"
+    )
+    docker.chmod(0o755)
+    log = tmp_path / "docker.log"
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("DOCKER_LOG", str(log))
+    monkeypatch.delenv("DOCKER_DEFAULT_PLATFORM", raising=False)
+    monkeypatch.setenv(
+        "COMPOSE_JSON",
+        json.dumps(
+            {
+                "services": {
+                    "backend": {"image": image, "environment": {"RELEASE_REVISION": revision}},
+                    "nginx": {"image": image},
+                    "db": {"image": "test/db@" + image},
+                }
+            }
+        ),
+    )
+    result = subprocess.run(
+        [
+            "make",
+            "-o",
+            "prepare-prod",
+            "up-prod-db",
+            "SCAFFOLD_PROFILE=react-vite",
+            "SCAFFOLD_BACKUP_PROFILE=none",
+            "COMPOSE_PROD=docker",
+            f"RELEASE_FILE={manifest}",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    calls = log.read_text().splitlines()
+    assert (result.returncode != 0) == stale, result.stderr
+    if stale:
+        assert calls == ["config --format json"]
+    else:
+        assert len(calls) == 4
+        assert calls[2].endswith(" test/db@" + image)
+        assert calls[3] == "up -d --wait --no-deps --no-build --pull never db"
+
+
 @pytest.mark.parametrize(
     "failure",
     [
