@@ -340,7 +340,7 @@ def prepare_backup_path():
     prepare_backup_group(values)
 
 
-def validate(config, application_service="backend"):
+def validate(config, application_service="backend", *, interactive=True):
     services = config["services"]
     database = services["db"]["environment"]
     application = services[application_service]["environment"]
@@ -383,7 +383,7 @@ def validate(config, application_service="backend"):
                     "RESTIC_REPOSITORY": "BACKUP_REPOSITORY",
                     "RESTIC_PASSWORD": "BACKUP_PASSWORD",
                 }.get(name, name)
-                if source in ("BACKUP_PASSWORD", "BACKUP_REPOSITORY"):
+                if interactive and source in ("BACKUP_PASSWORD", "BACKUP_REPOSITORY"):
                     prompt_backup_input(source, config=config)
                 else:
                     raise ConfigurationError(f"Missing required backup input: {source}")
@@ -477,14 +477,27 @@ def prepare_deployment_state(directory, project):
     state = deployment_state_path(directory, project)
     try:
         state.mkdir(mode=0o700, parents=True, exist_ok=True)
-        info = state.stat()
-        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
-            raise ConfigurationError(
-                "Deployment state directory must be owned by this user with mode 700"
-            )
     except OSError:
         raise ConfigurationError("Unable to prepare the deployment state directory") from None
+    verify_deployment_state(state)
     print(f"Production deployment state directory ready: {state}")
+
+
+def verify_deployment_state(state):
+    try:
+        info = state.stat()
+    except FileNotFoundError:
+        raise ConfigurationError(
+            "Deployment state is missing. Run make prepare-prod first."
+        ) from None
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.geteuid()
+        or stat.S_IMODE(info.st_mode) != 0o700
+    ):
+        raise ConfigurationError(
+            "Deployment state directory must be owned by this user with mode 700"
+        )
 
 
 if __name__ == "__main__":

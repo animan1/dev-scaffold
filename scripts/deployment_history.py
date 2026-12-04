@@ -13,7 +13,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from release_bundle import Rejected, image_id, manifest_values, revision, write_json_atomic
-from validate_prod_config import ConfigurationError, deployment_state_path
+from validate_prod_config import ConfigurationError, deployment_state_path, verify_deployment_state
 
 
 def previous_success(entries, project):
@@ -190,6 +190,7 @@ def main():
         if options.deploy:
             if not (options.manifest and options.compose_project):
                 parser.error("--deploy requires --manifest and --compose-project")
+            verify_deployment_state(directory)
             with (directory / "deployment.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 return deploy(
