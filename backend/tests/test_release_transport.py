@@ -678,12 +678,12 @@ def test_up_prod_checks_local_images_before_starting_services(
         assert " up -d" not in calls
         assert " run --rm" not in calls
     else:
-        assert " up -d --no-build --pull never db" in calls
-        assert " run --rm --no-deps --pull never backend python -m app.manage migrate" in calls
+        assert " up -d --no-build db" in calls
+        assert " run --rm --no-deps backend python -m app.manage migrate" in calls
         if expected_failure:
             assert calls.rstrip().endswith("python -m app.manage migrate")
         else:
-            assert calls.rstrip().endswith("up -d --no-build --pull never")
+            assert calls.rstrip().endswith("up -d --no-build")
         entry = json.loads(history.splitlines()[-1])
         assert entry["revision"] == revision
         assert entry["images"] == expected_images

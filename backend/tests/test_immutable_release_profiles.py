@@ -370,14 +370,14 @@ def test_server_rendered_release_path_builds_and_tests_its_exact_images() -> Non
     assert "--backend-user app" in build
     assert "--web-user nginx" in build
     assert "profiles/server-rendered-django/release.compose.yml" in verify
-    db_start = verify.index("up -d --no-build --pull never db")
+    db_start = verify.index("up -d --no-build db")
     production_check = verify.index("python -m app.manage check --deploy")
     migration = verify.index("python -m app.manage migrate")
     static_collection = verify.index("python -m app.manage collectstatic --noinput --clear")
-    application_start = verify.index("up -d --no-build --pull never\n")
+    application_start = verify.index("up -d --no-build\n")
     assert db_start < production_check < migration < static_collection < application_start
-    assert verify.count("run --rm --no-deps --pull never app") == 3
-    assert "up -d --no-build --pull never db app" not in verify
+    assert verify.count("run --rm --no-deps app") == 3
+    assert "up -d --no-build db app" not in verify
     assert "exec -T app python -m app.manage migrate" not in verify
     assert "/static/smoketest.txt" in smoke
     assert " logs || true" in smoke
@@ -456,7 +456,7 @@ def test_failed_migration_never_starts_a_persistent_application(
         + config_check
         + '  *" config --format json") printf "%s\\n" "$COMPOSE_JSON" ;;\n'
         f"  image*) echo linux/arm64 {image} ;;\n"
-        '  *"app python -m app.manage migrate"*) exit 23 ;;\n'
+        '  *"run --rm --no-deps app python -m app.manage migrate"*) exit 23 ;;\n'
         "esac\n"
     )
     fake_docker.chmod(0o755)
@@ -517,19 +517,16 @@ def test_failed_migration_never_starts_a_persistent_application(
         for command in commands
         if " compose " in command
     )
-    pull_flags = " --pull never" if target == "up-ephemeral" else ""
     database_start = next(
-        index
-        for index, command in enumerate(commands)
-        if f"up -d --no-build{pull_flags} db" in command
+        index for index, command in enumerate(commands) if "up -d --no-build db" in command
     )
     failed_migration = next(
         index
         for index, command in enumerate(commands)
-        if f"run --rm --no-deps{pull_flags} app python -m app.manage migrate" in command
+        if "run --rm --no-deps app python -m app.manage migrate" in command
     )
     assert database_start < failed_migration
-    assert not any(command.endswith(f"up -d --no-build{pull_flags}") for command in commands)
+    assert not any(command.endswith("up -d --no-build") for command in commands)
     assert not any("exec -T app" in command for command in commands)
 
 
