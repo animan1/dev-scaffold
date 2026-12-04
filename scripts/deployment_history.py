@@ -86,11 +86,19 @@ def retain_release(directory, attempt, previous, manifest):
             image_ids[role] = image_id(resolved)
             if reference.startswith("sha256:") and reference != resolved:
                 raise Rejected("previous release image differs from deployment history")
+        runtime_images = previous.get("runtime_images", {})
+        saved_ids = dict.fromkeys(
+            [*image_ids.values(), *(image_id(item["id"]) for item in runtime_images.values())]
+        )
         subprocess.run(
-            ["docker", "image", "save", "--output", str(work / "images.tar"), *image_ids.values()],
+            ["docker", "image", "save", "--output", str(work / "images.tar"), *saved_ids],
             check=True,
         )
         (work / "image-ids.json").write_text(json.dumps(image_ids, sort_keys=True) + "\n")
+        if runtime_images:
+            (work / "runtime-images.json").write_text(
+                json.dumps(runtime_images, sort_keys=True) + "\n"
+            )
         profile = values["SCAFFOLD_PROFILE"]
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", profile):
             raise Rejected("invalid previous release profile")
@@ -111,7 +119,7 @@ def retain_release(directory, attempt, previous, manifest):
     return str(destination.relative_to(directory))
 
 
-def deploy(directory, manifest, compose_project, command, backup):
+def deploy(directory, manifest, compose_project, command, backup, runtime_images):
     values = manifest_values(manifest)
     now = time.time_ns()
     entry = {
@@ -121,6 +129,7 @@ def deploy(directory, manifest, compose_project, command, backup):
             "web": values["RELEASE_WEB_IMAGE"],
         },
         "compose_project": compose_project,
+        "runtime_images": runtime_images,
         "manifest": str(manifest.resolve()),
         "deployment_started": False,
         "outcome": "pending",
@@ -159,6 +168,7 @@ def main():
     parser.add_argument("project")
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--compose-project")
+    parser.add_argument("--runtime-images", type=json.loads)
     parser.add_argument("--backup", action="store_true")
     parser.add_argument("--deploy", nargs=argparse.REMAINDER)
     options = parser.parse_args()
@@ -175,6 +185,7 @@ def main():
                     options.compose_project,
                     options.deploy,
                     options.backup,
+                    options.runtime_images,
                 )
         else:
             for entry in sorted((directory / "deployments").glob("*.json")):

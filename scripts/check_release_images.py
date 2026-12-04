@@ -11,6 +11,7 @@ from time import time
 
 from record_local_release import inspect_image
 from release_bundle import Rejected, manifest_values, write_json_atomic
+from release_bundle import image_id as validate_image_id
 
 
 def recorded_images(options):
@@ -117,20 +118,33 @@ def check_deployment(options):
     if services[backend].get("environment", {}).get("RELEASE_REVISION") != revision:
         raise ValueError(f"{backend} must report the recorded release revision")
     default_platform = os.environ.get("DOCKER_DEFAULT_PLATFORM") or engine_platform()
+    runtime_images = {}
     for name, service in services.items():
         reference = service.get("image")
         if not reference:
             raise ValueError(f"{name} must have a local runtime image")
         expected = service.get("platform") or default_platform
         try:
-            actual = subprocess.check_output(
-                ["docker", "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", reference],
+            actual, identity = subprocess.check_output(
+                [
+                    "docker",
+                    "image",
+                    "inspect",
+                    "--format",
+                    "{{.Os}}/{{.Architecture}} {{.Id}}",
+                    reference,
+                ],
                 text=True,
-            ).strip()
+            ).split()
         except subprocess.CalledProcessError:
             raise ValueError(f"load the runtime image for {name} before running up-prod") from None
         if actual != expected:
             raise ValueError(f"{name} image architecture is {actual}, expected {expected}")
+        durable_id = validate_image_id(identity)
+        if reference.startswith("sha256:") and reference != durable_id:
+            raise ValueError(f"{name} image ID does not match the recorded ID")
+        runtime_images[name] = {"id": durable_id, "reference": reference, "platform": actual}
+    print(json.dumps(runtime_images, sort_keys=True))
 
 
 def main():

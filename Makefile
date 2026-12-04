@@ -459,12 +459,12 @@ logs-ephemeral: ## Follow recent ephemeral logs
 LOCAL_TLS ?= 0
 # MAKE_COMMAND avoids marking the history wrapper recursive during --dry-run.
 up-prod: prepare-prod ## Deploy the recorded production release from local images
-	@set -o pipefail; $(COMPOSE_PROD) config --format json | \
+	@set -e -o pipefail; runtime_images="$$( $(COMPOSE_PROD) config --format json | \
 		python3 "$(SCAFFOLD_ROOT)scripts/check_release_images.py" --manifest "$(RELEASE_FILE)" \
-		--profile "$(SCAFFOLD_PROFILE)" --deployment-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)"
-	@python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" \
+		--profile "$(SCAFFOLD_PROFILE)" --deployment-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)" )"; \
+	python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" \
 		"$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --manifest "$(RELEASE_FILE)" \
-		--compose-project "$(PROD_COMPOSE_PROJECT)" \
+		--compose-project "$(PROD_COMPOSE_PROJECT)" --runtime-images "$$runtime_images" \
 		$(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),--backup) \
 		--deploy "$(MAKE_COMMAND)" deploy-release \
 		'COMPOSE=$(COMPOSE_PROD)' RELEASE_PULL=true 'RELEASE_START_FLAGS=--pull never'
