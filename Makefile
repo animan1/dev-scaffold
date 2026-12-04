@@ -458,10 +458,14 @@ prepare-ephemeral: .check-ephemeral-project ## Prepare isolated, non-secret rele
 			-addext 'subjectAltName=DNS:$(HOST_INGRESS_HOST),IP:127.0.0.1,DNS:localhost'; \
 	fi
 
-initialize-ephemeral: prepare-ephemeral ## Initialize test data through the recorded-release workflow
+.PHONY: .check-ephemeral-release
+.check-ephemeral-release: prepare-ephemeral
+	@set -o pipefail; $(call RELEASE_RUNTIME_IMAGES,$(COMPOSE_EPHEMERAL)) --release-images-only >/dev/null
+
+initialize-ephemeral: .check-ephemeral-release ## Initialize test data through the recorded-release workflow
 	$(MAKE) initialize-release 'COMPOSE=$(COMPOSE_EPHEMERAL)' RELEASE_PULL=true
 
-up-ephemeral: prepare-ephemeral ## Start the recorded release with test-environment inputs
+up-ephemeral: .check-ephemeral-release ## Start the recorded release with test-environment inputs
 	$(MAKE) deploy-release 'COMPOSE=$(COMPOSE_EPHEMERAL)' RELEASE_PULL=true
 
 down-ephemeral: ## Stop ephemeral services while preserving test volumes
@@ -472,10 +476,11 @@ rm-ephemeral: ## Remove ephemeral services and disposable test volumes
 logs-ephemeral: ## Follow recent ephemeral logs
 
 LOCAL_TLS ?= 0
-PROD_RUNTIME_IMAGES = $(COMPOSE_PROD) config --format json | \
+RELEASE_RUNTIME_IMAGES = $(1) config --format json | \
 	python3 "$(SCAFFOLD_ROOT)scripts/check_release_images.py" --manifest "$(RELEASE_FILE)" \
 	--profile "$(SCAFFOLD_PROFILE)" $(if $(BACKUP_BUILD_COMMAND),--require-backup) \
 	--deployment-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)"
+PROD_RUNTIME_IMAGES = $(call RELEASE_RUNTIME_IMAGES,$(COMPOSE_PROD))
 
 # MAKE_COMMAND avoids marking the history wrapper recursive during --dry-run.
 up-prod: prepare-prod ## Deploy the recorded production release from local images
