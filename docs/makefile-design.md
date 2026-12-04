@@ -15,9 +15,9 @@ An environment-specific command must name its environment explicitly; bare
 `make up` is not a canonical command under this contract.
 
 For runtime operations, `<component>` is a Compose `<service>` name, such as
-`backend` or `backup`. Service-scoped lifecycle commands must leave other
-persistent services running or stopped as they are. Required dependencies must
-already be available.
+`backend` or `backup`. Service-scoped lifecycle commands must not start, stop,
+or recreate other persistent services. Required dependencies must already be
+available.
 Unknown service selectors must fail before service changes.
 
 Use the same name for an application component and its Compose service. For
