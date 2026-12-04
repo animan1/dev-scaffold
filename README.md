@@ -249,11 +249,13 @@ Nginx sidecar. The host proxy does hostname routing and TLS only. It receives no
 application secrets, volume access, or Docker-socket access; static and media
 delivery remain inside the application's Compose boundary.
 
+Set `HOST_INGRESS_PORT` in `deploy/.env.prod` to the loopback origin port
+assigned by infra. It defaults to `18080` when omitted.
+
 ```bash
-make up-prod HOST_INGRESS=1 HOST_INGRESS_PORT=18080
-make verify-prod HOST_INGRESS_PORT=18080 \
-  HOST_INGRESS_HOST=app.example.com
-make down-prod HOST_INGRESS=1 HOST_INGRESS_PORT=18080
+make up-prod
+make verify-prod HOST_INGRESS_HOST=app.example.com
+make down-prod
 ```
 
 `wait-prod` and `verify-prod` connect to `https://$(HOST_INGRESS_HOST)` on port 443

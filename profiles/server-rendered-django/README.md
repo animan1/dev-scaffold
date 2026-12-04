@@ -36,7 +36,8 @@ The production Compose definition contains a two-image application set:
 - `-web` is a non-root, application-owned Nginx image. It proxies all dynamic
   routes to Gunicorn and mounts `staticfiles` and `media` read-only.
 
-The web origin binds only to `127.0.0.1:${RELEASE_HTTP_PORT}`. A separately
+The web origin binds only to loopback. Set its port with `HOST_INGRESS_PORT`
+in `deploy/.env.prod` (default `18080`). A separately
 owned host reverse proxy routes the public hostname to that origin and owns
 TLS. It does not join the application network, receive application credentials,
 mount application volumes, or access the Docker socket.
