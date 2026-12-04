@@ -285,6 +285,80 @@ def test_normal_release_keeps_native_build_and_pull_behavior(profile: str) -> No
     assert output.index("pull ") < output.index("up -d")
 
 
+@pytest.mark.parametrize("backup_fails", [False, True])
+def test_standalone_migration_requires_a_backup(
+    backup_fails: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    image = "sha256:" + "a" * 64
+    manifest = tmp_path / "release.env"
+    manifest.write_text(
+        f"SCAFFOLD_PROFILE=react-vite\nRELEASE_REVISION={revision}\n"
+        f"RELEASE_BACKEND_IMAGE={image}\nRELEASE_WEB_IMAGE={image}\nRELEASE_BACKUP_IMAGE={image}\n"
+    )
+    state = tmp_path / "state"
+    (state / "migration-test" / "prod").mkdir(parents=True, mode=0o700)
+    log = tmp_path / "docker.log"
+    docker = tmp_path / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        'echo "$*" >> "$DOCKER_LOG"\n'
+        'case "$*" in\n'
+        '  *"config --format json") printf "%s\\n" "$COMPOSE_JSON" ;;\n'
+        "  version*) echo linux/arm64 ;;\n"
+        f"  image*) echo linux/arm64 {image} ;;\n"
+        '  *"backup once") [ "$BACKUP_FAILS" = 0 ] || exit 23; printf "BACKUP_SNAPSHOT_ID=%064d\\n" 1 ;;\n'
+        "esac\n"
+    )
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("DOCKER_LOG", str(log))
+    monkeypatch.setenv("BACKUP_FAILS", str(int(backup_fails)))
+    monkeypatch.delenv("DOCKER_DEFAULT_PLATFORM", raising=False)
+    monkeypatch.setenv(
+        "COMPOSE_JSON",
+        json.dumps(
+            {
+                "services": {
+                    "backend": {"image": image, "environment": {"RELEASE_REVISION": revision}},
+                    **dict.fromkeys(("nginx", "db", "backup", "backup-init"), {"image": image}),
+                }
+            }
+        ),
+    )
+    result = subprocess.run(
+        [
+            "make",
+            "-o",
+            "prepare-prod",
+            "migrate-prod",
+            "SCAFFOLD_PROFILE=react-vite",
+            "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
+            "PROJECT_NAME=migration-test",
+            f"DEPLOYMENT_STATE_DIR={state}",
+            f"RELEASE_FILE={manifest}",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode != 0) == backup_fails, result.stderr
+    calls = log.read_text()
+    assert "backup once" in calls
+    assert "collectstatic" not in calls
+    assert not any(line.endswith("up -d --no-build --pull never") for line in calls.splitlines())
+    (record,) = (state / "migration-test" / "prod" / "deployments").glob("*.json")
+    entry = json.loads(record.read_text())
+    assert entry["operation"] == "migrate"
+    if backup_fails:
+        assert "app.manage migrate" not in calls
+        assert entry["outcome"] == "failed"
+    else:
+        assert calls.index("backup once") < calls.index("app.manage migrate")
+        assert entry["snapshot"] == f"{1:064d}"
+        assert entry["outcome"] == "succeeded"
+
+
 @pytest.mark.parametrize(
     ("target", "stale"), [("up-prod-db", False), ("up-prod-db", True), ("restart-prod", True)]
 )

@@ -37,7 +37,7 @@ def previous_rollback_tag(entries, project):
     return ""
 
 
-def take_snapshot(make, tag, previous_tag):
+def take_snapshot(make, tag="", previous_tag=""):
     result = subprocess.run(
         [
             make,
@@ -125,7 +125,7 @@ def retain_release(directory, attempt, previous, manifest):
     return str(destination.relative_to(directory))
 
 
-def deploy(directory, manifest, compose_project, command, backup, runtime_images):
+def deploy(directory, manifest, compose_project, command, backup, runtime_images, migration_only):
     values = manifest_values(manifest)
     now = time.time_ns()
     entry = {
@@ -143,6 +143,8 @@ def deploy(directory, manifest, compose_project, command, backup, runtime_images
     }
     if backup:
         entry["images"]["backup"] = values["RELEASE_BACKUP_IMAGE"]
+    if migration_only:
+        entry["operation"] = "migrate"
     entries = directory / "deployments"
     entries.mkdir(mode=0o700, exist_ok=True)
     previous = previous_success(entries, compose_project) if backup else None
@@ -158,6 +160,8 @@ def deploy(directory, manifest, compose_project, command, backup, runtime_images
                 command[0], tag, previous_rollback_tag(entries, compose_project)
             )
             entry["rollback_tag"] = tag
+        elif migration_only:
+            entry["snapshot"] = take_snapshot(command[0])
         entry["deployment_started"] = True
         write_json_atomic(destination, entry)
         result = subprocess.run(command, check=False)
@@ -178,6 +182,7 @@ def main():
     parser.add_argument("--compose-project")
     parser.add_argument("--runtime-images", type=json.loads)
     parser.add_argument("--backup", action="store_true")
+    parser.add_argument("--migration-only", action="store_true")
     parser.add_argument("--deploy", nargs=argparse.REMAINDER)
     options = parser.parse_args()
     try:
@@ -194,6 +199,7 @@ def main():
                     options.deploy,
                     options.backup,
                     options.runtime_images,
+                    options.migration_only,
                 )
         else:
             for entry in sorted((directory / "deployments").glob("*.json")):
