@@ -11,6 +11,9 @@ from time import time
 
 from record_local_release import inspect_image
 from release_bundle import Rejected, manifest_values, write_json_atomic
+from release_bundle import image_id as validate_image_id
+
+PINNED_IMAGE = re.compile(r"(?:[a-zA-Z0-9_./:-]+@)?sha256:[0-9a-f]{64}")
 
 
 def recorded_images(options):
@@ -21,9 +24,14 @@ def recorded_images(options):
     if values.get("SCAFFOLD_PROFILE") != options.profile:
         raise ValueError("recorded release profile does not match the selected profile")
     images = {}
-    for role in ("backend", "web"):
+    roles = (
+        ("backend", "web", "backup")
+        if (options.require_backup or "RELEASE_BACKUP_IMAGE" in values)
+        else ("backend", "web")
+    )
+    for role in roles:
         reference = values.get(f"RELEASE_{role.upper()}_IMAGE", "")
-        if not re.fullmatch(r"(?:[a-zA-Z0-9_./:-]+@)?sha256:[0-9a-f]{64}", reference):
+        if not PINNED_IMAGE.fullmatch(reference):
             raise ValueError(f"{role} image must have a pinned ID or digest")
         images[role] = reference
     return revision, images
@@ -41,9 +49,8 @@ def check(options):
     platform = options.platform or engine_platform()
     image_ids = {}
     for role, reference in images.items():
-        image_id = inspect_image(
-            reference, role, revision, platform, getattr(options, f"{role}_user")
-        )
+        user = "scaffold-backup" if role == "backup" else getattr(options, f"{role}_user")
+        image_id = inspect_image(reference, role, revision, platform, user)
         if reference.startswith("sha256:") and image_id != reference:
             raise ValueError(f"{role} image ID does not match the recorded ID")
         image_ids[role] = image_id
@@ -59,21 +66,32 @@ def check(options):
         cached = json.loads(evidence.read_text())
     except (FileNotFoundError, json.JSONDecodeError):
         cached = None
-    probes = (("backend", "python"), ("backend", "gunicorn"), ("web", "nginx"))
+    probes = [
+        ("backend", "python", "--version"),
+        ("backend", "gunicorn", "--version"),
+        ("web", "nginx", "-v"),
+    ]
+    if "backup" in images:
+        probes.extend(
+            [
+                ("backup", "pg_dump", "--version"),
+                ("backup", "restic", "version"),
+                ("backup", "rclone", "version"),
+            ]
+        )
     cached_versions = cached.get("versions") if isinstance(cached, dict) else None
     if (
         isinstance(cached_versions, dict)
-        and all(isinstance(cached_versions.get(tool), str) for _, tool in probes)
+        and all(isinstance(cached_versions.get(tool), str) for _, tool, _ in probes)
         and all(cached.get(key) == value for key, value in identity.items())
     ):
-        for _, tool in probes:
+        for _, tool, _ in probes:
             print(cached_versions[tool])
         print(f"Reused image validation for {revision} on {platform}")
         return
 
     versions = {}
-    for role, tool in probes:
-        flag = "-v" if tool == "nginx" else "--version"
+    for role, tool, flag in probes:
         result = subprocess.run(
             [
                 "docker",
@@ -81,6 +99,7 @@ def check(options):
                 "--rm",
                 "--pull=never",
                 "--network=none",
+                *(["--tmpfs", "/var/lib/postgresql/data"] if role == "backup" else []),
                 "--platform",
                 platform,
                 "--entrypoint",
@@ -111,26 +130,42 @@ def check_deployment(options):
     revision, images = recorded_images(options)
     services = json.load(sys.stdin)["services"]
     backend, web = options.deployment_services
-    for role, service in (("backend", backend), ("web", web)):
+    release_services = [("backend", backend), ("web", web)]
+    if options.require_backup:
+        release_services.extend([("backup", "backup"), ("backup", "backup-init")])
+    for role, service in release_services:
         if services.get(service, {}).get("image") != images[role]:
             raise ValueError(f"{service} must use its recorded release image")
     if services[backend].get("environment", {}).get("RELEASE_REVISION") != revision:
         raise ValueError(f"{backend} must report the recorded release revision")
     default_platform = os.environ.get("DOCKER_DEFAULT_PLATFORM") or engine_platform()
+    runtime_images = {}
     for name, service in services.items():
-        reference = service.get("image")
-        if not reference:
-            raise ValueError(f"{name} must have a local runtime image")
+        reference = service.get("image", "")
+        if not PINNED_IMAGE.fullmatch(reference):
+            raise ValueError(f"{name} runtime image must have a pinned ID or digest")
         expected = service.get("platform") or default_platform
         try:
-            actual = subprocess.check_output(
-                ["docker", "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", reference],
+            actual, identity = subprocess.check_output(
+                [
+                    "docker",
+                    "image",
+                    "inspect",
+                    "--format",
+                    "{{.Os}}/{{.Architecture}} {{.Id}}",
+                    reference,
+                ],
                 text=True,
-            ).strip()
+            ).split()
         except subprocess.CalledProcessError:
             raise ValueError(f"load the runtime image for {name} before running up-prod") from None
         if actual != expected:
             raise ValueError(f"{name} image architecture is {actual}, expected {expected}")
+        durable_id = validate_image_id(identity)
+        if reference.startswith("sha256:") and reference != durable_id:
+            raise ValueError(f"{name} image ID does not match the recorded ID")
+        runtime_images[name] = {"id": durable_id, "reference": reference, "platform": actual}
+    print(json.dumps(runtime_images, sort_keys=True))
 
 
 def main():
@@ -140,6 +175,7 @@ def main():
     parser.add_argument("--platform")
     parser.add_argument("--backend-user")
     parser.add_argument("--web-user")
+    parser.add_argument("--require-backup", action="store_true")
     parser.add_argument("--deployment-services", nargs=2, metavar=("BACKEND", "WEB"))
     options = parser.parse_args()
     try:

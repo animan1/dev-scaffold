@@ -67,6 +67,7 @@ def test_image_check_uses_only_recorded_local_images(
         "make",
         "image-check",
         "SCAFFOLD_PROFILE=react-vite",
+        "SCAFFOLD_BACKUP_PROFILE=none",
         "RELEASE_PLATFORM=",
         "RELEASE_BACKEND_USER=app",
         f"RELEASE_FILE={manifest}",
@@ -238,6 +239,7 @@ def test_normal_release_keeps_native_build_and_pull_behavior(profile: str) -> No
         "override",
         "runtime-revision",
         "missing",
+        "mutable-dependency",
         "architecture",
         "state",
         "migration",
@@ -245,6 +247,7 @@ def test_normal_release_keeps_native_build_and_pull_behavior(profile: str) -> No
         "backup-same-revision",
         "backup-failure",
         "backup-retention-failure",
+        "backup-missing-pin",
     ],
 )
 def test_up_prod_checks_local_images_before_starting_services(
@@ -253,11 +256,22 @@ def test_up_prod_checks_local_images_before_starting_services(
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     backend = "sha256:" + "a" * 64
     web = "sha256:" + "b" * 64
+    database = "sha256:" + "c" * 64
+    previous_database = "sha256:" + "d" * 64
+    with_backup = failure.startswith("backup")
+    backup_image = "sha256:" + "e" * 64
+    expected_images = {"backend": backend, "web": web}
+    expected_images.update({"backup": backup_image} if with_backup else {})
     manifest = tmp_path / "release.env"
     recorded_revision = "0" * 40 if failure == "revision" else revision
     manifest.write_text(
         f"SCAFFOLD_PROFILE=react-vite\nRELEASE_REVISION={recorded_revision}\n"
         f"RELEASE_BACKEND_IMAGE={backend}\nRELEASE_WEB_IMAGE={web}\n"
+        + (
+            f"RELEASE_BACKUP_IMAGE={backup_image}\n"
+            if with_backup and failure != "backup-missing-pin"
+            else ""
+        )
     )
     docker = tmp_path / "docker"
     docker.write_text(
@@ -266,15 +280,15 @@ def test_up_prod_checks_local_images_before_starting_services(
         'case "$*" in\n'
         '  *"config --format json") printf "%s\\n" "$COMPOSE_JSON" ;;\n'
         "  version*) echo linux/arm64 ;;\n"
-        '  image*"{{.Id}}"*) for reference do :; done; printf "%s\\n" "$reference" ;;\n'
+        '  image*"--format {{.Id}} "*) for reference do :; done; printf "%s\\n" "$reference" ;;\n'
         '  "image save"*) [ "$FAILURE" != backup-retention-failure ] && touch "$4" ;;\n'
-        '  image*"test/db:"*)\n'
+        '  image*"test/db@"*)\n'
         '    case "$FAILURE" in\n'
         "      missing) exit 1 ;;\n"
-        "      architecture) echo linux/amd64; exit 0 ;;\n"
+        f"      architecture) echo linux/amd64 {database}; exit 0 ;;\n"
         "    esac\n"
-        "    echo linux/arm64 ;;\n"
-        "  image*) echo linux/arm64 ;;\n"
+        f"    echo linux/arm64 {database} ;;\n"
+        '  image*) for reference do :; done; printf "linux/arm64 %s\\n" "$reference" ;;\n'
         '  *"backup once")\n'
         '    [ "$FAILURE" != backup-failure ] || exit 23\n'
         '    printf "BACKUP_SNAPSHOT_ID=%064d\\n" 1 ;;\n'
@@ -306,7 +320,16 @@ def test_up_prod_checks_local_images_before_starting_services(
                         },
                     },
                     "nginx": {"image": web},
-                    "db": {"image": "test/db:16"},
+                    "db": {
+                        "image": "test/db:16"
+                        if failure == "mutable-dependency"
+                        else "test/db@sha256:" + "f" * 64
+                    },
+                    **(
+                        dict.fromkeys(("backup", "backup-init"), {"image": backup_image})
+                        if with_backup
+                        else {}
+                    ),
                 }
             }
         ),
@@ -317,7 +340,6 @@ def test_up_prod_checks_local_images_before_starting_services(
         (state / project / "prod").mkdir(parents=True, mode=0o700)
     entries = state / project / "prod" / "deployments"
     monkeypatch.setenv("ATTEMPT_RECORD_DIR", str(entries))
-    with_backup = failure.startswith("backup")
     previous_revision = (
         subprocess.check_output(["git", "rev-parse", "HEAD^"], cwd=ROOT, text=True).strip()
         if with_backup and failure != "backup-same-revision"
@@ -325,7 +347,14 @@ def test_up_prod_checks_local_images_before_starting_services(
     )
     previous = {
         "revision": previous_revision,
-        "images": {"backend": backend, "web": web},
+        "images": expected_images,
+        "runtime_images": {
+            "db": {
+                "id": previous_database,
+                "reference": "test/db@sha256:" + "1" * 64,
+                "platform": "linux/arm64",
+            },
+        },
     }
     if with_backup:
         entries.mkdir()
@@ -382,7 +411,7 @@ def test_up_prod_checks_local_images_before_starting_services(
             assert "backup once" not in calls
             assert not list((entries.parent / "releases").iterdir())
     elif expected_failure and failure != "migration":
-        assert not history
+        assert len(history.splitlines()) == int(with_backup)
         if failure == "runtime-revision":
             assert "backend must report the recorded release revision" in result.stderr
         assert " up -d" not in calls
@@ -396,7 +425,8 @@ def test_up_prod_checks_local_images_before_starting_services(
             assert calls.rstrip().endswith("up -d --no-build --pull never")
         entry = json.loads(history.splitlines()[-1])
         assert entry["revision"] == revision
-        assert entry["images"] == {"backend": backend, "web": web}
+        assert entry["images"] == expected_images
+        assert entry["runtime_images"]["db"]["id"] == database
         assert entry["compose_project"] == f"{project}-prod"
         assert entry["outcome"] == ("failed" if expected_failure else "succeeded")
         if failure == "backup":
@@ -409,6 +439,13 @@ def test_up_prod_checks_local_images_before_starting_services(
             assert entry["previous"]["images"] == previous["images"]
             assert (artifact_path / "source.tar").is_file()
             assert (artifact_path / "images.tar").is_file()
+            assert (
+                json.loads((artifact_path / "runtime-images.json").read_text())
+                == (previous["runtime_images"])
+            )
+            saved = next(line for line in calls.splitlines() if line.startswith("image save"))
+            assert previous_database in saved
+            assert database not in saved
             assert (artifact_path / "image-check.json").read_bytes() == image_evidence.read_bytes()
             assert (artifact_path / "release.env").read_bytes() == (
                 manifest.with_name(f"{previous_revision}.env").read_bytes()
@@ -506,8 +543,9 @@ def test_push_records_both_digests_and_selected_profile(
 
 
 @pytest.mark.parametrize("failure", [None, "revision", "platform", "user"])
+@pytest.mark.parametrize("include_backup", [False, True])
 def test_local_manifest_pins_verified_images_or_preserves_previous_manifest(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str | None
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str | None, include_backup: bool
 ) -> None:
     spec = importlib.util.spec_from_file_location(
         "record_local_release", ROOT / "scripts/record_local_release.py"
@@ -528,7 +566,15 @@ def test_local_manifest_pins_verified_images_or_preserves_previous_manifest(
     if failure == "platform":
         image["Architecture"] = "amd64"
     monkeypatch.setattr(
-        module.subprocess, "check_output", lambda *args, **kwargs: json.dumps([image])
+        module.subprocess,
+        "check_output",
+        lambda command, **kwargs: json.dumps(
+            [
+                {**image, "Config": {"Labels": labels, "User": "scaffold-backup"}}
+                if command[-1] == "backup:commit"
+                else image
+            ]
+        ),
     )
     output = tmp_path / "release.env"
     output.write_text("previous release\n")
@@ -538,6 +584,7 @@ def test_local_manifest_pins_verified_images_or_preserves_previous_manifest(
         prefix="local/dev-scaffold",
         backend="backend:commit",
         web="web:commit",
+        backup="backup:commit" if include_backup else None,
         backend_user="app",
         web_user=None,
         platform="linux/arm64",
@@ -551,4 +598,5 @@ def test_local_manifest_pins_verified_images_or_preserves_previous_manifest(
         module.record(options)
         assert f"RELEASE_BACKEND_IMAGE={image['Id']}" in output.read_text()
         assert f"RELEASE_WEB_IMAGE={image['Id']}" in output.read_text()
+        assert (f"RELEASE_BACKUP_IMAGE={image['Id']}" in output.read_text()) == include_backup
         assert output.stat().st_mode & 0o077 == 0

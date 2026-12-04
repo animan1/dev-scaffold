@@ -35,7 +35,8 @@ RELEASE_PULL ?= $(COMPOSE) pull $(APPLICATION_SERVICE) $(PROD_WEB_SERVICE)
 RUN_RELEASE = $(COMPOSE) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) $(APPLICATION_SERVICE)
 # Resolve production configuration before a release manifest or its images exist.
 PROD_CONFIG = RELEASE_BACKEND_IMAGE=$(RELEASE_BACKEND_TAG) RELEASE_WEB_IMAGE=$(RELEASE_WEB_TAG) \
-	RELEASE_IMAGE_PREFIX=$(RELEASE_IMAGE_PREFIX) RELEASE_REVISION=$(RELEASE_REVISION) $(COMPOSE_PROD_BASE)
+	RELEASE_IMAGE_PREFIX=$(RELEASE_IMAGE_PREFIX) RELEASE_REVISION=$(RELEASE_REVISION) \
+	$(if $(RELEASE_BACKUP_IMAGE),RELEASE_BACKUP_IMAGE="$(RELEASE_BACKUP_IMAGE)") $(COMPOSE_PROD_BASE)
 HOST_INGRESS ?= 1
 # Capture tenant/operator input before the smoke-test placeholder default.
 PREPARE_PUBLIC_HOST := $(HOST_INGRESS_HOST)
@@ -100,10 +101,11 @@ build: ## Build and record production images from a clean checkout
 		docker build -f "$$context/$(RELEASE_WEB_DOCKERFILE)" \
 			-t $(RELEASE_WEB_TAG) $(if $(RELEASE_PLATFORM),--platform $(RELEASE_PLATFORM)) \
 			--label org.opencontainers.image.revision="$$head" "$$context"; \
-		$(if $(BACKUP_BUILD_COMMAND),$(call BACKUP_BUILD_COMMAND,"$$context");) \
+		$(if $(BACKUP_BUILD_COMMAND),$(call BACKUP_BUILD_COMMAND,"$$context",$$head);) \
 		python3 scripts/record_local_release.py --revision "$$head" \
 			--profile $(SCAFFOLD_PROFILE) --prefix $(RELEASE_IMAGE_PREFIX) \
 			--backend $(RELEASE_BACKEND_TAG) --web $(RELEASE_WEB_TAG) \
+			$(if $(BACKUP_BUILD_COMMAND),--backup "$(RELEASE_BACKUP_IMAGE)") \
 			$(if $(RELEASE_BACKEND_USER),--backend-user $(RELEASE_BACKEND_USER)) \
 			$(if $(RELEASE_WEB_USER),--web-user $(RELEASE_WEB_USER)) \
 			$(if $(RELEASE_PLATFORM),--platform $(RELEASE_PLATFORM)) --output $(RELEASE_FILE)
@@ -112,6 +114,7 @@ build: ## Build and record production images from a clean checkout
 image-check: ## Validate recorded application images and report installed versions
 	@python3 "$(SCAFFOLD_ROOT)scripts/check_release_images.py" --manifest "$(RELEASE_FILE)" \
 		--profile "$(SCAFFOLD_PROFILE)" $(if $(RELEASE_PLATFORM),--platform "$(RELEASE_PLATFORM)") \
+		$(if $(BACKUP_BUILD_COMMAND),--require-backup) \
 		$(if $(RELEASE_BACKEND_USER),--backend-user "$(RELEASE_BACKEND_USER)") \
 		$(if $(RELEASE_WEB_USER),--web-user "$(RELEASE_WEB_USER)")
 
@@ -459,12 +462,13 @@ logs-ephemeral: ## Follow recent ephemeral logs
 LOCAL_TLS ?= 0
 # MAKE_COMMAND avoids marking the history wrapper recursive during --dry-run.
 up-prod: prepare-prod ## Deploy the recorded production release from local images
-	@set -o pipefail; $(COMPOSE_PROD) config --format json | \
+	@set -e -o pipefail; runtime_images="$$( $(COMPOSE_PROD) config --format json | \
 		python3 "$(SCAFFOLD_ROOT)scripts/check_release_images.py" --manifest "$(RELEASE_FILE)" \
-		--profile "$(SCAFFOLD_PROFILE)" --deployment-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)"
-	@python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" \
+		--profile "$(SCAFFOLD_PROFILE)" $(if $(BACKUP_BUILD_COMMAND),--require-backup) \
+		--deployment-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)" )"; \
+	python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" \
 		"$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --manifest "$(RELEASE_FILE)" \
-		--compose-project "$(PROD_COMPOSE_PROJECT)" \
+		--compose-project "$(PROD_COMPOSE_PROJECT)" --runtime-images "$$runtime_images" \
 		$(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),--backup) \
 		--deploy "$(MAKE_COMMAND)" deploy-release \
 		'COMPOSE=$(COMPOSE_PROD)' RELEASE_PULL=true 'RELEASE_START_FLAGS=--pull never'

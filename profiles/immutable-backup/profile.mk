@@ -5,7 +5,7 @@ BACKUP_RCLONE_SOURCE ?= rclone/rclone:1.74.4
 BACKUP_POSTGRES_IMAGE ?= $(BACKUP_POSTGRES_SOURCE)@sha256:38471f330eb885e04de130b768d6db4e10469e2311879c7e5c699f6d2d8a1c74
 BACKUP_RESTIC_IMAGE ?= $(BACKUP_RESTIC_SOURCE)@sha256:136600b6ff6843d61d355f7f71f460a166429f35de6fd11b568fece3c9a4d510
 BACKUP_RCLONE_IMAGE ?= $(BACKUP_RCLONE_SOURCE)@sha256:c61954aaa32328a5486715dd063a81c7879f5195ad3505cd362deddd509dc4a1
-BACKUP_IMAGE ?= local/$(PROJECT_NAME)-backup:$(shell git -C $(SCAFFOLD_ROOT) rev-parse HEAD)
+RELEASE_BACKUP_IMAGE ?= local/$(PROJECT_NAME)-backup:$(shell git -C $(SCAFFOLD_ROOT) rev-parse HEAD)
 BACKUP_DOCKERFILE := profiles/immutable-backup/Dockerfile
 DEPENDENCY_IMAGE_FILES += $(BACKUP_DOCKERFILE) profiles/immutable-backup/profile.mk
 BACKUP_COMPOSE_FILE := profiles/immutable-backup/compose.yml
@@ -19,7 +19,6 @@ BACKUP_SERVICE ?= backup
 BACKUP_SNAPSHOT ?= latest
 BACKUP_RESTORE_CONFIRM_VALUE := restore-production-database
 BACKUP_BUILD ?= $(MAKE) build-backup-image
-export BACKUP_IMAGE
 ifneq ($(origin BACKUP_LOCAL_PATH),undefined)
 export BACKUP_LOCAL_PATH
 endif
@@ -51,7 +50,7 @@ BACKUP_COMPOSE_CONTRACT = COMPOSE_PROJECT_NAME=$(BACKUP_COMPOSE_CONTRACT_PROJECT
 	BACKUP_RUNTIME_GID=$(shell id -g) \
 	RELEASE_BACKEND_IMAGE=local/backup-contract-backend:test \
 	RELEASE_WEB_IMAGE=local/backup-contract-web:test \
-	BACKUP_IMAGE=local/backup-contract:test \
+	RELEASE_BACKUP_IMAGE=local/backup-contract:test \
 	docker compose $(BACKUP_COMPOSE_CONTRACT_PROJECT_DIRECTORY) \
 	$(BACKUP_COMPOSE_CONTRACT_FILES) --env-file $(BACKUP_COMPOSE_CONTRACT_ENV_FILE) \
 	--profile monitoring
@@ -59,7 +58,7 @@ BACKUP_COMPOSE_CONTRACT = COMPOSE_PROJECT_NAME=$(BACKUP_COMPOSE_CONTRACT_PROJECT
 BACKUP_RUN_PROD = $(COMPOSE_PROD) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) \
 	$(if $(BACKUP_ROLLBACK_TAG),-e BACKUP_ROLLBACK_TAG -e BACKUP_PREVIOUS_ROLLBACK_TAG )$(BACKUP_SERVICE)
 BACKUP_EXERCISE_COMPOSE = COMPOSE_PROJECT_NAME=$(BACKUP_EXERCISE_PROJECT) \
-	BACKUP_IMAGE=$(BACKUP_IMAGE) BACKUP_LOCAL_PATH=$(BACKUP_EXERCISE_ROOT)/repository \
+	RELEASE_BACKUP_IMAGE=$(RELEASE_BACKUP_IMAGE) BACKUP_LOCAL_PATH=$(BACKUP_EXERCISE_ROOT)/repository \
 	BACKUP_PUBLICATION_PATH=$(BACKUP_EXERCISE_ROOT)/publication \
 	BACKUP_RUNTIME_GID=$(shell id -g) \
 	BACKUP_POSTGRES_IMAGE=$(BACKUP_POSTGRES_IMAGE) BACKUP_REPOSITORY=/backups \
@@ -84,7 +83,8 @@ BACKUP_BUILD_COMMAND = docker build -f $(if $(1),$(1)/)$(BACKUP_DOCKERFILE) \
 		--build-arg POSTGRES_IMAGE=$(BACKUP_POSTGRES_IMAGE) \
 		--build-arg RESTIC_IMAGE=$(BACKUP_RESTIC_IMAGE) \
 		--build-arg RCLONE_IMAGE=$(BACKUP_RCLONE_IMAGE) \
-		$(if $(RELEASE_PLATFORM),--platform $(RELEASE_PLATFORM)) -t $(BACKUP_IMAGE) $(or $(1),.)
+		$(if $(RELEASE_PLATFORM),--platform $(RELEASE_PLATFORM)) -t $(RELEASE_BACKUP_IMAGE) \
+		$(if $(2),--label org.opencontainers.image.revision="$(2)" )$(or $(1),.)
 
 .PHONY: build-backup-image
 build-backup-image: ## Build the profile-owned backup tool image from immutable inputs
@@ -92,8 +92,8 @@ build-backup-image: ## Build the profile-owned backup tool image from immutable 
 
 .PHONY: verify-backup-image
 verify-backup-image: build-backup-image ## Verify the exact backup image tool and user contract
-	@test "$$(docker image inspect --format='{{.Config.User}}' $(BACKUP_IMAGE))" = "scaffold-backup"
-	docker run --rm --entrypoint sh $(BACKUP_IMAGE) -c \
+	@test "$$(docker image inspect --format='{{.Config.User}}' $(RELEASE_BACKUP_IMAGE))" = "scaffold-backup"
+	docker run --rm --entrypoint sh $(RELEASE_BACKUP_IMAGE) -c \
 		'pg_dump --version | grep -q "16.10" \
 		&& restic version | grep -q "restic 0.19.1" \
 		&& rclone version | grep -q "rclone v1.74.4" \
@@ -103,7 +103,7 @@ verify-backup-image: build-backup-image ## Verify the exact backup image tool an
 	docker run --rm --user 0:0 --entrypoint bash \
 		-v "$(SCAFFOLD_ROOT)profiles/immutable-backup/verify-image.sh:/tmp/verify-image.sh:ro" \
 		-e POSTGRES_USER=check -e POSTGRES_DB=check -e POSTGRES_PASSWORD=check \
-		-e RESTIC_PASSWORD=check -e RESTIC_REPOSITORY=/backups $(BACKUP_IMAGE) -ec \
+		-e RESTIC_PASSWORD=check -e RESTIC_REPOSITORY=/backups $(RELEASE_BACKUP_IMAGE) -ec \
 		'bash /tmp/verify-image.sh'
 
 .PHONY: prepare-backup-compose-contract
@@ -119,7 +119,7 @@ prepare-backup-compose-contract:
 .PHONY: verify-backup-compose
 verify-backup-compose: build-backup-image prepare-backup-compose-contract ## Validate the resolved backup worker and monitor contract
 	@$(BACKUP_COMPOSE_CONTRACT) config --format json \
-		| docker run --rm -i --entrypoint jq $(BACKUP_IMAGE) -e \
+		| docker run --rm -i --entrypoint jq $(RELEASE_BACKUP_IMAGE) -e \
 		--arg project '$(BACKUP_COMPOSE_CONTRACT_PROJECT)' \
 		'(.services.backup.volumes | map(select(.target == "/backup-status")) | first.source) as $$status | ($$status != null) and (.services.monitor.environment.BACKUP_STATUS_DIR == "/backup-status") and any(.services.monitor.volumes[]; .source == $$status and .target == "/backup-status" and .read_only == true) and (.volumes[$$status].name == ($$project + "_backup_status"))' >/dev/null
 	$(BACKUP_EXERCISE_COMPOSE) config --quiet
@@ -160,7 +160,7 @@ down-backup-exercise: ## Remove only the disposable backup exercise data
 
 .PHONY: backup-image-versions
 backup-image-versions: build-backup-image ## Print the exact tools installed in the backup image
-	docker run --rm --entrypoint sh $(BACKUP_IMAGE) -c \
+	docker run --rm --entrypoint sh $(RELEASE_BACKUP_IMAGE) -c \
 		'pg_dump --version; restic version; rclone version'
 
 .PHONY: backup-database-ready-prod
