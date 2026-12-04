@@ -33,6 +33,7 @@ COMPOSE_EPHEMERAL = COMPOSE_PROJECT_NAME=$(EPHEMERAL_COMPOSE_PROJECT) \
 	--env-file $(EPHEMERAL_ENV_FILE) --env-file $(RELEASE_FILE)
 RELEASE_PULL ?= $(COMPOSE) pull $(APPLICATION_SERVICE) $(PROD_WEB_SERVICE)
 RUN_RELEASE = $(COMPOSE) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) $(APPLICATION_SERVICE)
+MIGRATE_RELEASE = $(RUN_RELEASE) python -m app.manage migrate
 # Resolve production configuration before a release manifest or its images exist.
 PROD_CONFIG = RELEASE_BACKEND_IMAGE=$(RELEASE_BACKEND_TAG) RELEASE_WEB_IMAGE=$(RELEASE_WEB_TAG) \
 	RELEASE_IMAGE_PREFIX=$(RELEASE_IMAGE_PREFIX) RELEASE_REVISION=$(RELEASE_REVISION) \
@@ -175,7 +176,7 @@ initialize-release: ## Initialize the database and static volume with the record
 	$(RELEASE_PULL)
 	$(COMPOSE) up -d --no-build$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) db
 	$(RUN_RELEASE) python -m app.manage check --deploy
-	$(RUN_RELEASE) python -m app.manage migrate
+	$(MIGRATE_RELEASE)
 	$(RUN_RELEASE) python -m app.manage collectstatic --noinput --clear
 
 .PHONY: deploy-release rollback-release
@@ -191,8 +192,15 @@ shell-dev: ## Shell into the development application container
 shell-prod: ## Shell into the production application container
 	$(COMPOSE_PROD) exec $(APPLICATION_SERVICE) bash
 
-migrate-prod: ## Run Django migrations in production
-	$(COMPOSE_PROD) run --rm $(APPLICATION_SERVICE) python -m app.manage migrate
+migrate-prod: prepare-prod ## Back up production and apply migrations without starting the application
+	$(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),,@echo 'migrate-prod requires the production backup profile.' >&2; exit 1)
+	@$(call RUN_PROD_RELEASE,.migrate-release,--migration-only --backup)
+
+.PHONY: .migrate-release
+.migrate-release: COMPOSE =
+.migrate-release:
+	$(if $(strip $(COMPOSE)),,@echo 'Set COMPOSE to the intended release Compose command' >&2; exit 1)
+	$(MIGRATE_RELEASE)
 
 monitor-check-prod: ## Run operational checks once and report their state
 	$(COMPOSE_PROD) run --rm $(APPLICATION_SERVICE) python -m app.manage monitor_operational_integrity
@@ -485,16 +493,16 @@ RELEASE_RUNTIME_IMAGES = $(1) config --format json | \
 	--profile "$(SCAFFOLD_PROFILE)" $(if $(BACKUP_BUILD_COMMAND),--require-backup) \
 	--deployment-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)"
 PROD_RUNTIME_IMAGES = $(call RELEASE_RUNTIME_IMAGES,$(COMPOSE_PROD))
-
 # MAKE_COMMAND avoids marking the history wrapper recursive during --dry-run.
-up-prod: prepare-prod ## Deploy the recorded production release from local images
-	@set -e -o pipefail; runtime_images="$$( $(PROD_RUNTIME_IMAGES) )"; \
+RUN_PROD_RELEASE = set -e -o pipefail; runtime_images="$$( $(PROD_RUNTIME_IMAGES) )"; \
 	python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" \
 		"$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --manifest "$(RELEASE_FILE)" \
 		--compose-project "$(PROD_COMPOSE_PROJECT)" --runtime-images "$$runtime_images" \
-		$(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),--backup) \
-		--deploy "$(MAKE_COMMAND)" deploy-release \
+		$(2) --deploy "$(MAKE_COMMAND)" $(1) \
 		'COMPOSE=$(COMPOSE_PROD)' RELEASE_PULL=true 'RELEASE_START_FLAGS=--pull never'
+
+up-prod: prepare-prod ## Deploy the recorded production release from local images
+	@$(call RUN_PROD_RELEASE,deploy-release,$(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),--backup))
 
 .PHONY: up-prod-db
 up-prod-db: prepare-prod ## Start only the local production database and wait for readiness

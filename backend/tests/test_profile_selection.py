@@ -295,7 +295,15 @@ def test_application_shells_and_production_migrations_are_shared(
         assert f"-{environment} " in shell
         assert f"exec {application} bash" in shell
     migration = _make(f"SCAFFOLD_PROFILE={profile}", "--dry-run", "migrate-prod").stdout
-    assert f"run --rm {application} python -m app.manage migrate" in migration
+    assert "--migration-only --backup" in migration
+    command = _make(
+        f"SCAFFOLD_PROFILE={profile}",
+        "--dry-run",
+        ".migrate-release",
+        "COMPOSE=$(COMPOSE_PROD)",
+        "RELEASE_START_FLAGS=--pull never",
+    ).stdout
+    assert f"run --rm --no-deps --pull never {application} python -m app.manage migrate" in command
 
 
 def test_ci_routes_profiles_without_duplicate_pr_push_runs() -> None:
