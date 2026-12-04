@@ -36,7 +36,7 @@ RUN_RELEASE = $(COMPOSE) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEAS
 # Resolve production configuration before a release manifest or its images exist.
 PROD_CONFIG = RELEASE_BACKEND_IMAGE=$(RELEASE_BACKEND_TAG) RELEASE_WEB_IMAGE=$(RELEASE_WEB_TAG) \
 	RELEASE_IMAGE_PREFIX=$(RELEASE_IMAGE_PREFIX) RELEASE_REVISION=$(RELEASE_REVISION) \
-	$(if $(BACKUP_IMAGE),BACKUP_IMAGE="$(BACKUP_IMAGE)") $(COMPOSE_PROD_BASE)
+	$(if $(RELEASE_BACKUP_IMAGE),RELEASE_BACKUP_IMAGE="$(RELEASE_BACKUP_IMAGE)") $(COMPOSE_PROD_BASE)
 HOST_INGRESS ?= 1
 # Capture tenant/operator input before the smoke-test placeholder default.
 PREPARE_PUBLIC_HOST := $(HOST_INGRESS_HOST)
@@ -105,7 +105,7 @@ build: ## Build and record production images from a clean checkout
 		python3 scripts/record_local_release.py --revision "$$head" \
 			--profile $(SCAFFOLD_PROFILE) --prefix $(RELEASE_IMAGE_PREFIX) \
 			--backend $(RELEASE_BACKEND_TAG) --web $(RELEASE_WEB_TAG) \
-			$(if $(BACKUP_BUILD_COMMAND),--backup "$(BACKUP_IMAGE)") \
+			$(if $(BACKUP_BUILD_COMMAND),--backup "$(RELEASE_BACKUP_IMAGE)") \
 			$(if $(RELEASE_BACKEND_USER),--backend-user $(RELEASE_BACKEND_USER)) \
 			$(if $(RELEASE_WEB_USER),--web-user $(RELEASE_WEB_USER)) \
 			$(if $(RELEASE_PLATFORM),--platform $(RELEASE_PLATFORM)) --output $(RELEASE_FILE)

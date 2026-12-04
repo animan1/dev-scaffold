@@ -268,7 +268,7 @@ def test_up_prod_checks_local_images_before_starting_services(
         f"SCAFFOLD_PROFILE=react-vite\nRELEASE_REVISION={recorded_revision}\n"
         f"RELEASE_BACKEND_IMAGE={backend}\nRELEASE_WEB_IMAGE={web}\n"
         + (
-            f"BACKUP_IMAGE={backup_image}\n"
+            f"RELEASE_BACKUP_IMAGE={backup_image}\n"
             if with_backup and failure != "backup-missing-pin"
             else ""
         )
@@ -598,5 +598,5 @@ def test_local_manifest_pins_verified_images_or_preserves_previous_manifest(
         module.record(options)
         assert f"RELEASE_BACKEND_IMAGE={image['Id']}" in output.read_text()
         assert f"RELEASE_WEB_IMAGE={image['Id']}" in output.read_text()
-        assert (f"BACKUP_IMAGE={image['Id']}" in output.read_text()) == include_backup
+        assert (f"RELEASE_BACKUP_IMAGE={image['Id']}" in output.read_text()) == include_backup
         assert output.stat().st_mode & 0o077 == 0

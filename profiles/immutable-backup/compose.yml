@@ -1,6 +1,6 @@
 services:
   backup-init:
-    image: "${BACKUP_IMAGE:?Set BACKUP_IMAGE for this release}"
+    image: "${RELEASE_BACKUP_IMAGE:?Set RELEASE_BACKUP_IMAGE for this release}"
     entrypoint: ["sh", "-c"]
     command:
       - >-
@@ -15,7 +15,7 @@ services:
       - "backup_status:${BACKUP_STATUS_DIR:-/backup-status}"
 
   backup:
-    image: "${BACKUP_IMAGE:?Set BACKUP_IMAGE for this release}"
+    image: "${RELEASE_BACKUP_IMAGE:?Set RELEASE_BACKUP_IMAGE for this release}"
     command: ["watch"]
     depends_on:
       db:
