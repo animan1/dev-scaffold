@@ -24,6 +24,8 @@ Use the same name for an application component and its Compose service. For
 example, use `backend` for Django in both profiles, as in `make lint-backend`
 and `make up-prod-backend`. Use `frontend` only for a separate frontend
 component. In the server-rendered profile, `backend` renders the UI.
+Internal targets that run inside a container put `-in-container` last, as in
+`setup-frontend-in-container`.
 
 ## Command types
 
