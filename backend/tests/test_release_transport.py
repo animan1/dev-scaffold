@@ -63,16 +63,16 @@ def test_image_check_uses_only_recorded_local_images(
     )
     manifest.write_text(original)
     evidence = manifest.with_suffix(".image-check.json")
-    evidence.write_text("stale")
+    command = [
+        "make",
+        "image-check",
+        "SCAFFOLD_PROFILE=react-vite",
+        "RELEASE_PLATFORM=",
+        "RELEASE_BACKEND_USER=app",
+        f"RELEASE_FILE={manifest}",
+    ]
     result = subprocess.run(
-        [
-            "make",
-            "image-check",
-            "SCAFFOLD_PROFILE=react-vite",
-            "RELEASE_PLATFORM=",
-            "RELEASE_BACKEND_USER=app",
-            f"RELEASE_FILE={manifest}",
-        ],
+        command,
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -101,6 +101,24 @@ def test_image_check_uses_only_recorded_local_images(
     else:
         assert not runs
     assert all(call.split()[0] in ("version", "image", "run") for call in calls)
+    if not failure:
+        original_evidence = evidence.read_bytes()
+        log.write_text("")
+        repeated = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=True)
+        assert "Reused image validation" in repeated.stdout
+        assert all(not call.startswith("run ") for call in log.read_text().splitlines())
+        mismatched = subprocess.run(
+            [*command, "RELEASE_PLATFORM=linux/amd64"], cwd=ROOT, capture_output=True, text=True
+        )
+        assert mismatched.returncode != 0
+        assert evidence.read_bytes() == original_evidence
+        different_id = "sha256:" + "b" * 64
+        manifest.write_text(original.replace(image_id, different_id))
+        monkeypatch.setenv(
+            "IMAGE_INSPECT", os.environ["IMAGE_INSPECT"].replace(image_id, different_id)
+        )
+        subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=True)
+        assert json.loads(evidence.read_text())["image_ids"]["backend"] == different_id
 
 
 def dry_run(profile: str, target: str, *options: str) -> str:

@@ -40,10 +40,9 @@ deploy/nginx/certs/
 # Disposable development database
 /backend/src/app/db.sqlite3
 
-# Immutable release manifests are CI artifacts, not source files
-/deploy/releases/*.env
-/deploy/releases/*.spdx.json
-/deploy/releases/*.image-check.json
+# Generated release artifacts
+/deploy/releases/*
+!/deploy/releases/.gitkeep
 
 # File-mounted production secrets
 /deploy/secrets/

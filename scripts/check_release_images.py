@@ -37,7 +37,6 @@ def engine_platform():
 
 def check(options):
     evidence = options.manifest.with_suffix(".image-check.json")
-    evidence.unlink(missing_ok=True)
     revision, images = recorded_images(options)
     platform = options.platform or engine_platform()
     image_ids = {}
@@ -49,8 +48,31 @@ def check(options):
             raise ValueError(f"{role} image ID does not match the recorded ID")
         image_ids[role] = image_id
 
+    identity = {
+        "schema": 1,
+        "revision": revision,
+        "profile": options.profile,
+        "platform": platform,
+        "image_ids": image_ids,
+    }
+    try:
+        cached = json.loads(evidence.read_text())
+    except (FileNotFoundError, json.JSONDecodeError):
+        cached = None
+    probes = (("backend", "python"), ("backend", "gunicorn"), ("web", "nginx"))
+    cached_versions = cached.get("versions") if isinstance(cached, dict) else None
+    if (
+        isinstance(cached_versions, dict)
+        and all(isinstance(cached_versions.get(tool), str) for _, tool in probes)
+        and all(cached.get(key) == value for key, value in identity.items())
+    ):
+        for _, tool in probes:
+            print(cached_versions[tool])
+        print(f"Reused image validation for {revision} on {platform}")
+        return
+
     versions = {}
-    for role, tool in (("backend", "python"), ("backend", "gunicorn"), ("web", "nginx")):
+    for role, tool in probes:
         flag = "-v" if tool == "nginx" else "--version"
         result = subprocess.run(
             [
@@ -77,10 +99,7 @@ def check(options):
     write_json_atomic(
         evidence,
         {
-            "revision": revision,
-            "profile": options.profile,
-            "platform": platform,
-            "image_ids": image_ids,
+            **identity,
             "versions": versions,
             "passed_at": time(),
         },
