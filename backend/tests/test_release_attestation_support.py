@@ -64,6 +64,8 @@ def test_release_workflow_uploads_before_optional_attestations() -> None:
     assert "steps.provenance.outputs.supported != 'true'" in release_job
     assert "${{ env.RELEASE_FILE }}" in upload_step
     assert "deploy/releases/${{ github.sha }}-*.spdx.json" in upload_step
+    assert "deploy/releases/${{ github.sha }}-*-check.json" in upload_step
+    assert "deploy/releases/${{ github.sha }}-source.tar.gz" in upload_step
     assert "steps.provenance.outputs.supported" not in upload_step
     assert upload < fallback < backend_attestation < web_attestation < backup_attestation
     assert "steps.release.outputs.backup_digest != ''" in release_job[backup_attestation:]
