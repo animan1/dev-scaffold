@@ -109,8 +109,9 @@ Local builds and registry releases use the same recorded-image deployment path.
 `up-prod` uses production inputs; `up-ephemeral` uses test inputs and the selected
 `HOST_INGRESS` mode. `verify-ephemeral` checks the loopback HTTP origin in host
 ingress mode and checks local HTTPS with `HOST_INGRESS=0`.
-Neither startup command builds images. `up-prod` requires all configured runtime
-images to be available locally before it starts services.
+`make build` prepares pinned runtime dependencies alongside the application
+images. Both startup commands require those images locally before starting
+services.
 
 CI reads the committed scaffold selector and waits for that profile's
 verification. A skipped inactive-profile job does not suppress the release.
