@@ -27,7 +27,7 @@ def test_image_check_uses_only_recorded_local_images(
         'case "$1" in\n'
         "  version) echo linux/arm64 ;;\n"
         '  image) printf "%s\\n" "$IMAGE_INSPECT" ;;\n'
-        '  run) [ "$FAILURE" != tool ] ;;\n'
+        '  run) [ "$FAILURE" != tool ] && echo "example tool version" >&2 ;;\n'
         "  *) exit 99 ;;\n"
         "esac\n"
     )
@@ -62,21 +62,34 @@ def test_image_check_uses_only_recorded_local_images(
         f"RELEASE_BACKEND_IMAGE={backend}\nRELEASE_WEB_IMAGE=local/web@{image_id}\n"
     )
     manifest.write_text(original)
+    evidence = manifest.with_suffix(".image-check.json")
+    command = [
+        "make",
+        "image-check",
+        "SCAFFOLD_PROFILE=react-vite",
+        "RELEASE_PLATFORM=",
+        "RELEASE_BACKEND_USER=app",
+        f"RELEASE_FILE={manifest}",
+    ]
     result = subprocess.run(
-        [
-            "make",
-            "image-check",
-            "SCAFFOLD_PROFILE=react-vite",
-            "RELEASE_PLATFORM=",
-            "RELEASE_BACKEND_USER=app",
-            f"RELEASE_FILE={manifest}",
-        ],
+        command,
         cwd=ROOT,
         capture_output=True,
         text=True,
     )
     assert (result.returncode != 0) == bool(failure), result.stderr
     assert manifest.read_text() == original
+    if failure:
+        assert not evidence.exists()
+    else:
+        entry = json.loads(evidence.read_text())
+        assert entry["revision"] == revision
+        assert entry["profile"] == "react-vite"
+        assert entry["platform"] == "linux/arm64"
+        assert entry["image_ids"] == {"backend": image_id, "web": image_id}
+        assert entry["versions"] == dict.fromkeys(
+            ("python", "gunicorn", "nginx"), "example tool version"
+        )
     calls = log.read_text().splitlines() if log.exists() else []
     runs = [call for call in calls if call.startswith("run ")]
     if failure in ("", "tool"):
@@ -88,6 +101,24 @@ def test_image_check_uses_only_recorded_local_images(
     else:
         assert not runs
     assert all(call.split()[0] in ("version", "image", "run") for call in calls)
+    if not failure:
+        original_evidence = evidence.read_bytes()
+        log.write_text("")
+        repeated = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=True)
+        assert "Reused image validation" in repeated.stdout
+        assert all(not call.startswith("run ") for call in log.read_text().splitlines())
+        mismatched = subprocess.run(
+            [*command, "RELEASE_PLATFORM=linux/amd64"], cwd=ROOT, capture_output=True, text=True
+        )
+        assert mismatched.returncode != 0
+        assert evidence.read_bytes() == original_evidence
+        different_id = "sha256:" + "b" * 64
+        manifest.write_text(original.replace(image_id, different_id))
+        monkeypatch.setenv(
+            "IMAGE_INSPECT", os.environ["IMAGE_INSPECT"].replace(image_id, different_id)
+        )
+        subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=True)
+        assert json.loads(evidence.read_text())["image_ids"]["backend"] == different_id
 
 
 def dry_run(profile: str, target: str, *options: str) -> str:
@@ -301,6 +332,16 @@ def test_up_prod_checks_local_images_before_starting_services(
         manifest.with_name(f"{previous_revision}.env").write_text(
             manifest.read_text().replace(revision, previous_revision)
         )
+        image_evidence = manifest.with_name(f"{previous_revision}.image-check.json")
+        image_evidence.write_text(
+            json.dumps(
+                {
+                    "revision": previous_revision,
+                    "profile": "react-vite",
+                    "image_ids": previous["images"],
+                }
+            )
+        )
         (entries / "0.json").write_text(
             json.dumps(
                 {
@@ -368,6 +409,7 @@ def test_up_prod_checks_local_images_before_starting_services(
             assert entry["previous"]["images"] == previous["images"]
             assert (artifact_path / "source.tar").is_file()
             assert (artifact_path / "images.tar").is_file()
+            assert (artifact_path / "image-check.json").read_bytes() == image_evidence.read_bytes()
             assert (artifact_path / "release.env").read_bytes() == (
                 manifest.with_name(f"{previous_revision}.env").read_bytes()
             )
