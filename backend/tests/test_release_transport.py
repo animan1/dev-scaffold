@@ -285,9 +285,11 @@ def test_normal_release_keeps_native_build_and_pull_behavior(profile: str) -> No
     assert output.index("pull ") < output.index("up -d")
 
 
-@pytest.mark.parametrize("stale", [False, True])
-def test_up_prod_db_validates_and_starts_only_the_database(
-    stale: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("target", "stale"), [("up-prod-db", False), ("up-prod-db", True), ("restart-prod", True)]
+)
+def test_prod_lifecycle_validates_before_changing_services(
+    target: str, stale: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     image = "sha256:" + "a" * 64
@@ -328,7 +330,7 @@ def test_up_prod_db_validates_and_starts_only_the_database(
             "make",
             "-o",
             "prepare-prod",
-            "up-prod-db",
+            target,
             "SCAFFOLD_PROFILE=react-vite",
             "SCAFFOLD_BACKUP_PROFILE=none",
             "COMPOSE_PROD=docker",
