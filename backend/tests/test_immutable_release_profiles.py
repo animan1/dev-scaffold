@@ -43,9 +43,11 @@ def test_react_release_path_remains_selected_by_the_react_profile() -> None:
     assert "--env-file deploy/releases/" in verify
     assert "HOST_INGRESS_PORT=18082 PROD_HTTPS_PORT=18445" in verify
     assert "https://127.0.0.1:18445/api/healthz" in verify
+    assert '"runtime-check"' in verify
     write_probe = integration.index("exec -T backend python -m app.manage test_deployment")
     ready_probe = integration.index("Waiting for backend on https://127.0.0.1:18445/api/healthz")
     assert ready_probe < write_probe
+    assert integration.index('"integration-check"') > integration.index("stop backend")
     assert write_probe < integration.index("stop backend")
     assert "stop backend" in integration
     assert "start backend" in integration

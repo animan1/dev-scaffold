@@ -105,16 +105,22 @@ def retain_release(directory, attempt, previous, manifest):
         evidence = Path(".local/checks") / profile / f"{rev}.json"
         if evidence.is_file():
             shutil.copyfile(evidence, work / "source-check.json")
-        image_evidence = previous_manifest.with_suffix(".image-check.json")
-        if image_evidence.is_file():
-            contents = image_evidence.read_text()
-            check = json.loads(contents)
-            if (check.get("revision"), check.get("profile"), check.get("image_ids")) == (
-                rev,
-                profile,
-                image_ids,
-            ):
-                (work / "image-check.json").write_text(contents)
+        application_ids = {role: image_ids[role] for role in ("backend", "web")}
+        for name, expected_ids in (
+            ("image-check", image_ids),
+            ("integration-check", application_ids),
+            ("runtime-check", application_ids),
+        ):
+            evidence_path = previous_manifest.with_suffix(f".{name}.json")
+            if evidence_path.is_file():
+                contents = evidence_path.read_text()
+                check = json.loads(contents)
+                if (check.get("revision"), check.get("profile"), check.get("image_ids")) == (
+                    rev,
+                    profile,
+                    expected_ids,
+                ):
+                    (work / f"{name}.json").write_text(contents)
         work.rename(destination)
     return str(destination.relative_to(directory))
 
