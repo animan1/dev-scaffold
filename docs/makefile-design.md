@@ -19,6 +19,11 @@ lifecycle commands must not start, stop, or recreate other persistent services;
 required dependencies must already be available.
 Unknown service selectors must fail before service changes.
 
+Source tooling scoped to an application component uses `<component>.<command>`.
+Use `be.` for backend tooling and `fe.` for frontend tooling, as in
+`make be.lint` and `make fe.typecheck`. Lifecycle commands use the actual
+Compose service name as their final suffix, as in `make up-prod-db`.
+
 ## Command types
 
 - Setup: prepare local tooling and dependencies.
