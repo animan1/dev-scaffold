@@ -81,9 +81,9 @@ DJANGO_DEV_MANAGE = $(COMPOSE_DEV) run --rm$(if $(1), $(1)) --workdir $(CONTAINE
 include $(SCAFFOLD_ROOT)profiles/$(SCAFFOLD_PROFILE)/profile.mk
 
 .DEFAULT_GOAL := help
-.PHONY: setup be.setup
-setup: be.setup ## Prepare Docker development dependencies from committed lockfiles
-be.setup:
+.PHONY: setup setup-backend
+setup: setup-backend ## Prepare Docker development dependencies from committed lockfiles
+setup-backend:
 	$(COMPOSE_DEV) build $(APPLICATION_SERVICE)
 
 .PHONY: build
@@ -144,9 +144,9 @@ push-release-images: ## Push verified images and record their immutable digests
 		'$(SCAFFOLD_PROFILE)' '$(RELEASE_REVISION)' '$(RELEASE_IMAGE_PREFIX)' "$$backend" "$$web" > $(RELEASE_FILE); \
 	echo "Recorded $(RELEASE_FILE)"
 
-.PHONY: precommit be.precommit
-precommit: be.precommit ## Run repository pre-commit hooks in the Docker toolchain
-be.precommit:
+.PHONY: precommit precommit-backend
+precommit: precommit-backend ## Run repository pre-commit hooks in the Docker toolchain
+precommit-backend:
 	$(COMPOSE_DEV) run --rm --no-deps --workdir /workspace \
 		--user "$(HOST_UID):$(HOST_GID)" --env HOME=/tmp \
 		--env SKIP="$${SKIP:+$$SKIP,}fe-eslint,fe-prettier" \
@@ -184,30 +184,30 @@ deploy-release: initialize-release ## Deploy the recorded images through normal 
 
 rollback-release: deploy-release ## Deploy a previously recorded release manifest
 
-.PHONY: be.bash-dev be.bash-prod migrate-prod ops.check-prod ops.check-external-prod ops.monitor-prod
-be.bash-dev: ## Shell into the development application container
+.PHONY: shell-dev shell-prod migrate-prod monitor-check-prod monitor-check-external-prod logs-prod-monitor
+shell-dev: ## Shell into the development application container
 	$(COMPOSE_DEV) exec $(APPLICATION_SERVICE) bash
 
-be.bash-prod: ## Shell into the production application container
+shell-prod: ## Shell into the production application container
 	$(COMPOSE_PROD) exec $(APPLICATION_SERVICE) bash
 
 migrate-prod: ## Run Django migrations in production
 	$(COMPOSE_PROD) run --rm $(APPLICATION_SERVICE) python -m app.manage migrate
 
-ops.check-prod: ## Run operational checks once and report their state
+monitor-check-prod: ## Run operational checks once and report their state
 	$(COMPOSE_PROD) run --rm $(APPLICATION_SERVICE) python -m app.manage monitor_operational_integrity
 
-ops.check-external-prod: ## Run checks once through the external monitoring profile
+monitor-check-external-prod: ## Run checks once through the external monitoring profile
 	$(COMPOSE_MONITOR) run --rm monitor python -m app.manage monitor_operational_integrity
 
-ops.monitor-prod: ## Follow the unattended production monitor
+logs-prod-monitor: ## Follow the unattended production monitor
 	$(COMPOSE_PROD) --profile monitoring logs -f monitor
 
-.PHONY: coverage be.coverage coverage-in-container
+.PHONY: coverage coverage-backend coverage-in-container
 # Source checks use Django's fallback settings without the Compose dev database.
 SOURCE_CHECK_ARGS := --no-deps --env DATABASE_URL=
-coverage: be.coverage ## Run tests and enforce coverage in Docker
-be.coverage:
+coverage: coverage-backend ## Run tests and enforce coverage in Docker
+coverage-backend:
 	$(call DEV_RUN_BACKEND_MAKE,$(SOURCE_CHECK_ARGS)) \
 		DIFF_BASE="$(DIFF_BASE)" coverage-in-container
 
@@ -229,40 +229,40 @@ django-check: ## Run Django's production deployment checks
 		--env DATABASE_URL=postgresql://app:app@db:5432/app \
 		$(APPLICATION_SERVICE) $(UV_RUN) python -m app.manage check --deploy
 
-.PHONY: lint be.lint be.lint-in-container
-lint: be.lint ## Run lint checks in Docker
-be.lint:
-	$(call DEV_RUN_BACKEND_MAKE,--no-deps) be.lint-in-container
+.PHONY: lint lint-backend lint-backend-in-container
+lint: lint-backend ## Run lint checks in Docker
+lint-backend:
+	$(call DEV_RUN_BACKEND_MAKE,--no-deps) lint-backend-in-container
 
-be.lint-in-container:
+lint-backend-in-container:
 	$(UV_RUN) python /workspace/backend/scripts/check_no_any.py
 	$(UV_RUN) ruff check --config /workspace/backend/pyproject.toml .
 
-.PHONY: typecheck be.typecheck be.typecheck-in-container
-typecheck: be.typecheck ## Run type checks in Docker
-be.typecheck:
-	$(call DEV_RUN_BACKEND_MAKE,--no-deps) be.typecheck-in-container
+.PHONY: typecheck typecheck-backend typecheck-backend-in-container
+typecheck: typecheck-backend ## Run type checks in Docker
+typecheck-backend:
+	$(call DEV_RUN_BACKEND_MAKE,--no-deps) typecheck-backend-in-container
 
-be.typecheck-in-container:
+typecheck-backend-in-container:
 	$(UV_RUN) mypy --config-file /workspace/backend/pyproject.toml .
 
-.PHONY: test test-in-container be.test be.test-in-container
-test: be.test ## Run tests in Docker
-be.test:
-	$(call DEV_RUN_BACKEND_MAKE,--env PYTEST_ADDOPTS) be.test-in-container
+.PHONY: test test-in-container test-backend test-backend-in-container
+test: test-backend ## Run tests in Docker
+test-backend:
+	$(call DEV_RUN_BACKEND_MAKE,--env PYTEST_ADDOPTS) test-backend-in-container
 
-test-in-container: be.test-in-container
-be.test-in-container:
+test-in-container: test-backend-in-container
+test-backend-in-container:
 	cd "$(SCAFFOLD_ROOT)backend" && $(UV_RUN) pytest -q -c "$(SCAFFOLD_ROOT)$(PYTHON_PROJECT_DIR)/pyproject.toml"
 
-.PHONY: format format-check be.format-check
+.PHONY: format format-check format-check-backend
 RUFF = $(COMPOSE_DEV) run --rm --no-deps --workdir /workspace/backend $(APPLICATION_SERVICE) $(UV_RUN) ruff
 format: ## Apply Python lint fixes and formatting in Docker
 	$(RUFF) check --config /workspace/backend/pyproject.toml --fix .
 	$(RUFF) format --config /workspace/backend/pyproject.toml .
 
-format-check: be.format-check ## Check formatting in Docker without source fixes
-be.format-check:
+format-check: format-check-backend ## Check formatting in Docker without source fixes
+format-check-backend:
 	$(RUFF) format --config /workspace/backend/pyproject.toml --check .
 
 .PHONY: help help-verbose

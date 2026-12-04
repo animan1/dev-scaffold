@@ -311,7 +311,7 @@ def test_active_make_targets_dispatch_through_selected_backup_container() -> Non
             "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
         )
         backup = _make(*common, "backup-prod").stdout
-        verification = _make(*common, "verify-backup-prod").stdout
+        verification = _make(*common, "backup-test-prod").stdout
         snapshots = _make(*common, "snapshots-prod").stdout
 
         for output in (backup, verification, snapshots):
