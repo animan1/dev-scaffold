@@ -339,7 +339,8 @@ restart restart-dev restart-prod:
 
 .PHONY: .check-prod-restart
 .check-prod-restart:
-	@set -o pipefail; $(PROD_RUNTIME_IMAGES) >/dev/null
+	@$(CHECK_PROD_TLS)
+	@set -o pipefail; $(PROD_RUNTIME_IMAGES) $(PROD_INPUT_CHECK) >/dev/null
 
 .PHONY: up-dev down-dev reset-dev logs-dev ps-dev up-prod down-prod logs-prod
 up-dev: ## Build and start development services
@@ -493,20 +494,26 @@ RELEASE_RUNTIME_IMAGES = $(1) config --format json | \
 	--profile "$(SCAFFOLD_PROFILE)" $(if $(BACKUP_BUILD_COMMAND),--require-backup) \
 	--deployment-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)"
 PROD_RUNTIME_IMAGES = $(call RELEASE_RUNTIME_IMAGES,$(COMPOSE_PROD))
+PROD_INPUT_CHECK = --validate-prod-config "$(HOST_INGRESS)" "$(PREPARE_PUBLIC_HOST)"
+CHECK_PROD_TLS = if [ "$(HOST_INGRESS)" != "1" ]; then \
+	test -f deploy/nginx/certs/server.key && \
+	openssl x509 -in deploy/nginx/certs/server.crt -noout -checkend 0 >/dev/null || \
+	{ echo 'Install valid production TLS inputs, or run make prepare-prod LOCAL_TLS=1 for the laptop dummy' >&2; exit 1; }; fi
 # MAKE_COMMAND avoids marking the history wrapper recursive during --dry-run.
-RUN_PROD_RELEASE = set -e -o pipefail; runtime_images="$$( $(PROD_RUNTIME_IMAGES) )"; \
+RUN_PROD_RELEASE = set -e -o pipefail; runtime_images="$$( $(PROD_RUNTIME_IMAGES) $(PROD_INPUT_CHECK) )"; \
 	python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" \
 		"$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --manifest "$(RELEASE_FILE)" \
 		--compose-project "$(PROD_COMPOSE_PROJECT)" --runtime-images "$$runtime_images" \
 		$(2) --deploy "$(MAKE_COMMAND)" $(1) \
 		'COMPOSE=$(COMPOSE_PROD)' RELEASE_PULL=true 'RELEASE_START_FLAGS=--pull never'
 
-up-prod: prepare-prod ## Deploy the recorded production release from local images
+up-prod: ## Deploy the recorded production release using prepared inputs and local images
+	@$(CHECK_PROD_TLS)
 	@$(call RUN_PROD_RELEASE,deploy-release,$(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),--backup))
 
 .PHONY: up-prod-db
-up-prod-db: prepare-prod ## Start only the local production database and wait for readiness
-	@set -o pipefail; $(PROD_RUNTIME_IMAGES) --only-service db >/dev/null
+up-prod-db: ## Start only the prepared production database and wait for readiness
+	@set -o pipefail; $(PROD_RUNTIME_IMAGES) $(PROD_INPUT_CHECK) --only-service db >/dev/null
 	$(COMPOSE_PROD) up -d --wait --no-deps --no-build --pull never db
 
 .PHONY: history-prod
@@ -539,9 +546,7 @@ prepare-prod: ## Prepare and validate private production inputs without starting
 		fi; \
 		echo 'Local TLS certificate ready for $(HOST_INGRESS_HOST), localhost and 127.0.0.1'; \
 	else \
-		test -f deploy/nginx/certs/server.key && \
-			openssl x509 -in deploy/nginx/certs/server.crt -noout -checkend 0 >/dev/null || \
-			{ echo 'Install valid production TLS inputs, or use LOCAL_TLS=1 for the laptop dummy'; exit 1; }; \
+		$(CHECK_PROD_TLS); \
 	fi
 	@umask 077; python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" \
 		--deployment-state "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)"

@@ -13,6 +13,25 @@ import pytest
 ROOT = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
 
 
+def prepared_prod_config(services: dict[str, dict[str, object]], revision: str) -> str:
+    database = {"POSTGRES_USER": "app", "POSTGRES_PASSWORD": "fake", "POSTGRES_DB": "app"}
+    services["db"]["environment"] = database
+    services["backend"]["environment"] = {
+        "RELEASE_REVISION": revision,
+        "DJANGO_SECRET_KEY": "test-key",
+        "DJANGO_ALLOWED_HOSTS": "127.0.0.1",
+        "DATABASE_URL": "postgresql://app:fake@db:5432/app",
+    }
+    services["nginx"]["ports"] = [{"host_ip": "127.0.0.1", "published": "18080"}]
+    if "backup" in services:
+        services["backup"]["environment"] = {
+            **database,
+            "RESTIC_REPOSITORY": "/backups",
+            "RESTIC_PASSWORD": "fake",
+        }
+    return json.dumps({"services": services})
+
+
 @pytest.mark.parametrize("failure", ["", "image", "project"])
 def test_runtime_evidence_matches_the_running_release(
     failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -317,13 +336,12 @@ def test_standalone_migration_requires_a_backup(
     monkeypatch.delenv("DOCKER_DEFAULT_PLATFORM", raising=False)
     monkeypatch.setenv(
         "COMPOSE_JSON",
-        json.dumps(
+        prepared_prod_config(
             {
-                "services": {
-                    "backend": {"image": image, "environment": {"RELEASE_REVISION": revision}},
-                    **dict.fromkeys(("nginx", "db", "backup", "backup-init"), {"image": image}),
-                }
-            }
+                name: {"image": image}
+                for name in ("backend", "nginx", "db", "backup", "backup-init")
+            },
+            revision,
         ),
     )
     result = subprocess.run(
@@ -389,21 +407,18 @@ def test_prod_lifecycle_validates_before_changing_services(
     monkeypatch.delenv("DOCKER_DEFAULT_PLATFORM", raising=False)
     monkeypatch.setenv(
         "COMPOSE_JSON",
-        json.dumps(
+        prepared_prod_config(
             {
-                "services": {
-                    "backend": {"image": image, "environment": {"RELEASE_REVISION": revision}},
-                    "nginx": {"image": image},
-                    "db": {"image": "test/db@" + image},
-                }
-            }
+                "backend": {"image": image},
+                "nginx": {"image": image},
+                "db": {"image": "test/db@" + image},
+            },
+            revision,
         ),
     )
     result = subprocess.run(
         [
             "make",
-            "-o",
-            "prepare-prod",
             target,
             "SCAFFOLD_PROFILE=react-vite",
             "SCAFFOLD_BACKUP_PROFILE=none",
@@ -435,6 +450,7 @@ def test_prod_lifecycle_validates_before_changing_services(
         "mutable-dependency",
         "architecture",
         "state",
+        "state-permissions",
         "migration",
         "backup",
         "backup-same-revision",
@@ -501,36 +517,32 @@ def test_up_prod_checks_local_images_before_starting_services(
     monkeypatch.delenv("DOCKER_DEFAULT_PLATFORM", raising=False)
     monkeypatch.setenv(
         "COMPOSE_JSON",
-        json.dumps(
+        prepared_prod_config(
             {
-                "services": {
-                    "backend": {
-                        "image": "test/backend:latest" if failure == "override" else backend,
-                        "environment": {
-                            "RELEASE_REVISION": "local"
-                            if failure == "runtime-revision"
-                            else revision
-                        },
-                    },
-                    "nginx": {"image": web},
-                    "db": {
-                        "image": "test/db:16"
-                        if failure == "mutable-dependency"
-                        else "test/db@sha256:" + "f" * 64
-                    },
-                    **(
-                        dict.fromkeys(("backup", "backup-init"), {"image": backup_image})
-                        if with_backup
-                        else {}
-                    ),
-                }
-            }
+                "backend": {
+                    "image": "test/backend:latest" if failure == "override" else backend,
+                },
+                "nginx": {"image": web},
+                "db": {
+                    "image": "test/db:16"
+                    if failure == "mutable-dependency"
+                    else "test/db@sha256:" + "f" * 64
+                },
+                **(
+                    {name: {"image": backup_image} for name in ("backup", "backup-init")}
+                    if with_backup
+                    else {}
+                ),
+            },
+            "local" if failure == "runtime-revision" else revision,
         ),
     )
     project = "recorded-tenant"
     state = tmp_path / "state"
     if failure != "state":
-        (state / project / "prod").mkdir(parents=True, mode=0o700)
+        (state / project / "prod").mkdir(
+            parents=True, mode=0o755 if failure == "state-permissions" else 0o700
+        )
     entries = state / project / "prod" / "deployments"
     monkeypatch.setenv("ATTEMPT_RECORD_DIR", str(entries))
     previous_revision = (
@@ -587,8 +599,6 @@ def test_up_prod_checks_local_images_before_starting_services(
     result = subprocess.run(
         [
             "make",
-            "-o",
-            "prepare-prod",
             "up-prod",
             "SCAFFOLD_PROFILE=react-vite",
             f"SCAFFOLD_BACKUP_PROFILE={'immutable-backup' if with_backup else 'none'}",

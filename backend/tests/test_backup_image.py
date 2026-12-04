@@ -117,7 +117,7 @@ def test_default_production_start_uses_prebuilt_backups_for_both_applications() 
     for profile in ("react-vite", "server-rendered-django"):
         startup = _make(f"SCAFFOLD_PROFILE={profile}", "up-prod")
         build = _make(f"SCAFFOLD_PROFILE={profile}", "build", "RELEASE_PLATFORM=linux/arm64")
-        assert "scripts/validate_prod_config.py" in startup
+        assert "scripts/validate_prod_config.py" not in startup
         assert "profiles/immutable-backup/Dockerfile" not in startup
         assert 'docker build -f "$context"/profiles/immutable-backup/Dockerfile' in build
         assert "--platform linux/arm64 -t" in build

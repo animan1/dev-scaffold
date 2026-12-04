@@ -12,6 +12,7 @@ from time import time
 from record_local_release import inspect_image
 from release_bundle import Rejected, manifest_values, write_json_atomic
 from release_bundle import image_id as validate_image_id
+from validate_prod_config import ConfigurationError, validate
 
 PINNED_IMAGE = re.compile(r"(?:[a-zA-Z0-9_./:-]+@)?sha256:[0-9a-f]{64}")
 
@@ -128,7 +129,8 @@ def check(options):
 
 def check_deployment(options):
     revision, images = recorded_images(options)
-    services = json.load(sys.stdin)["services"]
+    config = json.load(sys.stdin)
+    services = config["services"]
     backend, web = options.deployment_services
     release_services = [("backend", backend), ("web", web)]
     if options.require_backup:
@@ -138,6 +140,9 @@ def check_deployment(options):
             raise ValueError(f"{service} must use its recorded release image")
     if services[backend].get("environment", {}).get("RELEASE_REVISION") != revision:
         raise ValueError(f"{backend} must report the recorded release revision")
+    if options.validate_prod_config:
+        os.environ["HOST_INGRESS"], os.environ["HOST_INGRESS_HOST"] = options.validate_prod_config
+        validate(config, backend, interactive=False)
     if options.only_service:
         if options.only_service not in services:
             raise ValueError(f"release does not configure service {options.only_service}")
@@ -196,13 +201,21 @@ def main():
     parser.add_argument("--deployment-services", nargs=2, metavar=("BACKEND", "WEB"))
     parser.add_argument("--only-service")
     parser.add_argument("--release-images-only", action="store_true")
+    parser.add_argument("--validate-prod-config", nargs=2, metavar=("INGRESS", "PUBLIC_HOST"))
     options = parser.parse_args()
     try:
         if options.deployment_services:
             check_deployment(options)
         else:
             check(options)
-    except (OSError, Rejected, ValueError, subprocess.CalledProcessError) as error:
+    except (
+        ConfigurationError,
+        KeyError,
+        OSError,
+        Rejected,
+        ValueError,
+        subprocess.CalledProcessError,
+    ) as error:
         parser.exit(1, f"Image check failed: {error}\n")
 
 
