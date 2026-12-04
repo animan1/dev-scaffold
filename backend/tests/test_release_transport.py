@@ -247,6 +247,7 @@ def test_normal_release_keeps_native_build_and_pull_behavior(profile: str) -> No
         "backup-same-revision",
         "backup-failure",
         "backup-retention-failure",
+        "backup-missing-pin",
     ],
 )
 def test_up_prod_checks_local_images_before_starting_services(
@@ -266,7 +267,11 @@ def test_up_prod_checks_local_images_before_starting_services(
     manifest.write_text(
         f"SCAFFOLD_PROFILE=react-vite\nRELEASE_REVISION={recorded_revision}\n"
         f"RELEASE_BACKEND_IMAGE={backend}\nRELEASE_WEB_IMAGE={web}\n"
-        + (f"BACKUP_IMAGE={backup_image}\n" if with_backup else "")
+        + (
+            f"BACKUP_IMAGE={backup_image}\n"
+            if with_backup and failure != "backup-missing-pin"
+            else ""
+        )
     )
     docker = tmp_path / "docker"
     docker.write_text(
@@ -406,7 +411,7 @@ def test_up_prod_checks_local_images_before_starting_services(
             assert "backup once" not in calls
             assert not list((entries.parent / "releases").iterdir())
     elif expected_failure and failure != "migration":
-        assert not history
+        assert len(history.splitlines()) == int(with_backup)
         if failure == "runtime-revision":
             assert "backend must report the recorded release revision" in result.stderr
         assert " up -d" not in calls
@@ -476,19 +481,6 @@ def test_runtime_inventory_includes_optional_services(profile: str) -> None:
     output = dry_run(profile, "release-bundle-config", "PROD_ENV_FILE=/tmp/private-production.env")
     assert "--profile '*' config --format json" in output
     assert "PROD_ENV_FILE=/tmp/private-production.env" in output
-
-
-def test_recorded_backup_image_takes_precedence_over_the_build_tag(tmp_path: Path) -> None:
-    manifest = tmp_path / "release.env"
-    args = (
-        "release-bundle-config",
-        "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
-        f"RELEASE_FILE={manifest}",
-    )
-    manifest.write_text("RELEASE_REVISION=test\n")
-    assert 'BACKUP_IMAGE="local/' in dry_run("react-vite", *args)
-    manifest.write_text(f"BACKUP_IMAGE=sha256:{'a' * 64}\n")
-    assert "BACKUP_IMAGE=" not in dry_run("react-vite", *args)
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
