@@ -13,6 +13,60 @@ import pytest
 ROOT = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
 
 
+@pytest.mark.parametrize("failure", ["", "image", "project"])
+def test_runtime_evidence_matches_the_running_release(
+    failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    backend = "sha256:" + "a" * 64
+    web = "sha256:" + "b" * 64
+    manifest = tmp_path / "release.env"
+    manifest.write_text(
+        f"SCAFFOLD_PROFILE=react-vite\nRELEASE_REVISION={revision}\n"
+        f"RELEASE_BACKEND_IMAGE={backend}\nRELEASE_WEB_IMAGE={web}\n"
+    )
+    docker = tmp_path / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        'case "$1" in\n'
+        '  container) printf "%s\\n" "$CONTAINERS" ;;\n'
+        '  image) for ref do :; done; printf "%s\\n" "$ref" ;;\n'
+        "  *) exit 99 ;;\n"
+        "esac\n"
+    )
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    running_backend = web if failure == "image" else backend
+    project = "tenant-prod" if failure == "project" else "tenant-ephemeral"
+    monkeypatch.setenv("CONTAINERS", f"{project} backend {running_backend}\n{project} nginx {web}")
+    result = subprocess.run(
+        [
+            "python3",
+            str(ROOT / "scripts/record_runtime_check.py"),
+            str(manifest),
+            "react-vite",
+            "tenant-ephemeral",
+            "0",
+            "backend",
+            "nginx",
+            "runtime-check",
+            "backend-container\nweb-container",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    evidence = manifest.with_suffix(".runtime-check.json")
+    assert (result.returncode == 0) == (not failure), result.stderr
+    if failure:
+        assert not evidence.exists()
+    else:
+        record = json.loads(evidence.read_text())
+        assert record["revision"] == revision
+        assert record["image_ids"] == {"backend": backend, "web": web}
+        assert record["host_ingress"] is False
+
+
 @pytest.mark.parametrize("failure", ["", "mutable", "revision", "platform", "user", "tool"])
 def test_image_check_uses_only_recorded_local_images(
     failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -371,6 +425,16 @@ def test_up_prod_checks_local_images_before_starting_services(
                 }
             )
         )
+        runtime_evidence = manifest.with_name(f"{previous_revision}.runtime-check.json")
+        runtime_evidence.write_text(
+            json.dumps(
+                {
+                    "revision": previous_revision,
+                    "profile": "react-vite",
+                    "image_ids": {"backend": backend, "web": web},
+                }
+            )
+        )
         (entries / "0.json").write_text(
             json.dumps(
                 {
@@ -447,6 +511,9 @@ def test_up_prod_checks_local_images_before_starting_services(
             assert previous_database in saved
             assert database not in saved
             assert (artifact_path / "image-check.json").read_bytes() == image_evidence.read_bytes()
+            assert (
+                artifact_path / "runtime-check.json"
+            ).read_bytes() == runtime_evidence.read_bytes()
             assert (artifact_path / "release.env").read_bytes() == (
                 manifest.with_name(f"{previous_revision}.env").read_bytes()
             )
