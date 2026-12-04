@@ -5,19 +5,25 @@ existing targets. Implement the agreed contract in subsequent PRs.
 
 ## Command names
 
-Targets use `<command>[-<env>[-<container>]]`. The table lists supported forms.
+Targets use `<command>[-<env>][-<component>]`. The table lists supported forms.
 For example, `make up-prod` deploys production on the current host;
 `make shell-prod` opens a shell there. `make prod-shell` violates the convention.
 
-Environment-neutral commands, such as `make help` and `make build`, have no suffix.
+Environment-neutral commands omit the environment. Unscoped commands, such as
+`make help` and `make build`, have no suffix.
 An environment-specific command must name its environment explicitly; bare
 `make up` is not a canonical command under this contract.
 
-Use Compose service names, such as `backend` or `backup`, for `<container>`.
-A container selector narrows the command to that service. Container-scoped
-lifecycle commands must not start, stop, or recreate other persistent services;
-required dependencies must already be available.
+For runtime operations, `<component>` is a Compose `<service>` name, such as
+`backend` or `backup`. Service-scoped lifecycle commands must not start, stop,
+or recreate other persistent services. Required dependencies must already be
+available.
 Unknown service selectors must fail before service changes.
+
+Use the same name for an application component and its Compose service. For
+example, use `backend` for Django in both profiles, as in `make lint-backend`
+and `make up-prod-backend`. Use `frontend` only for a separate frontend
+component. In the server-rendered profile, `backend` renders the UI.
 
 ## Command types
 
@@ -46,14 +52,14 @@ Subcommands are listed as **Invokes:** at the end of the result.
 | `publish` | Upload the recorded build's images, committed deployment source, release manifest, and successful validation evidence; preserve their revision and immutable image identities | Artifact transfer |
 | `download` | Obtain the current checkout revision's recorded images, manifest, evidence, and deployment source from retained local artifacts or publication; select its recorded image manifest and validate completeness, integrity, and architecture, without changing Git HEAD, running containers or application data. Reuse validated local artifacts before accessing publication. With `RELEASE_REVISION`, require that exact committed revision instead; fail if unavailable, without rebuilding or substituting another release | Artifact transfer |
 | `download-latest` | Resolve the newest successful main release once, check out that release's commit, then obtain that exact release; fail if its required artifacts are unavailable, without selecting an older release. **Invokes:** `download RELEASE_REVISION=<resolved revision>` | Artifact transfer |
-| `up-<env>[-<container>]` | Selected services running, matching the checked-out revision; reject a mismatch between the selected image manifest and checked-out revision before service changes. Retain configuration and volumes, and apply required migrations before application startup, without building or testing. Without a container selector, start all configured services and initialize dependencies. Migration failure stops startup; database changes are not automatically reversed. Before migrations for a release-changing update, atomically persist the previous release and the snapshot ID returned by its backup in an owner-only, machine-readable record under `DEPLOYMENT_STATE_DIR/<project>/<env>` in configured host storage outside the checkout and environment containers/volumes. Failure to persist it prevents the update. Records survive failed updates and checkout changes; same-revision restarts do not replace the rollback point. Automatically retain the previous release's source, manifest, evidence and images locally, and protect the paired snapshot from retention pruning while it is the rollback point. **Invokes:** `migrate-<env>` (only when starting application services) | Lifecycle |
-| `restart-<env>[-<container>]` | Stop and start selected services using normal startup behavior, preserving configuration and data; stop on failure. **Invokes:** `down-<env>[-<container>]`, then `up-<env>[-<container>]` with the same selectors | Lifecycle |
+| `up-<env>[-<service>]` | Selected services running, matching the checked-out revision; reject a mismatch between the selected image manifest and checked-out revision before service changes. Retain configuration and volumes, and apply required migrations before application startup, without building or testing. Without a service selector, start all configured services and initialize dependencies. Migration failure stops startup; database changes are not automatically reversed. Before migrations for a release-changing update, atomically persist the previous release and the snapshot ID returned by its backup in an owner-only, machine-readable record under `DEPLOYMENT_STATE_DIR/<project>/<env>` in configured host storage outside the checkout and environment containers/volumes. Failure to persist it prevents the update. Records survive failed updates and checkout changes; same-revision restarts do not replace the rollback point. Automatically retain the previous release's source, manifest, evidence and images locally, and protect the paired snapshot from retention pruning while it is the rollback point. **Invokes:** `migrate-<env>` (only when starting application services) | Lifecycle |
+| `restart-<env>[-<service>]` | Stop and start selected services using normal startup behavior, preserving configuration and data; stop on failure. **Invokes:** `down-<env>[-<service>]`, then `up-<env>[-<service>]` with the same selectors | Lifecycle |
 | `rollback-<env>` | Restore the previous release and pre-migration snapshot from the most recent release-changing deployment attempt, requiring per-invocation `CONFIRM=rollback-<env>` to authorize database replacement. Resolve the pair once and check out its release commit before downloading; reject missing records, artifacts or snapshots before changing services or application data, and stop on failure. Optional `RELEASE_REVISION` and `BACKUP_SNAPSHOT` must be supplied together to override the pair. **Invokes:** `download`, `setup`, `image-check`, `restore-<env>`, `up-<env>`, then `verify-<env>` using that pair | Lifecycle |
-| `down-<env>[-<container>]` | Selected services stopped, with configuration and data preserved. Without a container selector, stop the environment's services | Lifecycle |
+| `down-<env>[-<service>]` | Selected services stopped, with configuration and data preserved. Without a service selector, stop the environment's services | Lifecycle |
 | `rm-<env>` | Environment containers and data removed | Lifecycle |
 | `backup-<env>` | Create an encrypted database snapshot with its database-compatible full release revision and immutable release identity stored in the backup repository, apply configured retention, and check backup integrity; no application deployment. Identify the logical deployment independently of the host name; reject an unknown compatible revision rather than inferring it from the checkout. Report the exact snapshot ID created. **Invokes:** `prepare-<env>` for standalone runs to validate backup credentials and prepare backup storage | Data administration |
 | `snapshots-<env>` | List restorable database snapshots and their release revisions for the configured logical deployment; no repository initialization, snapshot creation, or application-data changes. With `SELECT=newest ENV_FILE=<path>`, select the newest snapshot once and atomically write owner-only shell-quoted exports of `BACKUP_SNAPSHOT` and `RELEASE_REVISION`; reject missing or inconsistent release metadata without falling back, and invalidate an existing output file on failure | Data administration |
-| `restore-<env>` | Replace the environment's database from `BACKUP_SNAPSHOT`, requiring an explicit snapshot ID and per-invocation `CONFIRM=restore-<env>`. Stop application writers before replacement and leave them stopped for explicit startup; use normal database startup and storage initialization. No application deployment or automatic migration reversal. **Invokes:** `down-<env>-<container>` for each configured writer, then `up-<env>-<container>` for the database service before restoring | Data administration |
+| `restore-<env>` | Replace the environment's database from `BACKUP_SNAPSHOT`, requiring an explicit snapshot ID and per-invocation `CONFIRM=restore-<env>`. Stop application writers before replacement and leave them stopped for explicit startup; use normal database startup and storage initialization. No application deployment or automatic migration reversal. **Invokes:** `down-<env>-<service>` for each configured writer, then `up-<env>-<service>` for the database service before restoring | Data administration |
 | `migrate-<env>` | Apply existing migration files using the environment's application runtime, only after a successful backup; no migration-file generation or application deployment. Backup failure prevents migration. **Invokes:** `backup-<env>` | Data administration |
 | `superuser-<env>` | Create an administrative application account interactively; no implicit migration or application deployment | Data administration |
 | `check` | Run all configured source-quality gates across the selected application's components: formatting checks, lint, type checks, tests and coverage thresholds, migration consistency, and framework checks. The required gates are identical locally and in CI; no source fixes or deployment. **Invokes:** `format-check`, `lint`, `typecheck`, `migrations-check`, `framework-check`, then `test COVERAGE=1`, stopping on failure | Validation |
@@ -77,9 +83,9 @@ Subcommands are listed as **Invokes:** at the end of the result.
 | `profiles` | Print JSON with selected profile names at `selected.application` and `selected.backup`, and configured validation profile-name arrays at `validation.application` and `validation.backup`; no configuration edits, setup, or service changes | Access and inspection |
 | `config-<env>` | Write the resolved Compose model, including configured optional services, to owner-only `.local/config/<env>.json`; print only its path. No service changes, builds, image pulls, or registry/API calls | Access and inspection |
 | `history-<env>` | List recorded deployment attempts, including previous and intended revisions, immutable image identities, pre-migration snapshot IDs, and outcomes; no deployment or data changes, and no secret values | Access and inspection |
-| `ps-<env>[-<container>]` | Display container status for the selected service, or all environment services when omitted | Access and inspection |
-| `logs-<env>[-<container>]` | Display container logs for the selected service, or all environment services when omitted | Access and inspection |
-| `shell-<env>[-<container>]` | Open a shell in the selected service's container, defaulting to the application service when omitted | Access and inspection |
+| `ps-<env>[-<service>]` | Display container status for the selected service, or all environment services when omitted | Access and inspection |
+| `logs-<env>[-<service>]` | Display container logs for the selected service, or all environment services when omitted | Access and inspection |
+| `shell-<env>[-<service>]` | Open a shell in the selected service's container, defaulting to the application service when omitted | Access and inspection |
 | `console-<env>` | Open the environment's interactive application/framework console | Access and inspection |
 
 Downloading published artifacts needs registry access; the production host uses
