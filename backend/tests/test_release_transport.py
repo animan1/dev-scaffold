@@ -213,6 +213,7 @@ def test_normal_release_keeps_native_build_and_pull_behavior(profile: str) -> No
         "backup",
         "backup-same-revision",
         "backup-failure",
+        "backup-retention-failure",
     ],
 )
 def test_up_prod_checks_local_images_before_starting_services(
@@ -234,6 +235,8 @@ def test_up_prod_checks_local_images_before_starting_services(
         'case "$*" in\n'
         '  *"config --format json") printf "%s\\n" "$COMPOSE_JSON" ;;\n'
         "  version*) echo linux/arm64 ;;\n"
+        '  image*"{{.Id}}"*) for reference do :; done; printf "%s\\n" "$reference" ;;\n'
+        '  "image save"*) [ "$FAILURE" != backup-retention-failure ] && touch "$4" ;;\n'
         '  image*"test/db:"*)\n'
         '    case "$FAILURE" in\n'
         "      missing) exit 1 ;;\n"
@@ -284,12 +287,20 @@ def test_up_prod_checks_local_images_before_starting_services(
     entries = state / project / "prod" / "deployments"
     monkeypatch.setenv("ATTEMPT_RECORD_DIR", str(entries))
     with_backup = failure.startswith("backup")
+    previous_revision = (
+        subprocess.check_output(["git", "rev-parse", "HEAD^"], cwd=ROOT, text=True).strip()
+        if with_backup and failure != "backup-same-revision"
+        else revision
+    )
     previous = {
-        "revision": revision if failure == "backup-same-revision" else "0" * 40,
+        "revision": previous_revision,
         "images": {"backend": backend, "web": web},
     }
     if with_backup:
         entries.mkdir()
+        manifest.with_name(f"{previous_revision}.env").write_text(
+            manifest.read_text().replace(revision, previous_revision)
+        )
         (entries / "0.json").write_text(
             json.dumps(
                 {
@@ -323,9 +334,12 @@ def test_up_prod_checks_local_images_before_starting_services(
     history = subprocess.check_output(
         ["make", "--no-print-directory", "history-prod", *state_args], cwd=ROOT, text=True
     )
-    if failure == "backup-failure":
+    if failure in ("backup-failure", "backup-retention-failure"):
         assert "app.manage migrate" not in calls
         assert json.loads(history.splitlines()[-1])["outcome"] == "failed"
+        if failure == "backup-retention-failure":
+            assert "backup once" not in calls
+            assert not list((entries.parent / "releases").iterdir())
     elif expected_failure and failure != "migration":
         assert not history
         if failure == "runtime-revision":
@@ -349,7 +363,14 @@ def test_up_prod_checks_local_images_before_starting_services(
                 "--pull never -e BACKUP_ROLLBACK_TAG -e BACKUP_PREVIOUS_ROLLBACK_TAG backup once"
             )
             assert calls.index(backup) < calls.index("app.manage migrate")
-            assert entry["previous"] == previous
+            artifact_path = entries.parent / entry["previous"]["artifacts"]
+            assert entry["previous"]["revision"] == previous_revision
+            assert entry["previous"]["images"] == previous["images"]
+            assert (artifact_path / "source.tar").is_file()
+            assert (artifact_path / "images.tar").is_file()
+            assert (artifact_path / "release.env").read_bytes() == (
+                manifest.with_name(f"{previous_revision}.env").read_bytes()
+            )
             assert entry["snapshot"] == f"{1:064d}"
             assert entry["rollback_tag"].startswith("rollback:")
         if failure == "backup-same-revision":
