@@ -13,6 +13,47 @@ import pytest
 ROOT = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
 
 
+def test_build_prepares_each_missing_pinned_runtime_dependency_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    postgres = "postgres:16@sha256:" + "a" * 64
+    nginx = "nginx:1.27@sha256:" + "b" * 64
+    compose = tmp_path / "release.yml"
+    compose.write_text(
+        f"services:\n  db:\n    image: {postgres}\n"
+        f"  ingress:\n    image: {nginx}\n"
+        '  app:\n    image: "${RELEASE_BACKEND_IMAGE}"\n'
+    )
+    docker = tmp_path / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        '  "image inspect "*postgres*) exit 1 ;;\n'
+        '  "image inspect "*nginx*) echo linux/arm64 ;;\n'
+        '  "pull "*) printf "%s\\n" "$*" >> "$DOCKER_LOG" ;;\n'
+        "  *) exit 99 ;;\n"
+        "esac\n"
+    )
+    docker.chmod(0o755)
+    log = tmp_path / "docker.log"
+    monkeypatch.setenv("DOCKER_LOG", str(log))
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+
+    subprocess.run(
+        [
+            "python3",
+            str(ROOT / "scripts/pull_runtime_images.py"),
+            str(tmp_path),
+            "--platform",
+            "linux/arm64",
+            compose.name,
+            compose.name,
+        ],
+        check=True,
+    )
+    assert log.read_text().splitlines() == [f"pull --platform linux/arm64 {postgres}"]
+
+
 def prepared_prod_config(services: dict[str, dict[str, object]], revision: str) -> str:
     database = {"POSTGRES_USER": "app", "POSTGRES_PASSWORD": "fake", "POSTGRES_DB": "app"}
     services["db"]["environment"] = database
@@ -224,6 +265,13 @@ def test_release_build_targets_platform_and_labels_exact_revision(profile: str) 
     )
     build_commands = output.split("python3 scripts/record_local_release.py", 1)[0]
     assert build_commands.count("--platform linux/arm64") == 2
+    runtime_preparation = build_commands.split("python3 scripts/pull_runtime_images.py", 1)[1]
+    assert '--platform "linux/arm64"' in runtime_preparation
+    if profile == "server-rendered-django":
+        assert "profiles/server-rendered-django/release.compose.yml" in runtime_preparation
+        assert "profiles/server-rendered-django/standalone.compose.yml" in runtime_preparation
+    else:
+        assert "deploy/docker-compose.prod.yml" in runtime_preparation
     assert f"test \"$head\" = '{revision}'" in output
     assert output.count('--label org.opencontainers.image.revision="$head"') == 2
 
@@ -364,7 +412,7 @@ def test_standalone_migration_requires_a_backup(
     calls = log.read_text()
     assert "backup once" in calls
     assert "collectstatic" not in calls
-    assert not any(line.endswith("up -d --no-build --pull never") for line in calls.splitlines())
+    assert not any(line.endswith("up -d --no-build") for line in calls.splitlines())
     (record,) = (state / "migration-test" / "prod" / "deployments").glob("*.json")
     entry = json.loads(record.read_text())
     assert entry["operation"] == "migrate"
@@ -372,7 +420,8 @@ def test_standalone_migration_requires_a_backup(
         assert "app.manage migrate" not in calls
         assert entry["outcome"] == "failed"
     else:
-        assert calls.index("backup once") < calls.index("app.manage migrate")
+        migration = "run --rm --no-deps backend python -m app.manage migrate"
+        assert calls.index("backup once") < calls.index(migration)
         assert entry["snapshot"] == f"{1:064d}"
         assert entry["outcome"] == "succeeded"
 
@@ -630,12 +679,12 @@ def test_up_prod_checks_local_images_before_starting_services(
         assert " up -d" not in calls
         assert " run --rm" not in calls
     else:
-        assert " up -d --no-build --pull never db" in calls
-        assert " run --rm --no-deps --pull never backend python -m app.manage migrate" in calls
+        assert " up -d --no-build db" in calls
+        assert " run --rm --no-deps backend python -m app.manage migrate" in calls
         if expected_failure:
             assert calls.rstrip().endswith("python -m app.manage migrate")
         else:
-            assert calls.rstrip().endswith("up -d --no-build --pull never")
+            assert calls.rstrip().endswith("up -d --no-build")
         entry = json.loads(history.splitlines()[-1])
         assert entry["revision"] == revision
         assert entry["images"] == expected_images

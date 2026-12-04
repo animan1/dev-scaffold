@@ -147,25 +147,16 @@ def check_deployment(options):
         if options.only_service not in services:
             raise ValueError(f"release does not configure service {options.only_service}")
         services = {options.only_service: services[options.only_service]}
-    if options.release_images_only:
-        for name, service in services.items():
-            pinned_reference(name, service)
-        services = {name: services[name] for _, name in release_services}
     print(json.dumps(runtime_inventory(services), sort_keys=True))
-
-
-def pinned_reference(name, service):
-    reference = service.get("image", "")
-    if not PINNED_IMAGE.fullmatch(reference):
-        raise ValueError(f"{name} runtime image must have a pinned ID or digest")
-    return reference
 
 
 def runtime_inventory(services):
     default_platform = os.environ.get("DOCKER_DEFAULT_PLATFORM") or engine_platform()
     runtime_images = {}
     for name, service in services.items():
-        reference = pinned_reference(name, service)
+        reference = service.get("image", "")
+        if not PINNED_IMAGE.fullmatch(reference):
+            raise ValueError(f"{name} runtime image must have a pinned ID or digest")
         expected = service.get("platform") or default_platform
         try:
             actual, identity = subprocess.check_output(
@@ -200,7 +191,6 @@ def main():
     parser.add_argument("--require-backup", action="store_true")
     parser.add_argument("--deployment-services", nargs=2, metavar=("BACKEND", "WEB"))
     parser.add_argument("--only-service")
-    parser.add_argument("--release-images-only", action="store_true")
     parser.add_argument("--validate-prod-config", nargs=2, metavar=("INGRESS", "PUBLIC_HOST"))
     options = parser.parse_args()
     try:
