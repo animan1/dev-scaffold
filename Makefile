@@ -146,10 +146,19 @@ push-release-images: ## Push verified images and record their immutable digests
 	docker push $(RELEASE_WEB_TAG)
 	$(if $(BACKUP_BUILD_COMMAND),docker push $(RELEASE_BACKUP_TAG))
 	@mkdir -p $(dir $(RELEASE_FILE))
-	@set -e; backend="$$(docker image inspect --format='{{index .RepoDigests 0}}' $(RELEASE_BACKEND_TAG))"; \
-	web="$$(docker image inspect --format='{{index .RepoDigests 0}}' $(RELEASE_WEB_TAG))"; \
-	test -n "$$backend"; test -n "$$web"; \
-	$(if $(BACKUP_BUILD_COMMAND),backup="$$(docker image inspect --format='{{index .RepoDigests 0}}' $(RELEASE_BACKUP_TAG))"; test -n "$$backup";) \
+	@set -e -o pipefail; \
+	published_digest() { \
+		local tag="$$1" repository="$${1%:*}" digest; \
+		digest="$$(docker image inspect --format='{{range .RepoDigests}}{{println .}}{{end}}' "$$tag" | \
+			awk -F@ -v repository="$$repository" '$$1 == repository {print $$2}')"; \
+		if ! [[ "$$digest" =~ ^sha256:[0-9a-f]{64}$$ ]]; then \
+			echo "Expected one published digest for $$repository" >&2; return 1; \
+		fi; \
+		printf '%s@%s' "$$repository" "$$digest"; \
+	}; \
+	backend="$$(published_digest "$(RELEASE_BACKEND_TAG)")"; \
+	web="$$(published_digest "$(RELEASE_WEB_TAG)")"; \
+	$(if $(BACKUP_BUILD_COMMAND),backup="$$(published_digest "$(RELEASE_BACKUP_TAG)")";) \
 	{ printf 'SCAFFOLD_PROFILE=%s\nRELEASE_REVISION=%s\nRELEASE_IMAGE_PREFIX=%s\nRELEASE_BACKEND_IMAGE=%s\nRELEASE_WEB_IMAGE=%s\n' \
 		'$(SCAFFOLD_PROFILE)' '$(RELEASE_REVISION)' '$(RELEASE_IMAGE_PREFIX)' "$$backend" "$$web"; \
 		$(if $(BACKUP_BUILD_COMMAND),printf 'RELEASE_BACKUP_IMAGE=%s\n' "$$backup";) \
