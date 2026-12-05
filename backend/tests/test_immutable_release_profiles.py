@@ -91,7 +91,11 @@ def test_release_configuration_resolves_production_project_and_volumes(
 ) -> None:
     monkeypatch.setenv("DOCKER_HOST", "unix:///nonexistent")
     private = tmp_path / "production.env"
-    private.write_text("POSTGRES_USER=app\nPOSTGRES_PASSWORD=test-only\nPOSTGRES_DB=app\n")
+    private.write_text(
+        "POSTGRES_USER=app\nPOSTGRES_PASSWORD=test-only\nPOSTGRES_DB=app\nHOST_INGRESS_PORT=19080\n"
+    )
+    monkeypatch.delenv("HOST_INGRESS_PORT", raising=False)
+    monkeypatch.delenv("RELEASE_HTTP_PORT", raising=False)
     manifest = tmp_path / "release.env"
     manifest.write_text(
         "RELEASE_BACKEND_IMAGE=local/backend:test\nRELEASE_WEB_IMAGE=local/web:test\n"
@@ -107,8 +111,6 @@ def test_release_configuration_resolves_production_project_and_volumes(
                 f"PROD_COMPOSE_PROJECT={project}",
                 "SCAFFOLD_BACKUP_PROFILE=none",
                 f"HOST_INGRESS={host_ingress}",
-                "HOST_INGRESS_PORT=19080",
-                "RELEASE_HTTP_PORT=28080",
                 "PROD_HTTPS_PORT=28043",
                 f"PROD_ENV_FILE={os.path.relpath(private, _repository_root())}",
                 f"RELEASE_FILE={manifest}",
