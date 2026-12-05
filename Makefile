@@ -140,8 +140,8 @@ ci-ephemeral: ## Check source and exercise the recorded release in disposable Co
 		$(MAKE) up-ephemeral HOST_INGRESS=1 && \
 		$(MAKE) verify-ephemeral HOST_INGRESS=1
 
-.PHONY: push-release-images
-push-release-images: ## Push verified images and record their immutable digests
+.PHONY: publish
+publish: ## Push verified images and record their immutable digests
 	docker push $(RELEASE_BACKEND_TAG)
 	docker push $(RELEASE_WEB_TAG)
 	$(if $(BACKUP_BUILD_COMMAND),docker push $(RELEASE_BACKUP_TAG))
