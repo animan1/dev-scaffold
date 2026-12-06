@@ -24,7 +24,10 @@ def previous_success(entries, project):
                 return entry
             if entry.get("deployment_started", True):
                 raise Rejected(
-                    "the previous deployment outcome leaves the database revision uncertain"
+                    f"the previous deployment outcome leaves the database revision uncertain "
+                    f"({entry['outcome']} for {entry['revision']}). "
+                    "Run make history-prod to inspect the deployment and its recorded "
+                    "snapshot before choosing a recovery point."
                 )
     return None
 

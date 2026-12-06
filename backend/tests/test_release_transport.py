@@ -73,6 +73,45 @@ def prepared_prod_config(services: dict[str, dict[str, object]], revision: str) 
     return json.dumps({"services": services})
 
 
+def test_uncertain_deployment_points_to_history(tmp_path: Path) -> None:
+    state = tmp_path / "tenant" / "prod"
+    state.mkdir(parents=True, mode=0o700)
+    entries = state / "deployments"
+    entries.mkdir()
+    previous = "a" * 40
+    (entries / "previous.json").write_text(
+        json.dumps({"revision": previous, "compose_project": "tenant-prod", "outcome": "failed"})
+    )
+    manifest = tmp_path / "release.env"
+    manifest.write_text(
+        f"RELEASE_REVISION={'b' * 40}\n"
+        + "".join(
+            f"RELEASE_{role}_IMAGE=sha256:{'c' * 64}\n" for role in ("BACKEND", "WEB", "BACKUP")
+        )
+    )
+    result = subprocess.run(
+        [
+            "python3",
+            str(ROOT / "scripts/deployment_history.py"),
+            str(tmp_path),
+            "tenant",
+            "--manifest",
+            str(manifest),
+            "--compose-project",
+            "tenant-prod",
+            "--backup",
+            "--deploy",
+            "false",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert f"failed for {previous}" in result.stderr
+    assert "Run make history-prod" in result.stderr
+    assert len(list(entries.glob("*.json"))) == 1
+
+
 def test_up_prod_recommends_build_before_calling_docker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
