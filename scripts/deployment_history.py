@@ -33,6 +33,59 @@ def previous_rollback_tag(entries, project):
     return ""
 
 
+def latest_application_attempt(entries, project):
+    for path in sorted(entries.glob("*.json"), reverse=True):
+        entry = json.loads(path.read_text())
+        if (
+            entry["compose_project"] == project
+            and entry.get("operation") != "migrate"
+            and entry.get("deployment_started", True)
+        ):
+            return entry
+    return {}
+
+
+def validate_evidence(manifest, profile, entry, services):
+    revision = entry["revision"]
+    identity = {"revision": revision, "profile": profile}
+    runtime = entry["runtime_images"]
+    application_ids = dict(
+        zip(("backend", "web"), (runtime[service]["id"] for service in services), strict=True)
+    )
+    image_ids = dict(application_ids)
+    if "backup" in entry["images"]:
+        image_ids["backup"] = runtime["backup"]["id"]
+    checks = (
+        ("source-check", "check", {"schema": 1, "source": "source-checks"}),
+        (
+            "image-check",
+            "image-check",
+            {"schema": 1, "image_ids": image_ids, "platform": runtime[services[0]]["platform"]},
+        ),
+        ("integration-check", "integration-test-ephemeral", {"image_ids": application_ids}),
+        ("runtime-check", "verify-ephemeral", {"image_ids": application_ids}),
+    )
+    for name, target, fields in checks:
+        paths = [
+            manifest.with_suffix(f".{name}.json"),
+            manifest.with_name(f"{revision}-{name}.json"),
+        ]
+        if name == "source-check":
+            paths.insert(0, Path(".local/checks") / profile / f"{revision}.json")
+        if not any(evidence_matches(path, identity | fields) for path in paths):
+            raise Rejected(f"{name} evidence missing or stale for {revision}. Run make {target}.")
+
+
+def evidence_matches(path, expected):
+    try:
+        evidence = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return False
+    return isinstance(evidence, dict) and all(
+        evidence.get(key) == value for key, value in expected.items()
+    )
+
+
 def take_snapshot(make, tag="", previous_tag=""):
     result = subprocess.run(
         [
@@ -128,6 +181,7 @@ def deploy(
     backup,
     runtime_images,
     migration_only,
+    services,
 ):
     values = manifest_values(manifest)
     now = time.time_ns()
@@ -149,6 +203,12 @@ def deploy(
     if migration_only:
         entry["operation"] = "migrate"
     entries = directory / "deployments"
+    if services:
+        last = latest_application_attempt(entries, compose_project)
+        if last.get("outcome") != "succeeded" or any(
+            last.get(key) != entry[key] for key in ("revision", "runtime_images")
+        ):
+            validate_evidence(manifest, values["SCAFFOLD_PROFILE"], entry, services)
     entries.mkdir(mode=0o700, exist_ok=True)
     previous = previous_deployment(entries, compose_project) if backup else None
     attempt = uuid4().hex
@@ -198,6 +258,7 @@ def main():
     parser.add_argument("--runtime-images", type=json.loads)
     parser.add_argument("--backup", action="store_true")
     parser.add_argument("--migration-only", action="store_true")
+    parser.add_argument("--promotion-services", nargs=2, metavar=("BACKEND", "WEB"))
     parser.add_argument("--deploy", nargs=argparse.REMAINDER)
     options = parser.parse_args()
     try:
@@ -216,6 +277,7 @@ def main():
                     options.backup,
                     options.runtime_images,
                     options.migration_only,
+                    options.promotion_services,
                 )
         else:
             entries = sorted((directory / "deployments").glob("*.json"))

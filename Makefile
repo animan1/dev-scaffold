@@ -536,7 +536,7 @@ RUN_PROD_RELEASE = set -e -o pipefail; runtime_images="$$( $(PROD_RUNTIME_IMAGES
 
 up-prod: ## Deploy the recorded production release using prepared inputs and local images
 	@$(CHECK_PROD_TLS)
-	@$(call RUN_PROD_RELEASE,deploy-release,$(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),--backup))
+	@$(call RUN_PROD_RELEASE,deploy-release,--promotion-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)" $(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),--backup))
 
 .PHONY: up-prod-db
 up-prod-db: ## Start only the prepared production database and wait for readiness
