@@ -66,6 +66,7 @@ def test_changed_coverage_uses_shared_default_and_legacy_branch_override(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("DIFF_BASE", raising=False)
+    monkeypatch.delenv("MAKEFLAGS", raising=False)
     for profile in ("react-vite", "server-rendered-django"):
         selectors = [f"SCAFFOLD_PROFILE={profile}", "--dry-run", "coverage-in-container"]
         assert "--compare-branch=origin/main" in _make(*selectors).stdout
