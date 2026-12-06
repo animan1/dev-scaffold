@@ -130,6 +130,10 @@ The existing prod stays running during build and ephemeral testing. The same
 recorded images then run in `<project>-prod`, retaining its configuration and
 volumes. Use `make down-prod` to stop it while preserving data; `make up-prod`
 starts it again. Neither startup nor restart rebuilds or retests those images.
+Before a first deployment or release change, `up-prod` requires the recorded
+passes from `check`, `image-check`, `integration-test-ephemeral`, and
+`verify-ephemeral`. A restart of the same recorded revision and images can reuse
+the successful deployment record.
 
 ## 3. GHCR build → prod deploy
 

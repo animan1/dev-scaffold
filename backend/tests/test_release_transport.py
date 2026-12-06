@@ -566,6 +566,36 @@ def test_prod_lifecycle_validates_before_changing_services(
         assert calls[3] == "up -d --wait --no-deps --no-build --pull never db"
 
 
+def write_promotion_evidence(
+    manifest: Path, revision: str, images: dict[str, str], scenario: str
+) -> None:
+    app_images = {role: images[role] for role in ("backend", "web")}
+    records: dict[str, dict[str, object]] = {
+        "source-check": {"schema": 1, "source": "source-checks"},
+        "image-check": {"schema": 1, "image_ids": images, "platform": "linux/arm64"},
+        "integration-check": {"image_ids": app_images},
+        "runtime-check": {"image_ids": app_images},
+    }
+    records.pop(scenario, None)
+    if scenario == "stale-integration":
+        records["integration-check"] = {"image_ids": {**app_images, "web": "sha256:" + "1" * 64}}
+    for name, fields in records.items():
+        manifest.with_name(f"{revision}-{name}.json").write_text(
+            json.dumps({"revision": revision, "profile": "react-vite", **fields})
+        )
+
+
+def assert_same_release_starts_without_evidence(
+    command: list[str], manifest: Path, revision: str, scenario: str
+) -> None:
+    if scenario:
+        return
+    for evidence in manifest.parent.glob(f"{revision}-*-check.json"):
+        evidence.unlink()
+    restart = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+    assert restart.returncode == 0, restart.stderr
+
+
 @pytest.mark.parametrize(
     "failure",
     [
@@ -584,6 +614,11 @@ def test_prod_lifecycle_validates_before_changing_services(
         "backup-failure",
         "backup-retention-failure",
         "backup-missing-pin",
+        "source-check",
+        "image-check",
+        "integration-check",
+        "runtime-check",
+        "stale-integration",
     ],
 )
 def test_up_prod_checks_local_images_before_starting_services(
@@ -722,20 +757,17 @@ def test_up_prod_checks_local_images_before_starting_services(
                 }
             )
         )
+    write_promotion_evidence(manifest, revision, expected_images, failure)
     state_args = [f"DEPLOYMENT_STATE_DIR={state}", f"PROJECT_NAME={project}"]
-    result = subprocess.run(
-        [
-            "make",
-            "up-prod",
-            "SCAFFOLD_PROFILE=react-vite",
-            f"SCAFFOLD_BACKUP_PROFILE={'immutable-backup' if with_backup else 'none'}",
-            f"RELEASE_FILE={manifest}",
-            *state_args,
-        ],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-    )
+    command = [
+        "make",
+        "up-prod",
+        "SCAFFOLD_PROFILE=react-vite",
+        f"SCAFFOLD_BACKUP_PROFILE={'immutable-backup' if with_backup else 'none'}",
+        f"RELEASE_FILE={manifest}",
+        *state_args,
+    ]
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
     expected_failure = failure not in ("", "backup", "backup-same-revision")
     assert (result.returncode != 0) == expected_failure, result.stderr
     calls = log.read_text()
@@ -753,8 +785,15 @@ def test_up_prod_checks_local_images_before_starting_services(
             assert not list((entries.parent / "releases").iterdir())
     elif expected_failure and failure != "migration":
         assert len(records) == int(with_backup)
-        if failure == "runtime-revision":
-            assert "backend must report the recorded release revision" in result.stderr
+        diagnostic = {
+            "runtime-revision": "backend must report the recorded release revision",
+            "source-check": "Run make check.",
+            "image-check": "Run make image-check.",
+            "integration-check": "Run make integration-test-ephemeral.",
+            "runtime-check": "Run make verify-ephemeral.",
+            "stale-integration": "Run make integration-test-ephemeral.",
+        }.get(failure, "")
+        assert diagnostic in result.stderr
         assert " up -d" not in calls
         assert " run --rm" not in calls
     else:
@@ -802,6 +841,7 @@ def test_up_prod_checks_local_images_before_starting_services(
             assert "snapshot" not in entry
         (record,) = (path for path in entries.glob("*.json") if path.name != "0.json")
         assert record.stat().st_mode & 0o777 == 0o600
+    assert_same_release_starts_without_evidence(command, manifest, revision, failure)
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
