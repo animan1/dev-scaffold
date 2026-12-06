@@ -73,8 +73,8 @@ def prepared_prod_config(services: dict[str, dict[str, object]], revision: str) 
     return json.dumps({"services": services})
 
 
-@pytest.mark.parametrize("mode", ["blocked", "wrong-revision", "resume", "backup-fails"])
-def test_uncertain_deployment_points_to_history(tmp_path: Path, mode: str) -> None:
+@pytest.mark.parametrize("mode", ["resume", "backup-fails"])
+def test_uncertain_deployment_takes_backup_before_retry(tmp_path: Path, mode: str) -> None:
     state = tmp_path / "tenant" / "prod"
     state.mkdir(parents=True, mode=0o700)
     entries = state / "deployments"
@@ -114,11 +114,6 @@ def test_uncertain_deployment_points_to_history(tmp_path: Path, mode: str) -> No
             "--compose-project",
             "tenant-prod",
             "--backup",
-            *(
-                ["--resume-after", target if mode == "wrong-revision" else previous]
-                if mode != "blocked"
-                else []
-            ),
             "--deploy",
             str(make),
         ],
@@ -127,25 +122,13 @@ def test_uncertain_deployment_points_to_history(tmp_path: Path, mode: str) -> No
     )
     assert (result.returncode == 0) == (mode == "resume"), result.stderr
     assert make.with_suffix(".deployed").exists() == (mode == "resume")
-    if mode in ("resume", "backup-fails"):
-        (record,) = entries.glob("[0-9]*.json")
-        logged = json.loads(record.read_text())
-        assert logged["revision"] == target
-        assert logged["resumed_after"] == previous
-        assert logged.get("snapshot") == (f"{1:064d}" if mode == "resume" else None)
-        assert logged["deployment_started"] == (mode == "resume")
-        return
-    assert f"failed for {previous}" in result.stderr
-    assert "Did this command succeed before the failed deployment?\n  make backup-prod\n" in (
-        result.stderr
-    )
-    assert "Find the previous release and snapshot:\n  make history-prod\n" in result.stderr
-    assert f"make up-prod CONFIRM=resume-prod RESUME_AFTER={previous}" in result.stderr
-    assert (
-        "https://github.com/animan1/dev-scaffold/blob/main/"
-        "docs/makefile-workflows.md#when-deployment-history-blocks-startup"
-    ) in result.stderr
-    assert len(list(entries.glob("*.json"))) == 1
+    (record,) = entries.glob("[0-9]*.json")
+    logged = json.loads(record.read_text())
+    assert logged["revision"] == target
+    assert logged["resumed_after"] == previous
+    assert logged.get("snapshot") == (f"{1:064d}" if mode == "resume" else None)
+    assert logged["deployment_started"] == (mode == "resume")
+    assert "\n  make history-prod\n" in result.stdout
 
 
 def test_up_prod_recommends_build_before_calling_docker(
