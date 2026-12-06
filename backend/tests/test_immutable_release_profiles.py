@@ -78,14 +78,17 @@ def test_environment_namespaces_do_not_inherit_global_compose_project(
     assert "docker compose" in verification and " logs || true" in verification
     assert "migrate" not in verification
     missing_release = "RELEASE_FILE=/nonexistent/current-release.env"
+    stopped_prod = _make(profile, "--dry-run", "down-prod", missing_release)
     stopped = _make(profile, "--dry-run", "down-ephemeral", missing_release)
     removed = _make(profile, "--dry-run", "rm-ephemeral", missing_release)
-    for cleanup in (stopped, removed):
+    for cleanup in (stopped_prod, stopped, removed):
         assert "/nonexistent/current-release.env" not in cleanup
         assert "COMPOSE_PROJECT_NAME=" in cleanup
         assert "RELEASE_BACKEND_IMAGE=" in cleanup
         assert "RELEASE_BACKUP_IMAGE=" in cleanup
     assert "down -v" not in stopped
+    assert "down --remove-orphans" in stopped_prod
+    assert "down -v" not in stopped_prod
     assert "down -v" in removed
 
 
