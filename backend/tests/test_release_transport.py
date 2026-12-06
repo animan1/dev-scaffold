@@ -84,7 +84,7 @@ def test_uncertain_deployment_points_to_history(tmp_path: Path, mode: str) -> No
         json.dumps({"revision": previous, "compose_project": "tenant-prod", "outcome": "failed"})
     )
     manifest = tmp_path / "release.env"
-    target = "b" * 40 if mode == "wrong-revision" else previous
+    target = "b" * 40
     manifest.write_text(
         f"RELEASE_REVISION={target}\n"
         + "".join(
@@ -114,7 +114,11 @@ def test_uncertain_deployment_points_to_history(tmp_path: Path, mode: str) -> No
             "--compose-project",
             "tenant-prod",
             "--backup",
-            *(["--resume"] if mode != "blocked" else []),
+            *(
+                ["--resume-after", target if mode == "wrong-revision" else previous]
+                if mode != "blocked"
+                else []
+            ),
             "--deploy",
             str(make),
         ],
@@ -126,6 +130,8 @@ def test_uncertain_deployment_points_to_history(tmp_path: Path, mode: str) -> No
     if mode in ("resume", "backup-fails"):
         (record,) = entries.glob("[0-9]*.json")
         logged = json.loads(record.read_text())
+        assert logged["revision"] == target
+        assert logged["resumed_after"] == previous
         assert logged.get("snapshot") == (f"{1:064d}" if mode == "resume" else None)
         assert logged["deployment_started"] == (mode == "resume")
         return
@@ -134,6 +140,7 @@ def test_uncertain_deployment_points_to_history(tmp_path: Path, mode: str) -> No
         result.stderr
     )
     assert "Find the previous release and snapshot:\n  make history-prod\n" in result.stderr
+    assert f"make up-prod CONFIRM=resume-prod RESUME_AFTER={previous}" in result.stderr
     assert (
         "https://github.com/animan1/dev-scaffold/blob/main/"
         "docs/makefile-workflows.md#when-deployment-history-blocks-startup"

@@ -32,6 +32,8 @@ def previous_deployment(entries, project, resume_revision):
                     "  make backup-prod\n\n"
                     "Find the previous release and snapshot:\n"
                     "  make history-prod\n\n"
+                    "After verifying database compatibility with the intended release, retry with:\n"
+                    f"  make up-prod CONFIRM=resume-prod RESUME_AFTER={entry['revision']}\n\n"
                     "Recovery guide:\n"
                     "  https://github.com/animan1/dev-scaffold/blob/main/"
                     "docs/makefile-workflows.md#when-deployment-history-blocks-startup"
@@ -135,7 +137,14 @@ def retain_release(directory, attempt, previous, manifest):
 
 
 def deploy(
-    directory, manifest, compose_project, command, backup, runtime_images, migration_only, resume
+    directory,
+    manifest,
+    compose_project,
+    command,
+    backup,
+    runtime_images,
+    migration_only,
+    resume_after,
 ):
     values = manifest_values(manifest)
     now = time.time_ns()
@@ -158,13 +167,15 @@ def deploy(
         entry["operation"] = "migrate"
     entries = directory / "deployments"
     entries.mkdir(mode=0o700, exist_ok=True)
-    resume_revision = entry["revision"] if resume else None
-    previous = previous_deployment(entries, compose_project, resume_revision) if backup else None
+    previous = previous_deployment(entries, compose_project, resume_after) if backup else None
     attempt = uuid4().hex
     destination = entries / f"{now}-{attempt}.json"
     write_json_atomic(destination, entry)
     try:
-        if previous and previous["revision"] != entry["revision"]:
+        if previous and previous["outcome"] != "succeeded":
+            entry["resumed_after"] = previous["revision"]
+            entry["snapshot"] = take_snapshot(command[0])
+        elif previous and previous["revision"] != entry["revision"]:
             entry["previous"] = {"revision": previous["revision"], "images": previous["images"]}
             entry["previous"]["artifacts"] = retain_release(directory, attempt, previous, manifest)
             tag = f"rollback:{attempt}"
@@ -172,7 +183,7 @@ def deploy(
                 command[0], tag, previous_rollback_tag(entries, compose_project)
             )
             entry["rollback_tag"] = tag
-        elif migration_only or (previous and previous["outcome"] != "succeeded"):
+        elif migration_only:
             entry["snapshot"] = take_snapshot(command[0])
         entry["deployment_started"] = True
         write_json_atomic(destination, entry)
@@ -195,7 +206,7 @@ def main():
     parser.add_argument("--runtime-images", type=json.loads)
     parser.add_argument("--backup", action="store_true")
     parser.add_argument("--migration-only", action="store_true")
-    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--resume-after")
     parser.add_argument("--deploy", nargs=argparse.REMAINDER)
     options = parser.parse_args()
     try:
@@ -214,7 +225,7 @@ def main():
                     options.backup,
                     options.runtime_images,
                     options.migration_only,
-                    options.resume,
+                    options.resume_after,
                 )
         else:
             entries = sorted((directory / "deployments").glob("*.json"))
