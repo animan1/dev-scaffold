@@ -384,6 +384,14 @@ ps-ephemeral: ## List ephemeral containers
 
 down-prod: ## Stop production services while preserving volumes
 
+.PHONY: rm-prod
+rm-prod: ## Remove production volumes and local release records; requires CONFIRM=rm-prod
+	@test "$(CONFIRM)" = rm-prod || { echo 'Run make rm-prod CONFIRM=rm-prod to remove production containers, volumes, and local release records.' >&2; exit 1; }
+	@test "$(PROD_COMPOSE_PROJECT)" != "$(DEV_COMPOSE_PROJECT)" && test "$(PROD_COMPOSE_PROJECT)" != "$(EPHEMERAL_COMPOSE_PROJECT)" || \
+		{ echo 'The production Compose project must be distinct from dev and ephemeral.' >&2; exit 1; }
+	@python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" \
+		--remove env $(COMPOSE_PROD_WITHOUT_MANIFEST) --profile '*' down --volumes --remove-orphans
+
 logs-prod: ## Follow recent production logs
 
 .PHONY: initialize-ephemeral up-ephemeral down-ephemeral rm-ephemeral logs-ephemeral .check-ephemeral-project

@@ -13,6 +13,70 @@ import pytest
 ROOT = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
 
 
+@pytest.mark.parametrize("compose_succeeds", [True, False])
+def test_remove_production_clears_only_owned_release_state(
+    tmp_path: Path, compose_succeeds: bool
+) -> None:
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=checkout, check=True)
+    (checkout / ".gitignore").write_text(".local/\n/deploy/releases/*\n")
+    revision = "a" * 40
+    state = tmp_path / "state"
+    removed = (
+        checkout / ".local/checks/react-vite" / f"{revision}.json",
+        checkout / "deploy/releases" / f"{revision}.env",
+        checkout / "deploy/releases" / f"{revision}-source-check.json",
+        checkout / "deploy/releases" / f"{revision}.runtime-check.json",
+        state / "tenant/prod/deployments/attempt.json",
+        state / "tenant/prod/releases/retained/images.tar",
+    )
+    kept = (
+        checkout / "deploy/.env.prod",
+        checkout / "deploy/releases/operator-notes.txt",
+        checkout / "backups/snapshot",
+        state / "other/prod/deployments/attempt.json",
+    )
+    for path in (*removed, *kept):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("fixture")
+    (state / "tenant/prod").chmod(0o700)
+    result = subprocess.run(
+        [
+            "python3",
+            str(ROOT / "scripts/deployment_history.py"),
+            str(state),
+            "tenant",
+            "--remove",
+            "true" if compose_succeeds else "false",
+        ],
+        cwd=checkout,
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode == 0) == compose_succeeds, result.stderr
+    assert all(path.exists() != compose_succeeds for path in removed)
+    assert all(path.exists() for path in kept)
+
+
+def test_rm_prod_requires_confirmation_and_uses_production_compose() -> None:
+    rejected = subprocess.run(
+        ["make", "rm-prod", "CONFIRM="], cwd=ROOT, capture_output=True, text=True
+    )
+    assert rejected.returncode != 0
+    assert "make rm-prod CONFIRM=rm-prod" in rejected.stderr
+    output = dry_run(
+        "react-vite",
+        "rm-prod",
+        "CONFIRM=rm-prod",
+        "PROJECT_NAME=tenant",
+        "RELEASE_FILE=/nonexistent/release.env",
+    )
+    assert "COMPOSE_PROJECT_NAME=tenant-prod" in output
+    assert "down --volumes --remove-orphans" in output
+    assert "/nonexistent/release.env" not in output
+
+
 def test_build_prepares_each_missing_pinned_runtime_dependency_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
