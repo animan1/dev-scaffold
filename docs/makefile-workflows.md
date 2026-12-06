@@ -245,16 +245,22 @@ then `make download`, `make setup`, `make image-check`, `make up-prod`, and
 
 Run `make history-prod` and find the newest entry for the affected Compose
 project. If it records both `previous.revision` and `snapshot`, use that pair
-as the pre-migration recovery point. If either field is missing, use
-`make snapshots-prod` to identify a verified snapshot and confirm the Git
-revision associated with it before choosing a recovery point.
+as the pre-migration recovery point. If either field is missing, check whether
+`make backup-prod` succeeded before the failed attempt. Run `make snapshots-prod`
+to list existing snapshots and confirm which release was running when the
+chosen snapshot was taken. A backup taken now captures the current database.
+
+For a normal `make up-prod`, check out the desired revision and use its
+prepared images and manifest. Leave the database in place if it is compatible
+with that release. The checkout selects the release. If the uncertainty guard
+shown above is active, changing the checkout alone leaves it active. The current
+workflow has no command to acknowledge a verified database state and resume.
 
 `make restore-prod BACKUP_SNAPSHOT=SNAPSHOT_ID CONFIRM=restore-prod` selects
 the snapshot for an intentional database replacement. It leaves the release
 checkout and deployment history as they were. The `rollback-prod` workflow
 above describes the planned command for applying the revision and snapshot
-together. The current implementation requires operator review before resuming
-deployment after an uncertain outcome.
+together.
 
 ## 6. Disaster recovery on a new host
 

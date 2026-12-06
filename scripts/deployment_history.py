@@ -27,7 +27,8 @@ def previous_success(entries, project):
                     f"the previous deployment outcome leaves the database revision uncertain "
                     f"({entry['outcome']} for {entry['revision']}). "
                     "Run make history-prod to find the previous release and snapshot. "
-                    "See docs/makefile-workflows.md#when-deployment-history-blocks-startup."
+                    "See https://github.com/animan1/dev-scaffold/blob/main/"
+                    "docs/makefile-workflows.md#when-deployment-history-blocks-startup"
                 )
     return None
 
@@ -205,8 +206,8 @@ def main():
                     options.migration_only,
                 )
         else:
-            for entry in sorted((directory / "deployments").glob("*.json")):
-                print(entry.read_text().rstrip())
+            entries = sorted((directory / "deployments").glob("*.json"))
+            print(json.dumps([json.loads(entry.read_text()) for entry in entries], indent=2))
     except (
         ConfigurationError,
         KeyError,

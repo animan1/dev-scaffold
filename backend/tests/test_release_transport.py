@@ -109,7 +109,10 @@ def test_uncertain_deployment_points_to_history(tmp_path: Path) -> None:
     assert result.returncode != 0
     assert f"failed for {previous}" in result.stderr
     assert "Run make history-prod" in result.stderr
-    assert "docs/makefile-workflows.md#when-deployment-history-blocks-startup" in result.stderr
+    assert (
+        "https://github.com/animan1/dev-scaffold/blob/main/"
+        "docs/makefile-workflows.md#when-deployment-history-blocks-startup"
+    ) in result.stderr
     assert len(list(entries.glob("*.json"))) == 1
 
 
@@ -726,14 +729,15 @@ def test_up_prod_checks_local_images_before_starting_services(
     history = subprocess.check_output(
         ["make", "--no-print-directory", "history-prod", *state_args], cwd=ROOT, text=True
     )
+    records = json.loads(history)
     if failure in ("backup-failure", "backup-retention-failure"):
         assert "app.manage migrate" not in calls
-        assert json.loads(history.splitlines()[-1])["outcome"] == "failed"
+        assert records[-1]["outcome"] == "failed"
         if failure == "backup-retention-failure":
             assert "backup once" not in calls
             assert not list((entries.parent / "releases").iterdir())
     elif expected_failure and failure != "migration":
-        assert len(history.splitlines()) == int(with_backup)
+        assert len(records) == int(with_backup)
         if failure == "runtime-revision":
             assert "backend must report the recorded release revision" in result.stderr
         assert " up -d" not in calls
@@ -745,7 +749,8 @@ def test_up_prod_checks_local_images_before_starting_services(
             assert calls.rstrip().endswith("python -m app.manage migrate")
         else:
             assert calls.rstrip().endswith("up -d --no-build")
-        entry = json.loads(history.splitlines()[-1])
+        assert "\n  {\n" in history
+        entry = records[-1]
         assert entry["revision"] == revision
         assert entry["images"] == expected_images
         assert entry["runtime_images"]["db"]["id"] == database
