@@ -27,10 +27,13 @@ def previous_deployment(entries, project, resume_revision):
                     return entry
                 raise Rejected(
                     f"the previous deployment outcome leaves the database revision uncertain "
-                    f"({entry['outcome']} for {entry['revision']}). "
-                    "Did make backup-prod succeed before the failed deployment? "
-                    "Run make history-prod to find the previous release and snapshot. "
-                    "See https://github.com/animan1/dev-scaffold/blob/main/"
+                    f"({entry['outcome']} for {entry['revision']}).\n\n"
+                    "Did this command succeed before the failed deployment?\n"
+                    "  make backup-prod\n\n"
+                    "Find the previous release and snapshot:\n"
+                    "  make history-prod\n\n"
+                    "Recovery guide:\n"
+                    "  https://github.com/animan1/dev-scaffold/blob/main/"
                     "docs/makefile-workflows.md#when-deployment-history-blocks-startup"
                 )
     return None

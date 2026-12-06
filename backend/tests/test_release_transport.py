@@ -130,8 +130,10 @@ def test_uncertain_deployment_points_to_history(tmp_path: Path, mode: str) -> No
         assert logged["deployment_started"] == (mode == "resume")
         return
     assert f"failed for {previous}" in result.stderr
-    assert "Did make backup-prod succeed" in result.stderr
-    assert "Run make history-prod" in result.stderr
+    assert "Did this command succeed before the failed deployment?\n  make backup-prod\n" in (
+        result.stderr
+    )
+    assert "Find the previous release and snapshot:\n  make history-prod\n" in result.stderr
     assert (
         "https://github.com/animan1/dev-scaffold/blob/main/"
         "docs/makefile-workflows.md#when-deployment-history-blocks-startup"
