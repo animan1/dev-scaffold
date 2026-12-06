@@ -26,18 +26,20 @@ COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) \
 COMPOSE_PROD = $(COMPOSE_PROD_BASE) --env-file $(RELEASE_FILE)
 COMPOSE_MONITOR = MONITOR_SECRETS_DIR="$(abspath deploy/secrets)" $(COMPOSE_PROD) \
 	-f $(if $(MONITORING_COMPOSE_FILE),$(MONITORING_COMPOSE_FILE),deploy/docker-compose.external-monitoring.yml) --profile monitoring
-COMPOSE_EPHEMERAL = COMPOSE_PROJECT_NAME=$(EPHEMERAL_COMPOSE_PROJECT) \
+COMPOSE_EPHEMERAL_BASE = COMPOSE_PROJECT_NAME=$(EPHEMERAL_COMPOSE_PROJECT) \
 	PROD_ENV_FILE=$(abspath $(EPHEMERAL_ENV_FILE)) HOST_INGRESS_PORT=$(EPHEMERAL_HTTP_PORT) \
 	PROD_HTTPS_PORT=$(EPHEMERAL_HTTPS_PORT) INGRESS_CERTS_PATH="$(EPHEMERAL_CERTS_PATH)" \
 	docker compose --project-directory $(COMPOSE_PROJECT_DIR) $(EPHEMERAL_COMPOSE_FILES) \
-	--env-file $(EPHEMERAL_ENV_FILE) --env-file $(RELEASE_FILE)
+	--env-file $(EPHEMERAL_ENV_FILE)
+COMPOSE_EPHEMERAL = $(COMPOSE_EPHEMERAL_BASE) --env-file $(RELEASE_FILE)
 RELEASE_PULL ?= $(COMPOSE) pull $(APPLICATION_SERVICE) $(PROD_WEB_SERVICE)$(if $(BACKUP_BUILD_COMMAND), backup)
 RUN_RELEASE = $(COMPOSE) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) $(APPLICATION_SERVICE)
 MIGRATE_RELEASE = $(RUN_RELEASE) python -m app.manage migrate
 # Resolve production configuration before a release manifest or its images exist.
-PROD_CONFIG = RELEASE_BACKEND_IMAGE=$(RELEASE_BACKEND_TAG) RELEASE_WEB_IMAGE=$(RELEASE_WEB_TAG) \
+RELEASE_CONFIG_IMAGES = RELEASE_BACKEND_IMAGE=$(RELEASE_BACKEND_TAG) RELEASE_WEB_IMAGE=$(RELEASE_WEB_TAG) \
 	RELEASE_IMAGE_PREFIX=$(RELEASE_IMAGE_PREFIX) RELEASE_REVISION=$(RELEASE_REVISION) \
-	$(if $(RELEASE_BACKUP_IMAGE),RELEASE_BACKUP_IMAGE="$(RELEASE_BACKUP_IMAGE)") $(COMPOSE_PROD_BASE)
+	$(if $(RELEASE_BACKUP_IMAGE),RELEASE_BACKUP_IMAGE="$(RELEASE_BACKUP_IMAGE)")
+PROD_CONFIG = $(RELEASE_CONFIG_IMAGES) $(COMPOSE_PROD_BASE)
 HOST_INGRESS ?= 1
 # Capture tenant/operator input before the smoke-test placeholder default.
 PREPARE_PUBLIC_HOST := $(HOST_INGRESS_HOST)
@@ -305,7 +307,8 @@ down-dev logs-dev ps-dev wait-dev: COMPOSE = $(COMPOSE_DEV)
 down-prod logs-prod ps-prod wait-prod verify-prod: COMPOSE = $(COMPOSE_PROD)
 wait-prod verify-prod: URL_ROOT = $(PROD_HTTPS_URL)
 wait-prod verify-prod: CURL_CMD = curl $(PROD_HTTPS_CURL_FLAGS) -fsS
-down-ephemeral logs-ephemeral ps-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
+down-ephemeral rm-ephemeral: COMPOSE = $(RELEASE_CONFIG_IMAGES) $(COMPOSE_EPHEMERAL_BASE)
+logs-ephemeral ps-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
 
 .PHONY: down logs ps wait restart restart-dev restart-prod ps-prod ps-ephemeral wait-dev wait-prod
 down down-dev down-prod down-ephemeral:
@@ -495,7 +498,7 @@ up-ephemeral: .check-ephemeral-release ## Start the recorded release with test-e
 down-ephemeral: ## Stop ephemeral services while preserving test volumes
 
 rm-ephemeral: ## Remove ephemeral services and disposable test volumes
-	@if [ -f "$(EPHEMERAL_ENV_FILE)" ]; then $(COMPOSE_EPHEMERAL) down -v --remove-orphans; fi
+	@if [ -f "$(EPHEMERAL_ENV_FILE)" ]; then $(COMPOSE) down -v --remove-orphans; fi
 
 logs-ephemeral: ## Follow recent ephemeral logs
 
