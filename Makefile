@@ -39,7 +39,7 @@ MIGRATE_RELEASE = $(RUN_RELEASE) python -m app.manage migrate
 RELEASE_CONFIG_IMAGES = RELEASE_BACKEND_IMAGE=$(RELEASE_BACKEND_TAG) RELEASE_WEB_IMAGE=$(RELEASE_WEB_TAG) \
 	RELEASE_IMAGE_PREFIX=$(RELEASE_IMAGE_PREFIX) RELEASE_REVISION=$(RELEASE_REVISION) \
 	$(if $(RELEASE_BACKUP_IMAGE),RELEASE_BACKUP_IMAGE="$(RELEASE_BACKUP_IMAGE)")
-PROD_CONFIG = $(RELEASE_CONFIG_IMAGES) $(COMPOSE_PROD_BASE)
+COMPOSE_PROD_WITHOUT_MANIFEST = $(RELEASE_CONFIG_IMAGES) $(COMPOSE_PROD_BASE)
 HOST_INGRESS ?= 1
 # Capture tenant/operator input before the smoke-test placeholder default.
 PREPARE_PUBLIC_HOST := $(HOST_INGRESS_HOST)
@@ -304,7 +304,7 @@ URL_ROOT ?= $(DEV_URL_ROOT)
 CURL_CMD = curl $(CURL_FLAGS) -fsS
 ENV ?= dev
 down-dev logs-dev ps-dev wait-dev: COMPOSE = $(COMPOSE_DEV)
-down-prod: COMPOSE = $(PROD_CONFIG)
+down-prod: COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
 logs-prod ps-prod wait-prod verify-prod: COMPOSE = $(COMPOSE_PROD)
 wait-prod verify-prod: URL_ROOT = $(PROD_HTTPS_URL)
 wait-prod verify-prod: CURL_CMD = curl $(PROD_HTTPS_CURL_FLAGS) -fsS
@@ -544,7 +544,7 @@ prepare-prod: ## Prepare and validate private production inputs without starting
 			PREPARE_INTERACTIVE=$$prepare_interactive PROD_ENV_FILE="$(PROD_ENV_FILE)" \
 			python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --backup-path || exit 1; \
 		fi; \
-		$(PROD_CONFIG) config --format json 2>/dev/null | \
+		$(COMPOSE_PROD_WITHOUT_MANIFEST) config --format json 2>/dev/null | \
 		PREPARE_INTERACTIVE=$$prepare_interactive PROD_ENV_FILE="$(PROD_ENV_FILE)" HOST_INGRESS="$(HOST_INGRESS)" HOST_INGRESS_HOST="$(PREPARE_PUBLIC_HOST)" \
 		python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" "$(APPLICATION_SERVICE)"
 	# Self-signed certificate renewal is explicitly local-only.
