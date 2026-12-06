@@ -26,8 +26,8 @@ def previous_success(entries, project):
                 raise Rejected(
                     f"the previous deployment outcome leaves the database revision uncertain "
                     f"({entry['outcome']} for {entry['revision']}). "
-                    "Run make history-prod to inspect the deployment and its recorded "
-                    "snapshot before choosing a recovery point."
+                    "Run make history-prod to find the previous release and snapshot. "
+                    "See docs/makefile-workflows.md#when-deployment-history-blocks-startup."
                 )
     return None
 

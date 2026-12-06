@@ -109,6 +109,7 @@ def test_uncertain_deployment_points_to_history(tmp_path: Path) -> None:
     assert result.returncode != 0
     assert f"failed for {previous}" in result.stderr
     assert "Run make history-prod" in result.stderr
+    assert "docs/makefile-workflows.md#when-deployment-history-blocks-startup" in result.stderr
     assert len(list(entries.glob("*.json"))) == 1
 
 
