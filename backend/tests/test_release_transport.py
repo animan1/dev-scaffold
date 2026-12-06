@@ -790,7 +790,7 @@ def test_push_records_all_enabled_release_digests(
     result = subprocess.run(
         [
             "make",
-            "push-release-images",
+            "publish",
             f"SCAFFOLD_PROFILE={profile}",
             f"SCAFFOLD_BACKUP_PROFILE={backup_profile}",
             f"RELEASE_REVISION={revision}",
