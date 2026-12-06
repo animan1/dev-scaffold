@@ -81,6 +81,7 @@ def test_environment_namespaces_do_not_inherit_global_compose_project(
     stopped_prod = _make(profile, "--dry-run", "down-prod", missing_release)
     stopped = _make(profile, "--dry-run", "down-ephemeral", missing_release)
     removed = _make(profile, "--dry-run", "rm-ephemeral", missing_release)
+    assert '--environment "ephemeral" --remove env' in removed
     for cleanup in (stopped_prod, stopped, removed):
         assert "/nonexistent/current-release.env" not in cleanup
         assert "COMPOSE_PROJECT_NAME=" in cleanup

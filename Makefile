@@ -391,34 +391,34 @@ rm-prod: ## Remove production volumes and local release records; requires CONFIR
 rm-ephemeral: ## Remove ephemeral services and disposable test volumes
 	$(MAKE) rm ENV=ephemeral
 
+COMPOSE_PROJECT_dev = $(DEV_COMPOSE_PROJECT)
+COMPOSE_PROJECT_prod = $(PROD_COMPOSE_PROJECT)
+COMPOSE_PROJECT_ephemeral = $(EPHEMERAL_COMPOSE_PROJECT)
+CHECKED_PROJECT = $(COMPOSE_PROJECT_$(CHECKED_ENV))
+OTHER_ENVIRONMENTS = $(filter-out $(CHECKED_ENV),prod dev ephemeral)
+OTHER_PROJECTS = $(foreach environment,$(OTHER_ENVIRONMENTS),$(COMPOSE_PROJECT_$(environment)))
+
 check-project:
 	@test -n "$(CHECKED_PROJECT)" || { echo 'Select a Compose project to check.' >&2; exit 1; }
-	@$(if $(filter $(CHECKED_PROJECT),$(OTHER_PROJECTS)),echo 'The Compose project must be distinct from $(OTHER_ENVIRONMENTS).' >&2; exit 1,true)
+	@$(if $(filter $(CHECKED_PROJECT),$(OTHER_PROJECTS)),echo 'The Compose project must be distinct from both $(firstword $(OTHER_ENVIRONMENTS)) and $(lastword $(OTHER_ENVIRONMENTS)).' >&2; exit 1,true)
 
+rm: CHECKED_ENV = $(filter prod ephemeral,$(ENV))
 ifeq ($(ENV),prod)
-rm: CHECKED_PROJECT = $(PROD_COMPOSE_PROJECT)
-rm: OTHER_PROJECTS = $(DEV_COMPOSE_PROJECT) $(EPHEMERAL_COMPOSE_PROJECT)
-rm: OTHER_ENVIRONMENTS = both dev and ephemeral
 rm: COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
 rm: RM_PRECHECK = test "$(CONFIRM)" = rm-prod || { echo 'Run make rm-prod CONFIRM=rm-prod to remove production containers, volumes, and local release records.' >&2; exit 1; };
-rm: RM_WRAPPER = python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --remove env
 else ifeq ($(ENV),ephemeral)
-rm: CHECKED_PROJECT = $(EPHEMERAL_COMPOSE_PROJECT)
-rm: OTHER_PROJECTS = $(PROD_COMPOSE_PROJECT) $(DEV_COMPOSE_PROJECT)
-rm: OTHER_ENVIRONMENTS = both prod and dev
 rm: COMPOSE = $(RELEASE_CONFIG_IMAGES) $(COMPOSE_EPHEMERAL_BASE)
 rm: RM_PRECHECK = test -f "$(EPHEMERAL_ENV_FILE)" || exit 0;
 endif
 rm: check-project
-	@$(RM_PRECHECK) $(RM_WRAPPER) $(COMPOSE) --profile '*' down -v --remove-orphans
+	@$(RM_PRECHECK) python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" \
+		--environment "$(ENV)" --remove env $(COMPOSE) --profile '*' down -v --remove-orphans
 
 logs-prod: ## Follow recent production logs
 
 .PHONY: initialize-ephemeral up-ephemeral down-ephemeral logs-ephemeral
 EPHEMERAL_PROJECT_TARGETS := down-ephemeral verify-ephemeral integration-test-ephemeral prepare-ephemeral
-$(EPHEMERAL_PROJECT_TARGETS): CHECKED_PROJECT = $(EPHEMERAL_COMPOSE_PROJECT)
-$(EPHEMERAL_PROJECT_TARGETS): OTHER_PROJECTS = $(PROD_COMPOSE_PROJECT) $(DEV_COMPOSE_PROJECT)
-$(EPHEMERAL_PROJECT_TARGETS): OTHER_ENVIRONMENTS = both prod and dev
+$(EPHEMERAL_PROJECT_TARGETS): CHECKED_ENV = ephemeral
 $(EPHEMERAL_PROJECT_TARGETS): check-project
 EPHEMERAL_CERTS_PATH := $(dir $(abspath $(EPHEMERAL_ENV_FILE)))certs
 EPHEMERAL_HTTPS_URL = https://127.0.0.1:$(EPHEMERAL_HTTPS_PORT)

@@ -91,7 +91,7 @@ def evidence_matches(path, expected):
     )
 
 
-def remove_production(directory, command):
+def checkout_release_records():
     files = subprocess.check_output(
         [
             "git",
@@ -112,10 +112,14 @@ def remove_production(directory, command):
         r"|-(?:backend|web|backup)\.spdx\.json)"
     )
     source_check = r"\.local/checks/[a-z0-9][a-z0-9-]*/[0-9a-f]{40}\.json"
+    return [Path(name) for name in files if re.fullmatch(f"{release_file}|{source_check}", name)]
+
+
+def remove_environment(directory, command):
+    files = checkout_release_records() if directory.name == "prod" else []
     subprocess.run(command, check=True)
-    for name in files:
-        if re.fullmatch(f"{release_file}|{source_check}", name):
-            Path(name).unlink(missing_ok=True)
+    for path in files:
+        path.unlink(missing_ok=True)
     for name in ("deployments", "releases"):
         path = directory / name
         if path.exists():
@@ -296,17 +300,18 @@ def main():
     parser.add_argument("--migration-only", action="store_true")
     parser.add_argument("--promotion-services", nargs=2, metavar=("BACKEND", "WEB"))
     parser.add_argument("--deploy", nargs=argparse.REMAINDER)
+    parser.add_argument("--environment", choices=("prod", "ephemeral"), default="prod")
     parser.add_argument("--remove", nargs=argparse.REMAINDER)
     options = parser.parse_args()
     try:
-        directory = deployment_state_path(options.state, options.project)
+        directory = deployment_state_path(options.state, options.project, options.environment)
         if options.remove:
             if not directory.exists():
-                prepare_deployment_state(options.state, options.project)
+                prepare_deployment_state(options.state, options.project, options.environment)
             verify_deployment_state(directory)
             with (directory / "deployment.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                remove_production(directory, options.remove)
+                remove_environment(directory, options.remove)
         elif options.deploy:
             if not (options.manifest and options.compose_project):
                 parser.error("--deploy requires --manifest and --compose-project")
