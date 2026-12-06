@@ -16,16 +16,12 @@ from release_bundle import Rejected, image_id, manifest_values, revision, write_
 from validate_prod_config import ConfigurationError, deployment_state_path, verify_deployment_state
 
 
-def previous_success(entries, project):
+def previous_deployment(entries, project):
     for path in sorted(entries.glob("*.json"), reverse=True):
         entry = json.loads(path.read_text())
         if entry["compose_project"] == project:
-            if entry["outcome"] == "succeeded":
+            if entry["outcome"] == "succeeded" or entry.get("deployment_started", True):
                 return entry
-            if entry.get("deployment_started", True):
-                raise Rejected(
-                    "the previous deployment outcome leaves the database revision uncertain"
-                )
     return None
 
 
@@ -124,7 +120,15 @@ def retain_release(directory, attempt, previous, manifest):
     return str(destination.relative_to(directory))
 
 
-def deploy(directory, manifest, compose_project, command, backup, runtime_images, migration_only):
+def deploy(
+    directory,
+    manifest,
+    compose_project,
+    command,
+    backup,
+    runtime_images,
+    migration_only,
+):
     values = manifest_values(manifest)
     now = time.time_ns()
     entry = {
@@ -146,12 +150,24 @@ def deploy(directory, manifest, compose_project, command, backup, runtime_images
         entry["operation"] = "migrate"
     entries = directory / "deployments"
     entries.mkdir(mode=0o700, exist_ok=True)
-    previous = previous_success(entries, compose_project) if backup else None
+    previous = previous_deployment(entries, compose_project) if backup else None
     attempt = uuid4().hex
     destination = entries / f"{now}-{attempt}.json"
     write_json_atomic(destination, entry)
     try:
-        if previous and previous["revision"] != entry["revision"]:
+        if previous and previous["outcome"] != "succeeded":
+            print(
+                f"Previous deployment {previous['revision']} was {previous['outcome']}. "
+                "Backing up the current database before retrying.\n"
+                "View deployment history:\n  make history-prod\n\n"
+                "Recovery guide:\n"
+                "  https://github.com/animan1/dev-scaffold/blob/main/"
+                "docs/makefile-workflows.md#retrying-after-an-uncertain-deployment",
+                flush=True,
+            )
+            entry["resumed_after"] = previous["revision"]
+            entry["snapshot"] = take_snapshot(command[0])
+        elif previous and previous["revision"] != entry["revision"]:
             entry["previous"] = {"revision": previous["revision"], "images": previous["images"]}
             entry["previous"]["artifacts"] = retain_release(directory, attempt, previous, manifest)
             tag = f"rollback:{attempt}"
@@ -202,8 +218,8 @@ def main():
                     options.migration_only,
                 )
         else:
-            for entry in sorted((directory / "deployments").glob("*.json")):
-                print(entry.read_text().rstrip())
+            entries = sorted((directory / "deployments").glob("*.json"))
+            print(json.dumps([json.loads(entry.read_text()) for entry in entries], indent=2))
     except (
         ConfigurationError,
         KeyError,

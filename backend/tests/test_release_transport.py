@@ -73,6 +73,64 @@ def prepared_prod_config(services: dict[str, dict[str, object]], revision: str) 
     return json.dumps({"services": services})
 
 
+@pytest.mark.parametrize("mode", ["resume", "backup-fails"])
+def test_uncertain_deployment_takes_backup_before_retry(tmp_path: Path, mode: str) -> None:
+    state = tmp_path / "tenant" / "prod"
+    state.mkdir(parents=True, mode=0o700)
+    entries = state / "deployments"
+    entries.mkdir()
+    previous = "a" * 40
+    (entries / "previous.json").write_text(
+        json.dumps({"revision": previous, "compose_project": "tenant-prod", "outcome": "failed"})
+    )
+    manifest = tmp_path / "release.env"
+    target = "b" * 40
+    manifest.write_text(
+        f"RELEASE_REVISION={target}\n"
+        + "".join(
+            f"RELEASE_{role}_IMAGE=sha256:{'c' * 64}\n" for role in ("BACKEND", "WEB", "BACKUP")
+        )
+    )
+    make = tmp_path / "make"
+    make.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "-o" ]; then\n'
+        f"  [ '{mode}' != backup-fails ] || exit 1\n"
+        '  printf "BACKUP_SNAPSHOT_ID=%064d\\n" 1\n'
+        '  touch "$0.backed-up"\n'
+        "else\n"
+        '  test -f "$0.backed-up" && touch "$0.deployed"\n'
+        "fi\n"
+    )
+    make.chmod(0o755)
+    result = subprocess.run(
+        [
+            "python3",
+            str(ROOT / "scripts/deployment_history.py"),
+            str(tmp_path),
+            "tenant",
+            "--manifest",
+            str(manifest),
+            "--compose-project",
+            "tenant-prod",
+            "--backup",
+            "--deploy",
+            str(make),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode == 0) == (mode == "resume"), result.stderr
+    assert make.with_suffix(".deployed").exists() == (mode == "resume")
+    (record,) = entries.glob("[0-9]*.json")
+    logged = json.loads(record.read_text())
+    assert logged["revision"] == target
+    assert logged["resumed_after"] == previous
+    assert logged.get("snapshot") == (f"{1:064d}" if mode == "resume" else None)
+    assert logged["deployment_started"] == (mode == "resume")
+    assert "\n  make history-prod\n" in result.stdout
+
+
 def test_up_prod_recommends_build_before_calling_docker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -686,14 +744,15 @@ def test_up_prod_checks_local_images_before_starting_services(
     history = subprocess.check_output(
         ["make", "--no-print-directory", "history-prod", *state_args], cwd=ROOT, text=True
     )
+    records = json.loads(history)
     if failure in ("backup-failure", "backup-retention-failure"):
         assert "app.manage migrate" not in calls
-        assert json.loads(history.splitlines()[-1])["outcome"] == "failed"
+        assert records[-1]["outcome"] == "failed"
         if failure == "backup-retention-failure":
             assert "backup once" not in calls
             assert not list((entries.parent / "releases").iterdir())
     elif expected_failure and failure != "migration":
-        assert len(history.splitlines()) == int(with_backup)
+        assert len(records) == int(with_backup)
         if failure == "runtime-revision":
             assert "backend must report the recorded release revision" in result.stderr
         assert " up -d" not in calls
@@ -705,7 +764,8 @@ def test_up_prod_checks_local_images_before_starting_services(
             assert calls.rstrip().endswith("python -m app.manage migrate")
         else:
             assert calls.rstrip().endswith("up -d --no-build")
-        entry = json.loads(history.splitlines()[-1])
+        assert "\n  {\n" in history
+        entry = records[-1]
         assert entry["revision"] == revision
         assert entry["images"] == expected_images
         assert entry["runtime_images"]["db"]["id"] == database

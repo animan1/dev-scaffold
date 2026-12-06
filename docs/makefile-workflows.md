@@ -241,6 +241,27 @@ to be compatible with the previous release, first run `git switch --detach REVIS
 then `make download`, `make setup`, `make image-check`, `make up-prod`, and
 `make verify-prod` for an application-only rollback.
 
+### Retrying after an uncertain deployment
+
+Run `make history-prod` and find the newest entry for the affected Compose
+project. If it records both `previous.revision` and `snapshot`, use that pair
+as the pre-migration recovery point. If either field is missing, check whether
+`make backup-prod` succeeded before the failed attempt. Run `make snapshots-prod`
+to list existing snapshots and confirm which release was running when the
+chosen snapshot was taken. A backup taken now captures the current database.
+
+For a normal retry, check out the desired revision with its prepared images
+and manifest, then run `make up-prod`. With backups enabled, it takes a fresh
+snapshot before running migrations and stops if that backup fails. The fresh
+snapshot captures the database as it stands now. Any earlier recovery point
+remains in history.
+
+`make restore-prod BACKUP_SNAPSHOT=SNAPSHOT_ID CONFIRM=restore-prod` selects
+the snapshot for an intentional database replacement. It leaves the release
+checkout and deployment history as they were. The `rollback-prod` workflow
+above describes the planned command for applying the revision and snapshot
+together.
+
 ## 6. Disaster recovery on a new host
 
 Infra prepares the replacement host with Docker, Make, a deployment checkout,
