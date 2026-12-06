@@ -73,6 +73,26 @@ def prepared_prod_config(services: dict[str, dict[str, object]], revision: str) 
     return json.dumps({"services": services})
 
 
+def test_up_prod_recommends_build_before_calling_docker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    docker = tmp_path / "docker"
+    docker.write_text("#!/bin/sh\necho 'unexpected Docker call' >&2\nexit 1\n")
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    manifest = tmp_path / "missing.env"
+    result = subprocess.run(
+        ["make", "up-prod", "HOST_INGRESS=1", f"RELEASE_FILE={manifest}"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert f"Release manifest missing: {manifest}" in result.stderr
+    assert "Run make build" in result.stderr
+    assert "unexpected Docker call" not in result.stderr
+
+
 @pytest.mark.parametrize("failure", ["", "image", "project"])
 def test_runtime_evidence_matches_the_running_release(
     failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
