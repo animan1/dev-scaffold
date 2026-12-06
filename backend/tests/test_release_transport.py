@@ -770,7 +770,7 @@ def test_push_records_all_enabled_release_digests(
         "#!/bin/sh\n"
         'case "$1" in\n'
         '  push) printf "%s\\n" "$2" >> "$PUSH_LOG" ;;\n'
-        '  image) case "$4" in\n'
+        '  image) printf "another.example/tenant@sha256:%s\\n" "$DIGEST"; case "$4" in\n'
         '    *-"$MISSING_DIGEST":*) exit 0 ;;\n'
         '  esac; printf "%s@sha256:%s\\n" "$(echo "$4" | cut -d: -f1)" "$DIGEST" ;;\n'
         "  *) exit 1 ;;\nesac\n"
