@@ -44,7 +44,6 @@ def take_snapshot(make, tag="", previous_tag=""):
             "-o",
             "prepare-prod",
             "backup-prod",
-            "BACKUP_BUILD=true",
             "RELEASE_START_FLAGS=--pull never",
             f"BACKUP_ROLLBACK_TAG={tag}",
             f"BACKUP_PREVIOUS_ROLLBACK_TAG={previous_tag}",

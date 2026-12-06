@@ -173,7 +173,6 @@ backup-storage-ready-prod: prepare-prod
 
 .PHONY: backup-prod
 backup-prod: prepare-prod ## Create, retain, prune, and integrity-check an encrypted database backup
-	$(BACKUP_BUILD)
 	$(MAKE) -o prepare-prod backup-storage-ready-prod
 	$(MAKE) backup-database-ready-prod
 	$(BACKUP_RUN_PROD) once
