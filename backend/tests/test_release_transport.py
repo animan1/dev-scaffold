@@ -73,7 +73,7 @@ def test_rm_prod_requires_confirmation_and_uses_production_compose() -> None:
         "RELEASE_FILE=/nonexistent/release.env",
     )
     assert "COMPOSE_PROJECT_NAME=tenant-prod" in output
-    assert "down --volumes --remove-orphans" in output
+    assert "down -v --remove-orphans" in output
     assert "/nonexistent/release.env" not in output
 
 
