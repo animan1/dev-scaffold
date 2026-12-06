@@ -513,7 +513,10 @@ rm-ephemeral: ## Remove ephemeral services and disposable test volumes
 logs-ephemeral: ## Follow recent ephemeral logs
 
 LOCAL_TLS ?= 0
-RELEASE_RUNTIME_IMAGES = $(1) config --format json | \
+RELEASE_RUNTIME_IMAGES = test -f "$(RELEASE_FILE)" || { \
+	printf 'Release manifest missing: %s\nRun make build for this checkout, or set RELEASE_FILE to an existing manifest for this revision.\n' "$(RELEASE_FILE)" >&2; \
+	exit 1; \
+	}; $(1) config --format json | \
 	python3 "$(SCAFFOLD_ROOT)scripts/check_release_images.py" --manifest "$(RELEASE_FILE)" \
 	--profile "$(SCAFFOLD_PROFILE)" $(if $(BACKUP_BUILD_COMMAND),--require-backup) \
 	--deployment-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)"

@@ -495,6 +495,7 @@ def test_prod_lifecycle_validates_before_changing_services(
         "revision",
         "override",
         "runtime-revision",
+        "missing-manifest",
         "missing",
         "mutable-dependency",
         "architecture",
@@ -644,6 +645,8 @@ def test_up_prod_checks_local_images_before_starting_services(
                 }
             )
         )
+    if failure == "missing-manifest":
+        manifest.unlink()
     state_args = [f"DEPLOYMENT_STATE_DIR={state}", f"PROJECT_NAME={project}"]
     result = subprocess.run(
         [
@@ -660,6 +663,12 @@ def test_up_prod_checks_local_images_before_starting_services(
     )
     expected_failure = failure not in ("", "backup", "backup-same-revision")
     assert (result.returncode != 0) == expected_failure, result.stderr
+    if failure == "missing-manifest":
+        assert "Release manifest missing:" in result.stderr
+        assert str(manifest) in result.stderr
+        assert "Run make build" in result.stderr
+        assert not log.exists()
+        return
     calls = log.read_text()
     assert "\nbuild " not in calls
     assert " pull backend " not in calls
