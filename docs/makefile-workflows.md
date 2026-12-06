@@ -253,8 +253,10 @@ chosen snapshot was taken. A backup taken now captures the current database.
 For a normal `make up-prod`, check out the desired revision and use its
 prepared images and manifest. Leave the database in place if it is compatible
 with that release. The checkout selects the release. If the uncertainty guard
-shown above is active, changing the checkout alone leaves it active. The current
-workflow has no command to acknowledge a verified database state and resume.
+shown above is active, verify that the current database is safe to use with
+the blocked revision, check out that revision, then run
+`make up-prod CONFIRM=resume-prod`. This retry takes a fresh snapshot before
+running migrations and leaves the earlier recovery point in history.
 
 `make restore-prod BACKUP_SNAPSHOT=SNAPSHOT_ID CONFIRM=restore-prod` selects
 the snapshot for an intentional database replacement. It leaves the release

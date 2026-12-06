@@ -73,7 +73,8 @@ def prepared_prod_config(services: dict[str, dict[str, object]], revision: str) 
     return json.dumps({"services": services})
 
 
-def test_uncertain_deployment_points_to_history(tmp_path: Path) -> None:
+@pytest.mark.parametrize("mode", ["blocked", "wrong-revision", "resume", "backup-fails"])
+def test_uncertain_deployment_points_to_history(tmp_path: Path, mode: str) -> None:
     state = tmp_path / "tenant" / "prod"
     state.mkdir(parents=True, mode=0o700)
     entries = state / "deployments"
@@ -83,12 +84,25 @@ def test_uncertain_deployment_points_to_history(tmp_path: Path) -> None:
         json.dumps({"revision": previous, "compose_project": "tenant-prod", "outcome": "failed"})
     )
     manifest = tmp_path / "release.env"
+    target = "b" * 40 if mode == "wrong-revision" else previous
     manifest.write_text(
-        f"RELEASE_REVISION={'b' * 40}\n"
+        f"RELEASE_REVISION={target}\n"
         + "".join(
             f"RELEASE_{role}_IMAGE=sha256:{'c' * 64}\n" for role in ("BACKEND", "WEB", "BACKUP")
         )
     )
+    make = tmp_path / "make"
+    make.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "-o" ]; then\n'
+        f"  [ '{mode}' != backup-fails ] || exit 1\n"
+        '  printf "BACKUP_SNAPSHOT_ID=%064d\\n" 1\n'
+        '  touch "$0.backed-up"\n'
+        "else\n"
+        '  test -f "$0.backed-up" && touch "$0.deployed"\n'
+        "fi\n"
+    )
+    make.chmod(0o755)
     result = subprocess.run(
         [
             "python3",
@@ -100,14 +114,23 @@ def test_uncertain_deployment_points_to_history(tmp_path: Path) -> None:
             "--compose-project",
             "tenant-prod",
             "--backup",
+            *(["--resume"] if mode != "blocked" else []),
             "--deploy",
-            "false",
+            str(make),
         ],
         capture_output=True,
         text=True,
     )
-    assert result.returncode != 0
+    assert (result.returncode == 0) == (mode == "resume"), result.stderr
+    assert make.with_suffix(".deployed").exists() == (mode == "resume")
+    if mode in ("resume", "backup-fails"):
+        (record,) = entries.glob("[0-9]*.json")
+        logged = json.loads(record.read_text())
+        assert logged.get("snapshot") == (f"{1:064d}" if mode == "resume" else None)
+        assert logged["deployment_started"] == (mode == "resume")
+        return
     assert f"failed for {previous}" in result.stderr
+    assert "Did make backup-prod succeed" in result.stderr
     assert "Run make history-prod" in result.stderr
     assert (
         "https://github.com/animan1/dev-scaffold/blob/main/"
