@@ -320,6 +320,8 @@ def test_active_make_targets_dispatch_through_selected_backup_container() -> Non
             assert "profiles/immutable-backup/compose.yml" in output
             assert "run --rm --no-deps backup" in output
         assert "backup once" in backup
+        assert "build-backup-image" not in backup
+        assert "docker build" not in backup
         assert "backup verify" in verification
         assert "backup snapshots" in snapshots
 
