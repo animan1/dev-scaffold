@@ -65,16 +65,18 @@ def test_download_prepares_the_exact_revision(
         'echo "$*" >> "$DOCKER_LOG"\n'
         'case "$*" in\n'
         "  version*) echo linux/amd64 ;;\n"
-        '  "image inspect --format "*ghcr.io/*) exit 1 ;;\n'
         '  "image inspect --format "*) echo linux/amd64 ;;\n'
         '  "pull --platform linux/amd64 ghcr.io/"*"@sha256:"*) ;;\n'
-        f"""  "image inspect "*) echo '[{{"Id":"{image}","Os":"linux","Architecture":"amd64","Config":{{"Labels":{{"org.opencontainers.image.revision":"{commit}"}}}}}}]' ;;\n"""
+        '  "image inspect "*) [ "$DOWNLOAD_TEST_SOURCE" = cached ] || '
+        'grep -Fqx "pull --platform linux/amd64 $3" "$DOCKER_LOG" || exit 1; '
+        f"""echo '[{{"Id":"{image}","Os":"linux","Architecture":"amd64","Config":{{"Labels":{{"org.opencontainers.image.revision":"{commit}"}}}}}}]' ;;\n"""
         "  *) exit 1 ;;\nesac\n"
     )
     docker.chmod(0o755)
     log = tmp_path / "gh.log"
     monkeypatch.setenv("ARTIFACT", str(artifact))
     monkeypatch.setenv("GH_LOG", str(log))
+    monkeypatch.setenv("DOWNLOAD_TEST_SOURCE", source)
     docker_log = tmp_path / "docker.log"
     monkeypatch.setenv("DOCKER_LOG", str(docker_log))
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")

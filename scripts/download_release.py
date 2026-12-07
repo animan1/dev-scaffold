@@ -7,10 +7,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from check_release_images import engine_platform
+from check_release_images import engine_platform, inspect_recorded_image, release_references
 from deployment_history import validate_release_evidence
-from pull_runtime_images import ensure_image, prepare
-from record_local_release import inspect_image
+from pull_runtime_images import prepare
 from release_bundle import Rejected, manifest_values, require, revision
 
 CHECKS = ("source-check", "image-check", "integration-check", "runtime-check")
@@ -68,41 +67,30 @@ def fetch_publication(stage, commit, platform):
 
 def check_release(manifest, options, platform, *, prefix=None):
     values = manifest_values(manifest)
-    require(values["RELEASE_REVISION"] == options.revision, "release manifest revision mismatch")
-    require(values["SCAFFOLD_PROFILE"] == options.profile, "release manifest profile mismatch")
-    roles = ("backend", "web", "backup") if options.backup else ("backend", "web")
-    references = {role: values[f"RELEASE_{role.upper()}_IMAGE"] for role in roles}
+    references = release_references(values, options.revision, options.profile, options.backup)
     if prefix:
         require(values["RELEASE_IMAGE_PREFIX"] == prefix, "release manifest repository mismatch")
         recorded = json.loads(
             manifest.with_name(f"{options.revision}-image-check.json").read_text()
         )
-        validate_release_evidence(
-            manifest,
-            options.profile,
-            options.revision,
-            recorded["image_ids"],
-            platform,
-            local=False,
+        require(
+            recorded.get("platform") == platform,
+            f"published release requires matching {platform} evidence",
         )
         for role, reference in references.items():
             require(
                 re.fullmatch(re.escape(f"{prefix}-{role}@sha256:") + r"[0-9a-f]{64}", reference),
                 f"{role} image must pin the published repository by digest",
             )
-        for reference in references.values():
-            ensure_image(reference, platform)
-    identities = {
-        role: inspect_image(reference, role, options.revision, platform, None)
-        for role, reference in references.items()
-    }
+    identities = {}
     for role, reference in references.items():
-        if not prefix:
-            require(
-                reference == identities[role]
-                or re.fullmatch(r"[a-zA-Z0-9_./:-]+@sha256:[0-9a-f]{64}", reference),
-                f"{role} image is not pinned",
-            )
+        try:
+            identities[role] = inspect_recorded_image(reference, role, options.revision, platform)
+        except subprocess.CalledProcessError:
+            if not prefix:
+                raise
+            subprocess.run(["docker", "pull", "--platform", platform, reference], check=True)
+            identities[role] = inspect_recorded_image(reference, role, options.revision, platform)
     validate_release_evidence(
         manifest, options.profile, options.revision, identities, platform, local=not prefix
     )
@@ -127,6 +115,7 @@ def download(options):
             path = work / file
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(output("git", "show", f"{commit}:{file}") + "\n")
+        publication = None
         try:
             check_release(options.manifest, options, platform)
         except (OSError, Rejected, ValueError, KeyError, subprocess.CalledProcessError):
@@ -134,13 +123,13 @@ def download(options):
             prefix = fetch_publication(stage, commit, platform)
             manifest = stage / f"{commit}.env"
             check_release(manifest, options, platform, prefix=prefix)
-            prepare(work, options.files, platform)
+            publication = manifest
+        prepare(work, options.files, platform)
+        if publication:
             for check in CHECKS:
                 name = f"{commit}-{check}.json"
                 (stage / name).replace(options.manifest.parent / name)
-            manifest.replace(options.manifest)
-        else:
-            prepare(work, options.files, platform)
+            publication.replace(options.manifest)
         print(f"Prepared release {commit} for {platform}: {options.manifest}")
 
 

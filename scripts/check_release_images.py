@@ -20,14 +20,23 @@ PINNED_IMAGE = re.compile(r"(?:[a-zA-Z0-9_./:-]+@)?sha256:[0-9a-f]{64}")
 def recorded_images(options):
     values = manifest_values(options.manifest)
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    images = release_references(
+        values, revision, options.profile, options.require_backup, label="HEAD"
+    )
+    return revision, images
+
+
+def release_references(
+    values, revision, profile, require_backup, *, label="the requested revision"
+):
     if values.get("RELEASE_REVISION") != revision:
-        raise ValueError("recorded release revision does not match HEAD")
-    if values.get("SCAFFOLD_PROFILE") != options.profile:
+        raise ValueError(f"recorded release revision does not match {label}")
+    if values.get("SCAFFOLD_PROFILE") != profile:
         raise ValueError("recorded release profile does not match the selected profile")
     images = {}
     roles = (
         ("backend", "web", "backup")
-        if (options.require_backup or "RELEASE_BACKUP_IMAGE" in values)
+        if (require_backup or "RELEASE_BACKUP_IMAGE" in values)
         else ("backend", "web")
     )
     for role in roles:
@@ -35,7 +44,14 @@ def recorded_images(options):
         if not PINNED_IMAGE.fullmatch(reference):
             raise ValueError(f"{role} image must have a pinned ID or digest")
         images[role] = reference
-    return revision, images
+    return images
+
+
+def inspect_recorded_image(reference, role, revision, platform, user=None):
+    identity = inspect_image(reference, role, revision, platform, user)
+    if reference.startswith("sha256:") and identity != reference:
+        raise ValueError(f"{role} image ID does not match the recorded ID")
+    return identity
 
 
 def engine_platform():
@@ -51,10 +67,7 @@ def check(options):
     image_ids = {}
     for role, reference in images.items():
         user = "scaffold-backup" if role == "backup" else getattr(options, f"{role}_user")
-        image_id = inspect_image(reference, role, revision, platform, user)
-        if reference.startswith("sha256:") and image_id != reference:
-            raise ValueError(f"{role} image ID does not match the recorded ID")
-        image_ids[role] = image_id
+        image_ids[role] = inspect_recorded_image(reference, role, revision, platform, user)
 
     identity = {
         "schema": 1,
