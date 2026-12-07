@@ -27,6 +27,68 @@ def test_download_rejects_a_revision_other_than_head(tmp_path: Path) -> None:
     assert not manifest.exists()
 
 
+@pytest.mark.parametrize("scenario", ["dirty", "success", "unavailable"])
+def test_download_latest_delegates_the_selected_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str
+) -> None:
+    commit = "a" * 40
+    git = tmp_path / "git"
+    git.write_text(
+        "#!/bin/sh\n"
+        'case "$1" in\n'
+        '  status) if [ "$SCENARIO" = dirty ]; then echo " M Makefile"; fi ;;\n'
+        "  cat-file) exit 0 ;;\n"
+        f"  rev-parse) echo {'b' * 40} ;;\n"
+        '  switch) echo "$*" >> "$LATEST_LOG" ;;\n'
+        "  *) exit 1 ;;\nesac\n"
+    )
+    gh = tmp_path / "gh"
+    run = {
+        "id": 42,
+        "head_sha": commit,
+        "head_branch": "main",
+        "event": "push",
+        "status": "completed",
+        "conclusion": "success",
+    }
+    gh.write_text(
+        "#!/bin/sh\n"
+        'case "$1" in\n'
+        "  repo) echo owner/tenant ;;\n"
+        '  api) echo "$*" >> "$LATEST_LOG"; '
+        f"echo '{json.dumps({'workflow_runs': [run]})}' ;;\n"
+        "  *) exit 1 ;;\nesac\n"
+    )
+    make = tmp_path / "download-command"
+    make.write_text(
+        "#!/bin/sh\n"
+        'echo "$* $SCAFFOLD_DOWNLOAD_RUN_ID" >> "$LATEST_LOG"\n'
+        '[ "$SCENARIO" != unavailable ] || { echo "artifact unavailable" >&2; exit 1; }\n'
+    )
+    for command in (git, gh, make):
+        command.chmod(0o755)
+    log = tmp_path / "latest.log"
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("LATEST_LOG", str(log))
+    monkeypatch.setenv("SCENARIO", scenario)
+    result = subprocess.run(
+        ["make", "download-latest", f"MAKE_COMMAND={make}"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode == 0) == (scenario == "success"), result.stderr
+    if scenario == "dirty":
+        assert not log.exists()
+        assert "Commit changes" in result.stderr
+    else:
+        assert log.read_text().splitlines() == [
+            "api repos/owner/tenant/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1",
+            f"switch --detach {commit}",
+            "download 42",
+        ]
+
+
 @pytest.mark.parametrize("source", ["cached", "published", "wrong-platform"])
 def test_download_prepares_the_exact_revision(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str

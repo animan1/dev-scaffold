@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -23,15 +24,22 @@ def api(path):
     return json.loads(output("gh", "api", path))
 
 
-def fetch_publication(stage, commit, platform):
+def release_repository():
     repo = output("gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
     require(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo), "invalid release repository")
-    actions = f"repos/{repo}/actions"
+    return repo
+
+
+def successful_run(repo, commit=None):
+    sha_filter = f"&head_sha={commit}" if commit else ""
     runs = api(
-        f"{actions}/workflows/ci.yml/runs?branch=main&event=push&status=success&head_sha={commit}&per_page=1"
+        f"repos/{repo}/actions/workflows/ci.yml/runs?branch=main&event=push&status=success{sha_filter}&per_page=1"
     )["workflow_runs"]
-    require(runs, f"no successful main release for {commit}")
-    run = runs[0]
+    require(runs, f"no successful main release{' for ' + commit if commit else ''}")
+    return runs[0]
+
+
+def validate_run(run, commit):
     require(
         run["head_sha"] == commit
         and run["head_branch"] == "main"
@@ -40,6 +48,18 @@ def fetch_publication(stage, commit, platform):
         and run["conclusion"] == "success",
         "selected run does not match the requested successful main release",
     )
+
+
+def fetch_publication(stage, commit, platform):
+    repo = release_repository()
+    actions = f"repos/{repo}/actions"
+    run_id = os.environ.get("SCAFFOLD_DOWNLOAD_RUN_ID")
+    if run_id:
+        require(run_id.isdecimal(), "invalid release run ID")
+        run = api(f"{actions}/runs/{run_id}")
+    else:
+        run = successful_run(repo, commit)
+    validate_run(run, commit)
     artifacts = api(f"{actions}/runs/{run['id']}/artifacts?per_page=100")["artifacts"]
     names = {item["name"] for item in artifacts if not item["expired"]}
     arch = platform.split("/")[1]
@@ -63,6 +83,27 @@ def fetch_publication(stage, commit, platform):
         check=True,
     )
     return f"ghcr.io/{repo.lower()}"
+
+
+def download_latest(make):
+    require(
+        not output("git", "status", "--porcelain=v1"),
+        "Commit changes before running make download-latest.",
+    )
+    run = successful_run(release_repository())
+    commit = revision(run["head_sha"])
+    validate_run(run, commit)
+    if subprocess.run(
+        ["git", "cat-file", "-e", f"{commit}^{{commit}}"], capture_output=True
+    ).returncode:
+        subprocess.run(["git", "fetch", "origin", "main"], check=True)
+    if output("git", "rev-parse", "HEAD") != commit:
+        subprocess.run(["git", "switch", "--detach", commit], check=True)
+    subprocess.run(
+        [make, "download"],
+        env={**os.environ, "SCAFFOLD_DOWNLOAD_RUN_ID": str(run["id"])},
+        check=True,
+    )
 
 
 def check_release(manifest, options, platform, *, prefix=None):
@@ -116,6 +157,7 @@ def download(options):
             path.write_text(output("git", "show", f"{commit}:{file}") + "\n")
         publication = None
         try:
+            require(not os.environ.get("SCAFFOLD_DOWNLOAD_RUN_ID"), "use the selected publication")
             check_release(options.manifest, options, platform)
         except (OSError, Rejected, ValueError, KeyError, subprocess.CalledProcessError):
             stage = work / "publication"
@@ -134,13 +176,20 @@ def download(options):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("revision")
-    parser.add_argument("profile")
-    parser.add_argument("manifest", type=Path)
+    parser.add_argument("--latest", metavar="MAKE")
+    parser.add_argument("revision", nargs="?")
+    parser.add_argument("profile", nargs="?")
+    parser.add_argument("manifest", nargs="?", type=Path)
     parser.add_argument("--backup", action="store_true")
-    parser.add_argument("files", nargs="+", type=Path)
+    parser.add_argument("files", nargs="*", type=Path)
     try:
-        download(parser.parse_intermixed_args())
+        options = parser.parse_intermixed_args()
+        if options.latest:
+            download_latest(options.latest)
+        elif options.revision and options.profile and options.manifest and options.files:
+            download(options)
+        else:
+            parser.error("provide a revision, profile, manifest and Compose files")
     except (OSError, Rejected, ValueError, KeyError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Release download failed: {error}\n")
 
