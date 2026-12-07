@@ -66,7 +66,7 @@ def test_environment_namespaces_do_not_inherit_global_compose_project(
 ) -> None:
     monkeypatch.setenv("COMPOSE_PROJECT_NAME", "tenant-prod")
     for suffix, targets in (
-        ("dev", ("up-dev", "down-dev", "reset-dev", "logs-dev", "ps-dev")),
+        ("dev", ("up-dev", "down-dev", "rm-dev", "logs-dev", "ps-dev")),
         ("prod", ("up-prod", "down-prod", "prepare-prod")),
         ("ephemeral", ("up-ephemeral", "verify-ephemeral", "logs-ephemeral", "down-ephemeral")),
     ):
