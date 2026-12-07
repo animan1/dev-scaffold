@@ -120,10 +120,13 @@ build: ## Build and record production images and prepare pinned runtime dependen
 			$(if $(RELEASE_WEB_USER),--web-user $(RELEASE_WEB_USER)) \
 			$(if $(RELEASE_PLATFORM),--platform $(RELEASE_PLATFORM)) --output $(RELEASE_FILE)
 
-.PHONY: download
+.PHONY: download download-latest
 download: ## Obtain the recorded release for the exact revision without changing the checkout
 	@python3 "$(SCAFFOLD_ROOT)scripts/download_release.py" "$(RELEASE_REVISION)" "$(SCAFFOLD_PROFILE)" \
 		"$(RELEASE_FILE)" $(if $(BACKUP_BUILD_COMMAND),--backup) $(RELEASE_RUNTIME_FILES)
+
+download-latest: ## Check out the newest successful main release and download its recorded images
+	@python3 "$(SCAFFOLD_ROOT)scripts/download_release.py" --latest "$(MAKE_COMMAND)"
 
 .PHONY: image-check
 image-check: ## Validate recorded application images and report installed versions
