@@ -218,6 +218,7 @@ rollback-release: deploy-release ## Deploy a previously recorded release manifes
 
 .PHONY: rollback-prod
 rollback-prod: ## Restore the previous production release and snapshot; requires CONFIRM=rollback-prod
+	@$(if $(and $(filter 1,$(HOST_INGRESS)),$(filter file,$(origin PROD_HTTPS_URL))),test -n "$(PREPARE_PUBLIC_HOST)" || { echo 'Set HOST_INGRESS_HOST to the public HTTPS hostname before running rollback-prod.' >&2; exit 1; },:)
 	@python3 "$(SCAFFOLD_ROOT)scripts/rollback_prod.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" \
 		"$(PROD_COMPOSE_PROJECT)" "$(MAKE_COMMAND)" --confirm "$(CONFIRM)" \
 		$(if $(filter command environment,$(origin RELEASE_REVISION)),--revision "$(RELEASE_REVISION)") \

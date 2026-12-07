@@ -16,6 +16,17 @@ import pytest
 ROOT = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
 
 
+def test_rollback_requires_the_public_ingress_hostname_before_restore() -> None:
+    result = subprocess.run(
+        ["make", "rollback-prod", "CONFIRM=rollback-prod", "HOST_INGRESS=1", "HOST_INGRESS_HOST="],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "Set HOST_INGRESS_HOST to the public HTTPS hostname" in result.stderr
+
+
 @pytest.mark.parametrize("failure", ["", "snapshot", "download", "confirmation"])
 def test_rollback_validates_pair_before_database_restore(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
