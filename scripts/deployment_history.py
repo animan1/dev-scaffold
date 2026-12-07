@@ -51,21 +51,26 @@ def latest_application_attempt(entries, project):
 
 
 def validate_evidence(manifest, profile, entry, services):
-    revision = entry["revision"]
-    identity = {"revision": revision, "profile": profile}
     runtime = entry["runtime_images"]
-    application_ids = dict(
+    image_ids = dict(
         zip(("backend", "web"), (runtime[service]["id"] for service in services), strict=True)
     )
-    image_ids = dict(application_ids)
     if "backup" in entry["images"]:
         image_ids["backup"] = runtime["backup"]["id"]
+    validate_release_evidence(
+        manifest, profile, entry["revision"], image_ids, runtime[services[0]]["platform"]
+    )
+
+
+def validate_release_evidence(manifest, profile, revision, image_ids, platform, *, local=True):
+    identity = {"revision": revision, "profile": profile}
+    application_ids = {role: image_ids[role] for role in ("backend", "web")}
     checks = (
         ("source-check", "check", {"schema": 1, "source": "source-checks"}),
         (
             "image-check",
             "image-check",
-            {"schema": 1, "image_ids": image_ids, "platform": runtime[services[0]]["platform"]},
+            {"schema": 1, "image_ids": image_ids, "platform": platform},
         ),
         ("integration-check", "integration-test-ephemeral", {"image_ids": application_ids}),
         ("runtime-check", "verify-ephemeral", {"image_ids": application_ids}),
@@ -75,7 +80,7 @@ def validate_evidence(manifest, profile, entry, services):
             manifest.with_suffix(f".{name}.json"),
             manifest.with_name(f"{revision}-{name}.json"),
         ]
-        if name == "source-check":
+        if local and name == "source-check":
             paths.insert(0, Path(".local/checks") / profile / f"{revision}.json")
         if not any(evidence_matches(path, identity | fields) for path in paths):
             raise Rejected(f"{name} evidence missing or stale for {revision}. Run make {target}.")

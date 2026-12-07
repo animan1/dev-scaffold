@@ -22,14 +22,19 @@ def prepare(context, files, platform):
 
     platform = platform or os.environ.get("DOCKER_DEFAULT_PLATFORM") or engine_platform()
     for reference in images:
-        local = subprocess.run(
-            ["docker", "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", reference],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if local.returncode != 0 or local.stdout.strip() != platform:
-            subprocess.run(["docker", "pull", "--platform", platform, reference], check=True)
+        ensure_image(reference, platform)
+
+
+def ensure_image(reference, platform):
+    local = subprocess.run(
+        ["docker", "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", reference],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if local.returncode == 0 and local.stdout.strip() == platform:
+        return
+    subprocess.run(["docker", "pull", "--platform", platform, reference], check=True)
 
 
 def main():
