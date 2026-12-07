@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -12,8 +13,10 @@ from check_release_images import engine_platform, inspect_recorded_image, releas
 from deployment_history import validate_release_evidence
 from pull_runtime_images import prepare
 from release_bundle import Rejected, manifest_values, require, revision
+from validate_prod_config import ConfigurationError, deployment_state_path, verify_deployment_state
 
 CHECKS = ("source-check", "image-check", "integration-check", "runtime-check")
+UNUSABLE_RELEASE = (OSError, Rejected, ValueError, KeyError, subprocess.CalledProcessError)
 
 
 def output(*command):
@@ -136,6 +139,52 @@ def check_release(manifest, options, platform, *, prefix=None):
     )
 
 
+def stage_retained_release(stage, options):
+    directory = deployment_state_path(options.state, options.project)
+    if not directory.exists():
+        return None
+    verify_deployment_state(directory)
+    for path in sorted((directory / "deployments").glob("*.json"), reverse=True):
+        attempt = json.loads(path.read_text())
+        previous = attempt.get("previous", {})
+        if (
+            attempt.get("compose_project") != options.compose_project
+            or previous.get("revision") != options.revision
+        ):
+            continue
+        artifacts = previous.get("artifacts", "")
+        require(re.fullmatch(r"releases/[0-9a-f]{32}", artifacts), "invalid retained release path")
+        retained = directory / artifacts
+        stage.mkdir()
+        manifest = stage / f"{options.revision}.env"
+        shutil.copyfile(retained / "release.env", manifest)
+        for check in CHECKS:
+            shutil.copyfile(retained / f"{check}.json", stage / f"{options.revision}-{check}.json")
+        return manifest
+    return None
+
+
+def select_release(work, options, platform):
+    if not os.environ.get("SCAFFOLD_DOWNLOAD_RUN_ID"):
+        try:
+            check_release(options.manifest, options, platform)
+            return None
+        except UNUSABLE_RELEASE:
+            pass
+        try:
+            retained = stage_retained_release(work / "retained", options)
+            if retained:
+                check_release(retained, options, platform)
+                return retained
+        except UNUSABLE_RELEASE:
+            pass
+    stage = work / "publication"
+    prefix = fetch_publication(stage, options.revision, platform)
+    manifest = stage / f"{options.revision}.env"
+    check_release(manifest, options, platform, prefix=prefix)
+    return manifest
+
+
 def download(options):
     commit = revision(options.revision)
     require(
@@ -155,22 +204,13 @@ def download(options):
             path = work / file
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(output("git", "show", f"{commit}:{file}") + "\n")
-        publication = None
-        try:
-            require(not os.environ.get("SCAFFOLD_DOWNLOAD_RUN_ID"), "use the selected publication")
-            check_release(options.manifest, options, platform)
-        except (OSError, Rejected, ValueError, KeyError, subprocess.CalledProcessError):
-            stage = work / "publication"
-            prefix = fetch_publication(stage, commit, platform)
-            manifest = stage / f"{commit}.env"
-            check_release(manifest, options, platform, prefix=prefix)
-            publication = manifest
+        selected = select_release(work, options, platform)
         prepare(work, options.files, platform)
-        if publication:
+        if selected:
             for check in CHECKS:
                 name = f"{commit}-{check}.json"
-                (stage / name).replace(options.manifest.parent / name)
-            publication.replace(options.manifest)
+                (selected.parent / name).replace(options.manifest.parent / name)
+            selected.replace(options.manifest)
         print(f"Prepared release {commit} for {platform}: {options.manifest}")
 
 
@@ -181,16 +221,29 @@ def main():
     parser.add_argument("profile", nargs="?")
     parser.add_argument("manifest", nargs="?", type=Path)
     parser.add_argument("--backup", action="store_true")
+    parser.add_argument("--state")
+    parser.add_argument("--project")
+    parser.add_argument("--compose-project")
     parser.add_argument("files", nargs="*", type=Path)
     try:
         options = parser.parse_intermixed_args()
         if options.latest:
             download_latest(options.latest)
-        elif options.revision and options.profile and options.manifest and options.files:
+        elif all(
+            (
+                options.revision,
+                options.profile,
+                options.manifest,
+                options.files,
+                options.state,
+                options.project,
+                options.compose_project,
+            )
+        ):
             download(options)
         else:
             parser.error("provide a revision, profile, manifest and Compose files")
-    except (OSError, Rejected, ValueError, KeyError, subprocess.CalledProcessError) as error:
+    except (*UNUSABLE_RELEASE, ConfigurationError) as error:
         parser.exit(1, f"Release download failed: {error}\n")
 
 
