@@ -9,7 +9,7 @@ from check_release_images import PINNED_IMAGE, engine_platform
 from lock_dependencies import IMAGE
 
 
-def prepare(context, files, platform):
+def prepare(context, files, platform, *, pull=True):
     images = {}
     for path in files:
         for match in IMAGE.finditer((context / path).read_text()):
@@ -29,6 +29,10 @@ def prepare(context, files, platform):
             check=False,
         )
         if local.returncode != 0 or local.stdout.strip() != platform:
+            if not pull:
+                raise ValueError(
+                    f"Runtime image {reference} is not available locally for {platform}"
+                )
             subprocess.run(["docker", "pull", "--platform", platform, reference], check=True)
 
 

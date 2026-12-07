@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
+import io
 import json
 import os
 import shutil
 import subprocess
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -89,7 +92,26 @@ def test_download_latest_delegates_the_selected_publication(
         ]
 
 
-@pytest.mark.parametrize("source", ["cached", "retained", "published", "wrong-platform"])
+def write_retained_archive(
+    path: Path, config: bytes, image: str, descriptor: bytes, digest: str
+) -> None:
+    config_path = "blobs/sha256/" + image.split(":")[1]
+    members = {
+        config_path: config,
+        "blobs/sha256/" + digest.split(":")[1]: descriptor,
+        "manifest.json": json.dumps([{"Config": config_path, "Layers": []}]).encode(),
+        "index.json": json.dumps({"manifests": [{"digest": digest}]}).encode(),
+    }
+    with tarfile.open(path, "w") as archive:
+        for name, contents in members.items():
+            item = tarfile.TarInfo(name)
+            item.size = len(contents)
+            archive.addfile(item, io.BytesIO(contents))
+
+
+@pytest.mark.parametrize(
+    "source", ["cached", "retained", "archived", "published", "wrong-platform"]
+)
 def test_download_prepares_the_exact_revision(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
 ) -> None:
@@ -99,12 +121,17 @@ def test_download_prepares_the_exact_revision(
     dest = tmp_path / "destination"
     dest.mkdir()
     prefix = "ghcr.io/owner/tenant"
-    image = "sha256:" + "a" * 64
+    config = json.dumps(
+        {"os": "linux", "architecture": "amd64", "rootfs": {"diff_ids": []}}
+    ).encode()
+    image = "sha256:" + hashlib.sha256(config).hexdigest()
+    descriptor = json.dumps({"config": {"digest": image}, "layers": []}).encode()
+    digest = "sha256:" + hashlib.sha256(descriptor).hexdigest()
     manifest = (dest if source == "cached" else artifact) / f"{commit}.env"
     manifest.write_text(
         f"SCAFFOLD_PROFILE=react-vite\nRELEASE_REVISION={commit}\nRELEASE_IMAGE_PREFIX={prefix}\n"
-        f"RELEASE_BACKEND_IMAGE={prefix}-backend@{image}\n"
-        f"RELEASE_WEB_IMAGE={prefix}-web@{image}\n"
+        f"RELEASE_BACKEND_IMAGE={prefix}-backend@{digest}\n"
+        f"RELEASE_WEB_IMAGE={prefix}-web@{digest}\n"
     )
     records: dict[str, dict[str, object]] = {
         "source-check": {"schema": 1, "source": "source-checks"},
@@ -121,13 +148,16 @@ def test_download_prepares_the_exact_revision(
             json.dumps(dict(evidence, revision=commit, profile="react-vite"))
         )
     state = tmp_path / "state"
-    if source == "retained":
+    if source in ("retained", "archived"):
         directory = state / "tenant/prod"
         directory.mkdir(parents=True, mode=0o700)
         retained_path = "releases/" + "a" * 32
         retained = directory / retained_path
         retained.mkdir(parents=True)
         shutil.copyfile(manifest, retained / "release.env")
+        (retained / "image-ids.json").write_text(json.dumps({"backend": image, "web": image}))
+        (retained / "runtime-images.json").write_text("{}")
+        write_retained_archive(retained / "images.tar", config, image, descriptor, digest)
         for check in records:
             shutil.copyfile(
                 manifest.with_name(f"{commit}-{check}.json"), retained / f"{check}.json"
@@ -163,9 +193,12 @@ def test_download_prepares_the_exact_revision(
         'echo "$*" >> "$DOCKER_LOG"\n'
         'case "$*" in\n'
         "  version*) echo linux/amd64 ;;\n"
+        f'  "image inspect --format "*"{{{{.Id}}}}"*) echo "linux/amd64 {image}" ;;\n'
         '  "image inspect --format "*) echo linux/amd64 ;;\n'
         '  "pull --platform linux/amd64 ghcr.io/"*"@sha256:"*) ;;\n'
+        '  "image load --input "*) tar -xOf "$4" index.json | grep -q "ghcr.io/owner/tenant-backend@sha256:" ;;\n'
         '  "image inspect "*) [ "$DOWNLOAD_TEST_SOURCE" = cached ] || '
+        'grep -q "^image load --input " "$DOCKER_LOG" || '
         'grep -Fqx "pull --platform linux/amd64 $3" "$DOCKER_LOG" || exit 1; '
         f"""echo '[{{"Id":"{image}","Os":"linux","Architecture":"amd64","Config":{{"Labels":{{"org.opencontainers.image.revision":"{commit}"}}}}}}]' ;;\n"""
         "  *) exit 1 ;;\nesac\n"
@@ -174,8 +207,8 @@ def test_download_prepares_the_exact_revision(
     log = tmp_path / "gh.log"
     monkeypatch.setenv("ARTIFACT", str(artifact))
     monkeypatch.setenv("GH_LOG", str(log))
-    local = source in ("cached", "retained")
-    monkeypatch.setenv("DOWNLOAD_TEST_SOURCE", "cached" if local else source)
+    local = source in ("cached", "retained", "archived")
+    monkeypatch.setenv("DOWNLOAD_TEST_SOURCE", "cached" if source == "retained" else source)
     docker_log = tmp_path / "docker.log"
     monkeypatch.setenv("DOCKER_LOG", str(docker_log))
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
@@ -201,6 +234,7 @@ def test_download_prepares_the_exact_revision(
         assert f"head_sha={commit}" in log.read_text()
     pulls = [line for line in docker_log.read_text().splitlines() if line.startswith("pull ")]
     assert len(pulls) == (2 if source == "published" else 0)
+    assert ("image load --input " in docker_log.read_text()) == (source == "archived")
 
 
 @pytest.mark.parametrize("compose_succeeds", [True, False])

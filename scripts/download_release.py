@@ -1,22 +1,39 @@
 """Prepare the recorded images and evidence for an exact committed revision."""
 
 import argparse
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
 from pathlib import Path
 
 from check_release_images import engine_platform, inspect_recorded_image, release_references
 from deployment_history import validate_release_evidence
 from pull_runtime_images import prepare
-from release_bundle import Rejected, manifest_values, require, revision
+from release_bundle import (
+    Rejected,
+    image_id,
+    manifest_values,
+    members,
+    require,
+    revision,
+    validate_images,
+)
 from validate_prod_config import ConfigurationError, deployment_state_path, verify_deployment_state
 
 CHECKS = ("source-check", "image-check", "integration-check", "runtime-check")
-UNUSABLE_RELEASE = (OSError, Rejected, ValueError, KeyError, subprocess.CalledProcessError)
+UNUSABLE_RELEASE = (
+    OSError,
+    Rejected,
+    ValueError,
+    KeyError,
+    tarfile.TarError,
+    subprocess.CalledProcessError,
+)
 
 
 def output(*command):
@@ -139,7 +156,49 @@ def check_release(manifest, options, platform, *, prefix=None):
     )
 
 
-def stage_retained_release(stage, options):
+def load_retained_images(retained, stage, platform, references):
+    source = retained / "images.tar"
+    images = {name: {"id": identity} for name, identity in references.items()}
+    pins = {ref: ref.split("@")[1] for ref in references if "@" in ref}
+    images.update({ref + "-digest": {"id": digest} for ref, digest in pins.items()})
+    configs = validate_images(source, images, platform)
+    for ref, digest in pins.items():
+        require(configs[digest] == configs[references[ref]], "retained digest and image ID differ")
+    destination = stage / "images.tar"
+    with tarfile.open(source) as original, tarfile.open(destination, "w") as prepared:
+        index = json.load(original.extractfile("index.json"))
+        for descriptor in index["manifests"]:
+            descriptor.pop("annotations", None)
+        descriptors = {item["digest"]: item for item in index["manifests"]}
+        for reference, digest in pins.items():
+            repository = reference.split("@")[0]
+            if ":" in repository.rsplit("/", 1)[-1]:
+                repository = repository.rsplit(":", 1)[0]
+            index["manifests"].append(
+                {
+                    **descriptors[digest],
+                    "annotations": {"io.containerd.image.name": f"{repository}@{digest}"},
+                }
+            )
+        for item in members(original):
+            if item.name != "index.json":
+                prepared.addfile(item, original.extractfile(item) if item.isfile() else None)
+        contents = json.dumps(index).encode()
+        item = tarfile.TarInfo("index.json")
+        item.size = len(contents)
+        prepared.addfile(item, io.BytesIO(contents))
+    subprocess.run(["docker", "image", "load", "--input", str(destination)], check=True)
+    for reference, identity in references.items():
+        actual = output(
+            "docker", "image", "inspect", "--format", "{{.Os}}/{{.Architecture}} {{.Id}}", reference
+        )
+        require(
+            actual == f"{platform} {identity}", "loaded image differs from the retained release"
+        )
+
+
+def stage_retained_release(work, options, platform):
+    stage = work / "retained"
     directory = deployment_state_path(options.state, options.project)
     if not directory.exists():
         return None
@@ -160,24 +219,56 @@ def stage_retained_release(stage, options):
         shutil.copyfile(retained / "release.env", manifest)
         for check in CHECKS:
             shutil.copyfile(retained / f"{check}.json", stage / f"{options.revision}-{check}.json")
+        try:
+            check_release(manifest, options, platform)
+            prepare(work, options.files, platform, pull=False)
+        except (subprocess.CalledProcessError, ValueError):
+            values = manifest_values(manifest)
+            _, apps = release_references(values, options.profile, options.backup)
+            ids = json.loads((retained / "image-ids.json").read_text())
+            require(ids.keys() == apps.keys(), "incomplete retained application image IDs")
+            validate_release_evidence(
+                manifest, options.profile, options.revision, ids, platform, local=False
+            )
+            references = {ref: image_id(ids[role]) for role, ref in apps.items()}
+            runtime = json.loads((retained / "runtime-images.json").read_text())
+            for item in runtime.values():
+                require(item["platform"] == platform, "retained runtime platform mismatch")
+                ref = item["reference"]
+                identity = image_id(item["id"])
+                require(
+                    ref == identity or re.fullmatch(r"[a-zA-Z0-9_./:-]+@sha256:[0-9a-f]{64}", ref),
+                    "invalid retained runtime reference",
+                )
+                require(
+                    references.get(ref, identity) == identity, "retained runtime image ID mismatch"
+                )
+                references[ref] = identity
+            load_retained_images(retained, stage, platform, references)
+            check_release(manifest, options, platform)
+            prepare(work, options.files, platform, pull=False)
         return manifest
     return None
 
 
 def select_release(work, options, platform):
     if not os.environ.get("SCAFFOLD_DOWNLOAD_RUN_ID"):
+        local_release = False
         try:
             check_release(options.manifest, options, platform)
+            local_release = True
+            prepare(work, options.files, platform, pull=False)
             return None
         except UNUSABLE_RELEASE:
             pass
         try:
-            retained = stage_retained_release(work / "retained", options)
+            retained = stage_retained_release(work, options, platform)
             if retained:
-                check_release(retained, options, platform)
                 return retained
         except UNUSABLE_RELEASE:
             pass
+        if local_release:
+            return None
     stage = work / "publication"
     prefix = fetch_publication(stage, options.revision, platform)
     manifest = stage / f"{options.revision}.env"
