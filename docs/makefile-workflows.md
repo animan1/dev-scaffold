@@ -9,16 +9,15 @@ remain authoritative; the examples add no implicit build, test, or deploy steps.
 
 Infra prepares the host with Git, Make, and Docker with Compose, then obtains
 the tenant's deployment checkout. From that
-checkout, inspect the selected profiles and prepare their tooling/dependencies:
+checkout, inspect the selected profiles:
 
 ```sh
 make help
 make profiles
-make setup
 ```
 
-Tooling preparation is environment-neutral. Prepare configuration with
-`prepare-<env>` for the intended environment, for example:
+Run `make setup` on hosts that will develop or validate source. Prepare
+configuration with `prepare-<env>` for the intended environment, for example:
 
 ```sh
 make prepare-prod
@@ -35,8 +34,7 @@ Make command line to override the default (`$XDG_STATE_HOME/dev-scaffold` or
 Continue with workflow 1 for development, workflow 2 for a local production
 build, workflow 3 for a published release, or workflow 6 for recovery. These
 workflows own image selection, database initialization/migration, and startup;
-first-time preparation leaves the application stopped. After downloading a
-release, run its `setup` step again for that exact checkout's dependencies.
+first-time preparation leaves the application stopped.
 
 ## 1. Local dev lifecycle
 
@@ -156,7 +154,6 @@ checkout for the same production startup and verification as the local workflow:
 
 ```sh
 make download-latest
-make setup
 make up-prod
 make verify-prod
 ```
@@ -242,7 +239,7 @@ database writes. Startup uses the normal migration workflow for that revision.
 Configuration and volumes retain their identity. This is an explicit database
 recovery, not a reversal of migrations. If the current schema and data are known
 to be compatible with the previous release, first run `git switch --detach REVISION`,
-then `make download`, `make setup`, `make image-check`, `make up-prod`, and
+then `make download`, `make image-check`, `make up-prod`, and
 `make verify-prod` for an application-only rollback.
 
 ### Retrying after an uncertain deployment
@@ -283,7 +280,6 @@ make snapshots-prod SELECT=newest ENV_FILE=.local/recovery.env
 . .local/recovery.env
 git switch --detach "$RELEASE_REVISION"
 make download
-make setup
 make image-check
 make restore-prod BACKUP_SNAPSHOT="$BACKUP_SNAPSHOT" CONFIRM=restore-prod
 make up-prod
