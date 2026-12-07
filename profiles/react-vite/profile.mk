@@ -29,13 +29,13 @@ PYTHON_PROJECT_DIR := backend
 SMOKE_HOME_PATTERN := dev-scaffold\|id="root"
 
 # ---- Frontend (Vite/React/TS) ----
+FRONTEND_WRITE_ENV = --user "$(HOST_UID):$(HOST_GID)" --env HOME=/tmp --env COREPACK_HOME=/tmp/corepack
 # List backend prerequisites first to preserve serial execution order.
 .PHONY: setup-frontend setup-frontend-in-container
 setup: setup-backend setup-frontend
 setup-frontend: ## Install locked frontend dependencies in Docker
 	@mkdir -p "$(FRONTEND_DIR)/node_modules"
-	$(COMPOSE_DEV) run --rm --no-deps --user "$$(id -u):$$(id -g)" \
-		--env HOME=/tmp --env COREPACK_HOME=/tmp/corepack \
+	$(COMPOSE_DEV) run --rm --no-deps $(FRONTEND_WRITE_ENV) \
 		--volume "$(abspath $(FRONTEND_DIR))/node_modules:/app/node_modules" \
 		frontend make -f /workspace/Makefile SCAFFOLD_PROFILE=react-vite setup-frontend-in-container
 
@@ -94,7 +94,7 @@ typecheck-frontend: ## TypeScript typecheck (frontend)
 .PHONY: coverage-frontend
 coverage: coverage-backend coverage-frontend
 coverage-frontend:
-	$(COMPOSE_DEV) run --rm --no-deps --workdir /workspace/frontend \
+	$(COMPOSE_DEV) run --rm --no-deps $(FRONTEND_WRITE_ENV) --workdir /workspace/frontend \
 		frontend make --no-print-directory -f /workspace/Makefile SCAFFOLD_PROFILE=react-vite \
 		FRONTEND_DIR=/workspace/frontend COVERAGE=1 setup-frontend-in-container test-frontend-in-container
 	$(COMPOSE_DEV) run --rm --no-deps --workdir /workspace/frontend \

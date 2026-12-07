@@ -243,11 +243,14 @@ def test_setup_builds_development_dependencies(profile: str, service: str) -> No
 
 
 def test_react_setup_and_ci_share_the_container_install() -> None:
-    selectors = ("SCAFFOLD_PROFILE=react-vite", "--dry-run")
+    selectors = ("SCAFFOLD_PROFILE=react-vite", "HOST_UID=1234", "HOST_GID=2345", "--dry-run")
+    setup = _make(*selectors, "setup-frontend").stdout
     ci = _make(*selectors, "coverage-frontend").stdout
     install = _make(*selectors, "setup-frontend-in-container").stdout
 
     assert "COVERAGE=1 setup-frontend-in-container test-frontend-in-container" in ci
+    assert '--user "1234:2345" --env HOME=/tmp --env COREPACK_HOME=/tmp/corepack' in setup
+    assert '--user "1234:2345" --env HOME=/tmp --env COREPACK_HOME=/tmp/corepack' in ci
     assert install.strip() == "corepack pnpm install --frozen-lockfile"
 
 
