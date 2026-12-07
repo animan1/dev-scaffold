@@ -13,6 +13,20 @@ import pytest
 ROOT = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
 
 
+def test_download_rejects_a_revision_other_than_head(tmp_path: Path) -> None:
+    previous = subprocess.check_output(["git", "rev-parse", "HEAD^"], cwd=ROOT, text=True).strip()
+    manifest = tmp_path / "previous.env"
+    result = subprocess.run(
+        ["make", "download", f"RELEASE_REVISION={previous}", f"RELEASE_FILE={manifest}"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "release revision does not match HEAD" in result.stderr
+    assert not manifest.exists()
+
+
 @pytest.mark.parametrize("source", ["cached", "published", "wrong-platform"])
 def test_download_prepares_the_exact_revision(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str

@@ -99,8 +99,8 @@ def check_release(manifest, options, platform, *, prefix=None):
 def download(options):
     commit = revision(options.revision)
     require(
-        output("git", "rev-parse", "--verify", f"{commit}^{{commit}}") == commit,
-        "requested revision is not available in this checkout",
+        output("git", "rev-parse", "--verify", "HEAD") == commit,
+        "release revision does not match HEAD. Check out the intended revision and run make download.",
     )
     platform = engine_platform()
     require(platform in ("linux/amd64", "linux/arm64"), "unsupported Docker host platform")
