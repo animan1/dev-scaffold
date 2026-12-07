@@ -68,7 +68,8 @@ make down-dev      # stop stack while preserving development volumes
 ```
 
 To deliberately remove development volumes and dependency caches, run
-`make rm-dev CONFIRM=rm-dev`. Run `make setup` to recreate the dependencies.
+`make rm-dev CONFIRM=rm-dev`. For React this also removes generated coverage
+reports. Run `make setup` to recreate the dependencies.
 
 ### Docker Prod (local)
 

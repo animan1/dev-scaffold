@@ -122,3 +122,4 @@ def test_confirmed_rm_dev_removes_development_volumes_and_cache() -> None:
         in output
     )
     assert output.index("down -v --remove-orphans") < output.index("frontend/node_modules")
+    assert output.index("down -v --remove-orphans") < output.index("frontend/coverage")
