@@ -249,6 +249,8 @@ def deploy(
             last.get(key) != entry[key] for key in ("revision", "runtime_images")
         ):
             validate_evidence(manifest, values["SCAFFOLD_PROFILE"], entry, services)
+    if not command:
+        return 0
     entries.mkdir(mode=0o700, exist_ok=True)
     previous = previous_deployment(entries, compose_project) if backup else None
     attempt = uuid4().hex
@@ -312,9 +314,9 @@ def main():
             with (directory / "deployment.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 remove_environment(directory, options.remove)
-        elif options.deploy:
+        elif options.deploy or options.promotion_services:
             if not (options.manifest and options.compose_project):
-                parser.error("--deploy requires --manifest and --compose-project")
+                parser.error("production preflight requires --manifest and --compose-project")
             verify_deployment_state(directory)
             with (directory / "deployment.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)

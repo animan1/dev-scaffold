@@ -685,6 +685,7 @@ def assert_same_release_starts_without_evidence(
         "backup-retention-failure",
         "backup-missing-pin",
         "source-check",
+        "restart-source-check",
         "image-check",
         "integration-check",
         "runtime-check",
@@ -827,11 +828,11 @@ def test_up_prod_checks_local_images_before_starting_services(
                 }
             )
         )
-    write_promotion_evidence(manifest, revision, expected_images, failure)
+    write_promotion_evidence(manifest, revision, expected_images, failure.removeprefix("restart-"))
     state_args = [f"DEPLOYMENT_STATE_DIR={state}", f"PROJECT_NAME={project}"]
     command = [
         "make",
-        "up-prod",
+        "restart-prod" if failure == "restart-source-check" else "up-prod",
         "SCAFFOLD_PROFILE=react-vite",
         f"SCAFFOLD_BACKUP_PROFILE={'immutable-backup' if with_backup else 'none'}",
         f"RELEASE_FILE={manifest}",
@@ -858,12 +859,14 @@ def test_up_prod_checks_local_images_before_starting_services(
         diagnostic = {
             "runtime-revision": "backend must report the recorded release revision",
             "source-check": "Run make check.",
+            "restart-source-check": "Run make check.",
             "image-check": "Run make image-check.",
             "integration-check": "Run make integration-test-ephemeral.",
             "runtime-check": "Run make verify-ephemeral.",
             "stale-integration": "Run make integration-test-ephemeral.",
         }.get(failure, "")
         assert diagnostic in result.stderr
+        assert " down " not in calls
         assert " up -d" not in calls
         assert " run --rm" not in calls
     else:

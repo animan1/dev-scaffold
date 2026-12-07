@@ -364,7 +364,7 @@ restart restart-dev restart-prod:
 .PHONY: .check-prod-restart
 .check-prod-restart:
 	@$(CHECK_PROD_TLS)
-	@set -o pipefail; $(PROD_RUNTIME_IMAGES) $(PROD_INPUT_CHECK) >/dev/null
+	@$(PROD_RELEASE_HISTORY) $(PROD_PROMOTION_FLAGS)
 
 .PHONY: up-dev down-dev reset-dev logs-dev ps-dev up-prod down-prod logs-prod
 up-dev: ## Build and start development services
@@ -543,17 +543,19 @@ CHECK_PROD_TLS = if [ "$(HOST_INGRESS)" != "1" ]; then \
 	test -f deploy/nginx/certs/server.key && \
 	openssl x509 -in deploy/nginx/certs/server.crt -noout -checkend 0 >/dev/null || \
 	{ echo 'Install valid production TLS inputs, or run make prepare-prod LOCAL_TLS=1 for the laptop dummy' >&2; exit 1; }; fi
-# MAKE_COMMAND avoids marking the history wrapper recursive during --dry-run.
-RUN_PROD_RELEASE = set -e -o pipefail; runtime_images="$$( $(PROD_RUNTIME_IMAGES) $(PROD_INPUT_CHECK) )"; \
+PROD_RELEASE_HISTORY = set -e -o pipefail; runtime_images="$$( $(PROD_RUNTIME_IMAGES) $(PROD_INPUT_CHECK) )"; \
 	python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" \
 		"$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --manifest "$(RELEASE_FILE)" \
-		--compose-project "$(PROD_COMPOSE_PROJECT)" --runtime-images "$$runtime_images" \
+		--compose-project "$(PROD_COMPOSE_PROJECT)" --runtime-images "$$runtime_images"
+PROD_PROMOTION_FLAGS = --promotion-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)" $(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),--backup)
+# MAKE_COMMAND avoids marking the history wrapper recursive during --dry-run.
+RUN_PROD_RELEASE = $(PROD_RELEASE_HISTORY) \
 		$(2) --deploy "$(MAKE_COMMAND)" $(1) \
 		'COMPOSE=$(COMPOSE_PROD)' RELEASE_PULL=true
 
 up-prod: ## Deploy the recorded production release using prepared inputs and local images
 	@$(CHECK_PROD_TLS)
-	@$(call RUN_PROD_RELEASE,deploy-release,--promotion-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)" $(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),--backup))
+	@$(call RUN_PROD_RELEASE,deploy-release,$(PROD_PROMOTION_FLAGS))
 
 .PHONY: up-prod-db
 up-prod-db: ## Start only the prepared production database and wait for readiness
