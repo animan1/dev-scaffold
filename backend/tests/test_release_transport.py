@@ -16,6 +16,79 @@ import pytest
 ROOT = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
 
 
+@pytest.mark.parametrize("failure", ["", "snapshot", "download", "confirmation"])
+def test_rollback_validates_pair_before_database_restore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    commit = "a" * 40
+    snapshot = "b" * 64
+    image = "sha256:" + "c" * 64
+    checkout = tmp_path / "checkout"
+    releases = checkout / "deploy/releases"
+    releases.mkdir(parents=True)
+    (releases / f"{commit}.env").write_text(f"RELEASE_BACKEND_IMAGE={image}\n")
+    state = tmp_path / "state"
+    directory = state / "tenant/prod"
+    directory.mkdir(parents=True, mode=0o700)
+    entries = directory / "deployments"
+    entries.mkdir()
+    (entries / "old.json").write_text(
+        json.dumps(
+            {
+                "compose_project": "tenant-prod",
+                "previous": {"revision": commit, "images": {"backend": image}},
+                "snapshot": snapshot,
+            }
+        )
+    )
+    git = tmp_path / "git"
+    git.write_text('#!/bin/sh\n[ "$1" = status ] || echo "$1" >> "$ROLLBACK_LOG"\n')
+    make = tmp_path / "make"
+    make.write_text(
+        '#!/bin/sh\necho "$1" >> "$ROLLBACK_LOG"\n'
+        'case "$1:$FAILURE" in .check-rollback-snapshot:snapshot|download:download) exit 1 ;; esac\n'
+    )
+    git.chmod(0o755)
+    make.chmod(0o755)
+    log = tmp_path / "rollback.log"
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("ROLLBACK_LOG", str(log))
+    monkeypatch.setenv("FAILURE", failure)
+    confirm = "" if failure == "confirmation" else "rollback-prod"
+    result = subprocess.run(
+        [
+            "python3",
+            str(ROOT / "scripts/rollback_prod.py"),
+            str(state),
+            "tenant",
+            "tenant-prod",
+            str(make),
+            "--confirm",
+            confirm,
+        ],
+        cwd=checkout,
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode == 0) == (not failure), result.stderr
+    expected = {
+        "confirmation": [],
+        "snapshot": [".check-rollback-snapshot"],
+        "download": [".check-rollback-snapshot", "switch", "download"],
+        "": [
+            ".check-rollback-snapshot",
+            "switch",
+            "download",
+            "image-check",
+            ".check-prod-restart",
+            "restore-prod",
+            "up-prod",
+            "verify-prod",
+        ],
+    }
+    assert (log.read_text().splitlines() if log.exists() else []) == expected[failure]
+
+
 def test_download_rejects_a_revision_other_than_head(tmp_path: Path) -> None:
     previous = subprocess.check_output(["git", "rev-parse", "HEAD^"], cwd=ROOT, text=True).strip()
     manifest = tmp_path / "previous.env"
