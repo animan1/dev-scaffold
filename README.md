@@ -249,8 +249,9 @@ Nginx sidecar. The host proxy does hostname routing and TLS only. It receives no
 application secrets, volume access, or Docker-socket access; static and media
 delivery remain inside the application's Compose boundary.
 
-Set `HOST_INGRESS_PORT` in `deploy/.env.prod` to the loopback origin port
-assigned by infra. It defaults to `18080` when omitted.
+`make prepare-prod` prompts for the loopback origin port assigned by infra
+when `HOST_INGRESS_PORT` is unset and saves it in `deploy/.env.prod`. For
+unattended setup, supply `HOST_INGRESS_PORT` or use the default of `18080`.
 
 ```bash
 make up-prod
