@@ -188,7 +188,12 @@ def retain_release(directory, attempt, previous, manifest):
                 raise Rejected("previous release image differs from deployment history")
         runtime_images = previous.get("runtime_images", {})
         saved_ids = dict.fromkeys(
-            [*image_ids.values(), *(image_id(item["id"]) for item in runtime_images.values())]
+            [
+                *image_ids.values(),
+                *(image_id(item["id"]) for item in runtime_images.values()),
+                *previous["images"].values(),
+                *(item["reference"] for item in runtime_images.values()),
+            ]
         )
         subprocess.run(
             ["docker", "image", "save", "--output", str(work / "images.tar"), *saved_ids],

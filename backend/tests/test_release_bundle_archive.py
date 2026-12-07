@@ -1,4 +1,5 @@
 import copy
+import gzip
 import hashlib
 import importlib.util
 import io
@@ -74,6 +75,33 @@ class BoundaryTests(unittest.TestCase):
         self.save(b"changed layer")
         with self.assertRaisesRegex(bundle.Rejected, "layer digest"):
             bundle.validate_images(self.archive, self.images, "linux/arm64")
+
+    def test_accepts_saved_oci_manifest_and_compressed_layer(self) -> None:
+        layer = gzip.compress(self.layer)
+        layer_id = hashlib.sha256(layer).hexdigest()
+        image_manifest = json.dumps(
+            {
+                "config": {"digest": self.identity},
+                "layers": [{"digest": f"sha256:{layer_id}"}],
+            }
+        ).encode()
+        manifest_id = "sha256:" + hashlib.sha256(image_manifest).hexdigest()
+        config_path = "blobs/sha256/" + self.identity.split(":")[1]
+        layer_path = "blobs/sha256/" + layer_id
+        with tarfile.open(self.archive, "w") as archive:
+            add(archive, config_path, self.config_bytes)
+            add(archive, layer_path, layer)
+            add(archive, "blobs/sha256/" + manifest_id.split(":")[1], image_manifest)
+            add(
+                archive, "index.json", json.dumps({"manifests": [{"digest": manifest_id}]}).encode()
+            )
+            add(
+                archive,
+                "manifest.json",
+                json.dumps([{"Config": config_path, "Layers": [layer_path]}]).encode(),
+            )
+        configs = bundle.validate_images(self.archive, {"app": {"id": manifest_id}}, "linux/arm64")
+        self.assertEqual(configs[manifest_id], self.config)
 
     def test_rejects_wrong_architecture(self) -> None:
         with self.assertRaisesRegex(bundle.Rejected, "architecture"):
