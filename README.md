@@ -67,9 +67,8 @@ make verify-dev # run API, static, and FE smokes
 make down-dev      # stop stack while preserving development volumes
 ```
 
-To deliberately remove development volumes and reset local state, run
-`make reset-dev CONFIRM_RESET=1`. The confirmation is required because this cannot
-be undone.
+To deliberately remove development volumes and dependency caches, run
+`make rm-dev CONFIRM=rm-dev`. Run `make setup` to recreate the dependencies.
 
 ### Docker Prod (local)
 

@@ -109,16 +109,16 @@ def test_down_preserves_development_volumes() -> None:
     assert "down -v" not in output
 
 
-def test_reset_requires_explicit_confirmation() -> None:
-    result = _make("reset-dev", check=False)
+def test_rm_dev_requires_explicit_confirmation() -> None:
+    result = _make("rm-dev", check=False)
     assert result.returncode != 0
-    assert "Refusing to remove development volumes." in result.stdout
-    assert "make reset-dev CONFIRM_RESET=1" in result.stdout
+    assert "make rm-dev CONFIRM=rm-dev" in result.stderr
 
 
-def test_confirmed_reset_removes_development_volumes() -> None:
-    output = _make("--dry-run", "reset-dev", "CONFIRM_RESET=1").stdout
+def test_confirmed_rm_dev_removes_development_volumes_and_cache() -> None:
+    output = _make("--dry-run", "rm-dev", "CONFIRM=rm-dev").stdout
     assert (
-        "docker compose --project-directory deploy -f deploy/docker-compose.dev.yml down -v"
+        "docker compose --project-directory deploy -f deploy/docker-compose.dev.yml --profile '*' down -v"
         in output
     )
+    assert output.index("down -v --remove-orphans") < output.index("frontend/node_modules")

@@ -37,7 +37,7 @@ def test_server_rendered_make_contract_and_quality_gates() -> None:
         "down-dev",
         "logs-dev",
         "ps-dev",
-        "reset-dev",
+        "rm-dev",
         "format",
         "lint",
         "typecheck",
@@ -65,17 +65,18 @@ def test_server_rendered_make_contract_and_quality_gates() -> None:
         assert command in check
 
 
-def test_server_rendered_teardown_is_safe_and_reset_is_guarded() -> None:
+def test_server_rendered_teardown_is_safe_and_removal_is_guarded() -> None:
     down = _make("--dry-run", "down-dev").stdout
     assert "down --remove-orphans" in down
     assert "down -v" not in down
 
-    reset = _make("reset-dev", check=False)
-    assert reset.returncode != 0
-    assert "Refusing to remove development volumes." in reset.stdout
+    removal = _make("rm-dev", check=False)
+    assert removal.returncode != 0
+    assert "make rm-dev CONFIRM=rm-dev" in removal.stderr
 
-    confirmed = _make("--dry-run", "reset-dev", "CONFIRM_RESET=1").stdout
+    confirmed = _make("--dry-run", "rm-dev", "CONFIRM=rm-dev").stdout
     assert "down -v --remove-orphans" in confirmed
+    assert "node_modules" not in confirmed
     assert " up " not in confirmed
 
 

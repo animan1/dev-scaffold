@@ -375,15 +375,11 @@ restart restart-dev restart-prod:
 	@$(CHECK_PROD_TLS)
 	@$(PROD_RELEASE_HISTORY) $(PROD_PROMOTION_FLAGS)
 
-.PHONY: up-dev down-dev reset-dev logs-dev ps-dev up-prod down-prod logs-prod
+.PHONY: up-dev down-dev logs-dev ps-dev up-prod down-prod logs-prod
 up-dev: ## Build and start development services
 	$(COMPOSE_DEV) up -d --build
 
 down-dev: ## Stop development services and orphans while preserving volumes
-
-reset-dev: ## Remove development services and volumes; requires CONFIRM_RESET=1
-	@test "$(CONFIRM_RESET)" = 1 || { echo 'Refusing to remove development volumes.'; echo 'Re-run with: make reset-dev CONFIRM_RESET=1'; exit 1; }
-	$(COMPOSE_DEV) down -v --remove-orphans
 
 logs-dev: ## Follow recent development logs
 
@@ -393,7 +389,13 @@ ps-ephemeral: ## List ephemeral containers
 
 down-prod: ## Stop production services while preserving volumes
 
-.PHONY: rm-prod rm-ephemeral check-project
+.PHONY: rm-dev rm-prod rm-ephemeral check-project
+rm-dev: CHECKED_ENV = DEV
+rm-dev: COMPOSE = $(COMPOSE_DEV)
+rm-dev: RM_PRECHECK = test "$(CONFIRM)" = rm-dev || { echo 'Run make rm-dev CONFIRM=rm-dev to remove development data and dependency caches.' >&2; exit 1; };
+rm-dev: ## Remove development services, volumes, and dependency caches; requires CONFIRM=rm-dev
+
+rm-prod rm-ephemeral: RM_STATE_WRAPPER = python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --environment "$(@:rm-%=%)" --remove env
 rm-prod: CHECKED_ENV = PROD
 rm-prod: COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
 rm-prod: RM_PRECHECK = test "$(CONFIRM)" = rm-prod || { echo 'Run make rm-prod CONFIRM=rm-prod to remove production containers, volumes, and local release records.' >&2; exit 1; };
@@ -412,10 +414,10 @@ check-project:
 	@test -n "$(CHECKED_PROJECT)" || { echo 'Select a Compose project to check.' >&2; exit 1; }
 	@$(if $(filter $(CHECKED_PROJECT),$(OTHER_PROJECTS)),echo 'The Compose project must be distinct from both $(firstword $(OTHER_ENVIRONMENTS)) and $(lastword $(OTHER_ENVIRONMENTS)).' | tr '[:upper:]' '[:lower:]' >&2; exit 1,true)
 
-rm-prod rm-ephemeral:
+rm-dev rm-prod rm-ephemeral:
 	@$(MAKE) check-project CHECKED_ENV="$(CHECKED_ENV)"
-	@$(RM_PRECHECK) python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" \
-		--environment "$(@:rm-%=%)" --remove env $(COMPOSE) --profile '*' down -v --remove-orphans
+	@$(RM_PRECHECK) $(RM_STATE_WRAPPER) $(COMPOSE) --profile '*' down -v --remove-orphans
+	@$(RM_DEPENDENCY_CACHE)
 
 logs-prod: ## Follow recent production logs
 
