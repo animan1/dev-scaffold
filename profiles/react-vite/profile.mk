@@ -42,8 +42,9 @@ setup-frontend: ## Install locked frontend dependencies in Docker
 setup-frontend-in-container:
 	corepack pnpm install --frozen-lockfile
 
-rm-dev: RM_DEPENDENCY_CACHE = cache="$(abspath $(FRONTEND_DIR))/node_modules"; \
-	rm -rf -- "$$cache" || (set -x; sudo -- rm -rf -- "$$cache")
+rm-dev: RM_DEPENDENCY_CACHE = dependencies="$(abspath $(FRONTEND_DIR))/node_modules"; \
+	coverage="$(abspath $(FRONTEND_DIR))/coverage"; \
+	rm -rf -- "$$dependencies" "$$coverage" || (set -x; sudo -- rm -rf -- "$$dependencies" "$$coverage")
 
 .PHONY: run-dev-frontend
 run-dev-frontend: ## Run Vite dev server
