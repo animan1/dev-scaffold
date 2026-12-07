@@ -9,6 +9,47 @@ from pathlib import Path
 import pytest
 
 
+@pytest.mark.parametrize(
+    ("existing", "override", "answer", "port"),
+    [
+        ("", "", "19080", "19080"),
+        ("", "", "", "18080"),
+        ("", "19081", None, "19081"),
+        ("19082", "", None, "19082"),
+        ("19082", "19081", None, "19082"),
+        ("", "", None, ""),
+        ("", "", "65536", ""),
+    ],
+)
+def test_prepare_ingress_port_saves_only_missing_configuration(
+    tmp_path: Path, existing: str, override: str, answer: str | None, port: str
+) -> None:
+    root = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
+    private = tmp_path / "prod.env"
+    initial = f"HOST_INGRESS_PORT={existing}\n" if existing else "OTHER_SETTING=keep\n"
+    private.write_text(initial)
+    docker = tmp_path / "docker"
+    docker.write_text('#!/bin/sh\ncat "$PROD_ENV_FILE"\n')
+    docker.chmod(0o755)
+    result = subprocess.run(
+        [sys.executable, str(root / "scripts/validate_prod_config.py"), "--ingress-port"],
+        input=f"{answer}\n" if answer is not None else "",
+        text=True,
+        capture_output=True,
+        env={
+            **os.environ,
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "PROD_ENV_FILE": str(private),
+            "PREPARE_INTERACTIVE": "1" if answer is not None else "0",
+            "HOST_INGRESS_PORT": override,
+        },
+    )
+    assert (result.returncode == 0) == (answer != "65536"), result.stderr
+    assert ("[18080]" in result.stdout) == (answer is not None)
+    addition = f'\nHOST_INGRESS_PORT="{port}"\n' if port and not existing else ""
+    assert private.read_text() == initial + addition
+
+
 @pytest.mark.parametrize("service", ["nginx", "web"])
 @pytest.mark.parametrize(
     "binding,port,hosts,csrf,public,accepted",

@@ -76,6 +76,7 @@ def _prompted_prepare(
         os.execvp(command[0], command)
     output = b""
     responses = {b"BACKUP_PASSWORD: ": value}
+    responses[b"Host ingress origin port (HOST_INGRESS_PORT) [18080]: "] = "19080"
     responses[b"BACKUP_PUBLICATION_PATH"] = (
         publication_path if publication_path is not None else str(directory / "publication")
     )
@@ -367,6 +368,7 @@ def test_preparation_prompts_for_missing_backup_key_and_preserves_it_on_repeat(
     assert "environment-supplied-key" not in supplied.stdout + supplied.stderr
     empty_status, empty_output = _prompted_prepare(command, tmp_path, "")
     assert empty_status == 0, empty_output
+    assert 'HOST_INGRESS_PORT="19080"' in private_env.read_text()
     generated = private_env.read_text().split("BACKUP_PASSWORD=", 1)[1].strip().strip('"')
     assert len(generated) >= 64
     assert generated not in empty_output

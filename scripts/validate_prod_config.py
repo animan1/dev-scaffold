@@ -170,9 +170,9 @@ def prepare_backup_group(values):
             "BACKUP_RUNTIME_GID must match the selected BACKUP_GROUP"
         )
     if values.get("BACKUP_GROUP") != name:
-        save_backup_input("BACKUP_GROUP", name)
+        save_prod_input("BACKUP_GROUP", name)
     if values.get("BACKUP_RUNTIME_GID") != gid:
-        save_backup_input("BACKUP_RUNTIME_GID", gid)
+        save_prod_input("BACKUP_RUNTIME_GID", gid)
 
 
 def read_backup_path(name, default=None):
@@ -265,11 +265,11 @@ def prompt_backup_input(name, secret=True, default=None, config=None):
         raise ConfigurationError(f"{name} cannot be empty")
     if name in ("BACKUP_LOCAL_PATH", "BACKUP_PUBLICATION_PATH"):
         validate_backup_path(value, name)
-    save_backup_input(name, value)
+    save_prod_input(name, value)
     return value
 
 
-def save_backup_input(name, value):
+def save_prod_input(name, value):
     path = os.environ["PROD_ENV_FILE"]
     # Compose double-quoted dotenv values support JSON escapes and $$ for a
     # literal dollar. Keep existing configuration bytes and credentials intact.
@@ -284,9 +284,12 @@ def save_backup_input(name, value):
         ) from None
 
 
-def prepare_backup_path():
+def read_prod_inputs(*, without=None):
     # Use Compose's dotenv parsing and precedence without loading services or
     # requiring a path before the operator has had an opportunity to supply it.
+    environment = dict(os.environ)
+    if without:
+        environment.pop(without, None)
     try:
         resolved = subprocess.run(
             [
@@ -303,12 +306,32 @@ def prepare_backup_path():
             capture_output=True,
             text=True,
             check=True,
+            env=environment,
         )
     except (OSError, subprocess.CalledProcessError):
-        raise ConfigurationError("Unable to read backup storage inputs") from None
-    values = dict(
+        raise ConfigurationError("Unable to read the private production configuration") from None
+    return dict(
         line.split("=", 1) for line in resolved.stdout.splitlines() if "=" in line
     )
+
+
+def prepare_ingress_port():
+    name = "HOST_INGRESS_PORT"
+    configured = read_prod_inputs(without=name).get(name, "")
+    port = os.environ.get(name) or configured
+    if not port and os.environ.get("PREPARE_INTERACTIVE") == "1":
+        try:
+            port = input("Host ingress origin port (HOST_INGRESS_PORT) [18080]: ").strip() or "18080"
+        except (EOFError, OSError, KeyboardInterrupt):
+            raise ConfigurationError("Unable to read HOST_INGRESS_PORT from the terminal") from None
+    if port and (not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535):
+        raise ConfigurationError("HOST_INGRESS_PORT must be a TCP port from 1 to 65535")
+    if port and not configured:
+        save_prod_input(name, port)
+
+
+def prepare_backup_path():
+    values = read_prod_inputs()
     value = values.get("BACKUP_LOCAL_PATH", "")
     if value.strip():
         validate_backup_path(value)
@@ -505,6 +528,9 @@ def verify_deployment_state(state):
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:] == ["--ingress-port"]:
+            prepare_ingress_port()
+            sys.exit(0)
         if sys.argv[1:] == ["--backup-path"]:
             prepare_backup_path()
             sys.exit(0)
