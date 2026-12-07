@@ -964,26 +964,10 @@ def test_up_prod_checks_local_images_before_starting_services(
         manifest.with_name(f"{previous_revision}.env").write_text(
             manifest.read_text().replace(revision, previous_revision)
         )
-        image_evidence = manifest.with_name(f"{previous_revision}.image-check.json")
-        image_evidence.write_text(
-            json.dumps(
-                {
-                    "revision": previous_revision,
-                    "profile": "react-vite",
-                    "image_ids": previous["images"],
-                }
-            )
-        )
+        write_promotion_evidence(manifest, previous_revision, expected_images, "")
+        image_evidence = manifest.with_name(f"{previous_revision}-image-check.json")
         runtime_evidence = manifest.with_name(f"{previous_revision}.runtime-check.json")
-        runtime_evidence.write_text(
-            json.dumps(
-                {
-                    "revision": previous_revision,
-                    "profile": "react-vite",
-                    "image_ids": {"backend": backend, "web": web},
-                }
-            )
-        )
+        manifest.with_name(f"{previous_revision}-runtime-check.json").replace(runtime_evidence)
         (entries / "0.json").write_text(
             json.dumps(
                 {
@@ -1069,6 +1053,10 @@ def test_up_prod_checks_local_images_before_starting_services(
             assert (
                 artifact_path / "runtime-check.json"
             ).read_bytes() == runtime_evidence.read_bytes()
+            for name in ("source-check", "integration-check"):
+                assert (artifact_path / f"{name}.json").read_bytes() == manifest.with_name(
+                    f"{previous_revision}-{name}.json"
+                ).read_bytes()
             assert (artifact_path / "release.env").read_bytes() == (
                 manifest.with_name(f"{previous_revision}.env").read_bytes()
             )

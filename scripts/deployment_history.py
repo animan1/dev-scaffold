@@ -62,28 +62,35 @@ def validate_evidence(manifest, profile, entry, services):
     )
 
 
-def validate_release_evidence(manifest, profile, revision, image_ids, platform, *, local=True):
-    identity = {"revision": revision, "profile": profile}
+def release_checks(image_ids, platform=None):
     application_ids = {role: image_ids[role] for role in ("backend", "web")}
-    checks = (
+    image_check = {"schema": 1, "image_ids": image_ids}
+    if platform:
+        image_check["platform"] = platform
+    return (
         ("source-check", "check", {"schema": 1, "source": "source-checks"}),
-        (
-            "image-check",
-            "image-check",
-            {"schema": 1, "image_ids": image_ids, "platform": platform},
-        ),
+        ("image-check", "image-check", image_check),
         ("integration-check", "integration-test-ephemeral", {"image_ids": application_ids}),
         ("runtime-check", "verify-ephemeral", {"image_ids": application_ids}),
     )
-    for name, target, fields in checks:
-        paths = [
-            manifest.with_suffix(f".{name}.json"),
-            manifest.with_name(f"{revision}-{name}.json"),
-        ]
-        if local and name == "source-check":
-            paths.insert(0, Path(".local/checks") / profile / f"{revision}.json")
-        if not any(evidence_matches(path, identity | fields) for path in paths):
+
+
+def validate_release_evidence(manifest, profile, revision, image_ids, platform, *, local=True):
+    identity = {"revision": revision, "profile": profile}
+    for name, target, fields in release_checks(image_ids, platform):
+        if not find_evidence(manifest, name, identity | fields, local=local):
             raise Rejected(f"{name} evidence missing or stale for {revision}. Run make {target}.")
+
+
+def find_evidence(manifest, name, expected, *, local=True):
+    revision = expected["revision"]
+    paths = [
+        manifest.with_suffix(f".{name}.json"),
+        manifest.with_name(f"{revision}-{name}.json"),
+    ]
+    if local and name == "source-check":
+        paths.insert(0, Path(".local/checks") / expected["profile"] / f"{revision}.json")
+    return next((path for path in paths if evidence_matches(path, expected)), None)
 
 
 def evidence_matches(path, expected):
@@ -195,25 +202,11 @@ def retain_release(directory, attempt, previous, manifest):
         profile = values["SCAFFOLD_PROFILE"]
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", profile):
             raise Rejected("invalid previous release profile")
-        evidence = Path(".local/checks") / profile / f"{rev}.json"
-        if evidence.is_file():
-            shutil.copyfile(evidence, work / "source-check.json")
-        application_ids = {role: image_ids[role] for role in ("backend", "web")}
-        for name, expected_ids in (
-            ("image-check", image_ids),
-            ("integration-check", application_ids),
-            ("runtime-check", application_ids),
-        ):
-            evidence_path = previous_manifest.with_suffix(f".{name}.json")
-            if evidence_path.is_file():
-                contents = evidence_path.read_text()
-                check = json.loads(contents)
-                if (check.get("revision"), check.get("profile"), check.get("image_ids")) == (
-                    rev,
-                    profile,
-                    expected_ids,
-                ):
-                    (work / f"{name}.json").write_text(contents)
+        identity = {"revision": rev, "profile": profile}
+        for name, _, fields in release_checks(image_ids):
+            evidence_path = find_evidence(previous_manifest, name, identity | fields)
+            if evidence_path:
+                shutil.copyfile(evidence_path, work / f"{name}.json")
         work.rename(destination)
     return str(destination.relative_to(directory))
 
