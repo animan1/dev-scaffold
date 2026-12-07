@@ -458,7 +458,7 @@ def prepare_backup_paths(config):
         ) from None
 
 
-def deployment_state_path(directory, project):
+def deployment_state_path(directory, project, environment="prod"):
     base = Path(directory)
     if not base.is_absolute() or base.resolve().is_relative_to(Path.cwd().resolve()):
         raise ConfigurationError(
@@ -467,20 +467,23 @@ def deployment_state_path(directory, project):
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project):
         raise ConfigurationError("Deployment state needs a valid Compose project name")
     project_dir = base.resolve() / project
-    state = project_dir / "prod"
+    if environment not in ("prod", "ephemeral"):
+        raise ConfigurationError("Invalid deployment state environment")
+    state = project_dir / environment
     if project_dir.is_symlink() or state.is_symlink():
         raise ConfigurationError("Deployment state project and environment must be directories")
     return state
 
 
-def prepare_deployment_state(directory, project):
-    state = deployment_state_path(directory, project)
+def prepare_deployment_state(directory, project, environment="prod"):
+    state = deployment_state_path(directory, project, environment)
     try:
         state.mkdir(mode=0o700, parents=True, exist_ok=True)
     except OSError:
         raise ConfigurationError("Unable to prepare the deployment state directory") from None
     verify_deployment_state(state)
-    print(f"Production deployment state directory ready: {state}")
+    label = "Production" if environment == "prod" else "Ephemeral"
+    print(f"{label} deployment state directory ready: {state}")
 
 
 def verify_deployment_state(state):

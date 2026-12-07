@@ -317,7 +317,7 @@ down-prod: COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
 logs-prod ps-prod wait-prod verify-prod: COMPOSE = $(COMPOSE_PROD)
 wait-prod verify-prod: URL_ROOT = $(PROD_HTTPS_URL)
 wait-prod verify-prod: CURL_CMD = curl $(PROD_HTTPS_CURL_FLAGS) -fsS
-down-ephemeral rm-ephemeral: COMPOSE = $(RELEASE_CONFIG_IMAGES) $(COMPOSE_EPHEMERAL_BASE)
+down-ephemeral: COMPOSE = $(RELEASE_CONFIG_IMAGES) $(COMPOSE_EPHEMERAL_BASE)
 logs-ephemeral ps-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
 
 .PHONY: down logs ps wait restart restart-dev restart-prod ps-prod ps-ephemeral wait-dev wait-prod
@@ -384,16 +384,36 @@ ps-ephemeral: ## List ephemeral containers
 
 down-prod: ## Stop production services while preserving volumes
 
+.PHONY: rm-prod rm-ephemeral check-project
+rm-prod: CHECKED_ENV = PROD
+rm-prod: COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
+rm-prod: RM_PRECHECK = test "$(CONFIRM)" = rm-prod || { echo 'Run make rm-prod CONFIRM=rm-prod to remove production containers, volumes, and local release records.' >&2; exit 1; };
+rm-prod: ## Remove production volumes and local release records; requires CONFIRM=rm-prod
+
+rm-ephemeral: CHECKED_ENV = EPHEMERAL
+rm-ephemeral: COMPOSE = $(RELEASE_CONFIG_IMAGES) $(COMPOSE_EPHEMERAL_BASE)
+rm-ephemeral: RM_PRECHECK = test -f "$(EPHEMERAL_ENV_FILE)" || exit 0;
+rm-ephemeral: ## Remove ephemeral services and disposable test volumes
+
+CHECKED_PROJECT = $($(CHECKED_ENV)_COMPOSE_PROJECT)
+OTHER_ENVIRONMENTS = $(filter-out $(CHECKED_ENV),PROD DEV EPHEMERAL)
+OTHER_PROJECTS = $(foreach environment,$(OTHER_ENVIRONMENTS),$($(environment)_COMPOSE_PROJECT))
+
+check-project:
+	@test -n "$(CHECKED_PROJECT)" || { echo 'Select a Compose project to check.' >&2; exit 1; }
+	@$(if $(filter $(CHECKED_PROJECT),$(OTHER_PROJECTS)),echo 'The Compose project must be distinct from both $(firstword $(OTHER_ENVIRONMENTS)) and $(lastword $(OTHER_ENVIRONMENTS)).' | tr '[:upper:]' '[:lower:]' >&2; exit 1,true)
+
+rm-prod rm-ephemeral:
+	@$(MAKE) check-project CHECKED_ENV="$(CHECKED_ENV)"
+	@$(RM_PRECHECK) python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" \
+		--environment "$(@:rm-%=%)" --remove env $(COMPOSE) --profile '*' down -v --remove-orphans
+
 logs-prod: ## Follow recent production logs
 
-.PHONY: initialize-ephemeral up-ephemeral down-ephemeral rm-ephemeral logs-ephemeral .check-ephemeral-project
-.check-ephemeral-project:
-	@if [ "$(EPHEMERAL_COMPOSE_PROJECT)" = "$(PROD_COMPOSE_PROJECT)" ] || \
-		[ "$(EPHEMERAL_COMPOSE_PROJECT)" = "$(DEV_COMPOSE_PROJECT)" ]; then \
-		echo 'The ephemeral Compose project must be distinct from both prod and dev.' >&2; exit 1; \
-	fi
-
-down-ephemeral rm-ephemeral: .check-ephemeral-project
+.PHONY: initialize-ephemeral up-ephemeral down-ephemeral logs-ephemeral
+EPHEMERAL_PROJECT_TARGETS := down-ephemeral verify-ephemeral integration-test-ephemeral prepare-ephemeral
+$(EPHEMERAL_PROJECT_TARGETS): CHECKED_ENV = EPHEMERAL
+$(EPHEMERAL_PROJECT_TARGETS): check-project
 EPHEMERAL_CERTS_PATH := $(dir $(abspath $(EPHEMERAL_ENV_FILE)))certs
 EPHEMERAL_HTTPS_URL = https://127.0.0.1:$(EPHEMERAL_HTTPS_PORT)
 EPHEMERAL_CURL = curl -fsS --cacert "$(EPHEMERAL_CERTS_PATH)/server.crt" -H 'Host: $(HOST_INGRESS_HOST)'
@@ -405,7 +425,7 @@ RECORD_EPHEMERAL_CHECK = containers="$$( $(COMPOSE_EPHEMERAL) ps -q $(APPLICATIO
 verify-ephemeral integration-test-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
 verify-ephemeral integration-test-ephemeral: URL_ROOT = $(EPHEMERAL_URL_ROOT)
 verify-ephemeral integration-test-ephemeral: CURL_CMD = $(EPHEMERAL_CURL_CMD)
-verify-ephemeral: .check-ephemeral-project .verify-http ## Verify the running ephemeral release in its selected ingress mode
+verify-ephemeral: .verify-http ## Verify the running ephemeral release in its selected ingress mode
 
 ifeq ($(HOST_INGRESS),1)
 EPHEMERAL_URL_ROOT = http://127.0.0.1:$(EPHEMERAL_HTTP_PORT)
@@ -457,7 +477,7 @@ verify-monitoring-config: prepare-ephemeral ## Validate the optional monitoring 
 	$(COMPOSE_EPHEMERAL) $(if $(MONITORING_COMPOSE_FILE),-f $(MONITORING_COMPOSE_FILE)) --profile monitoring config --quiet
 
 .PHONY: integration-test-ephemeral
-integration-test-ephemeral: .check-ephemeral-project wait ## Check database writes and file delivery in the ephemeral release
+integration-test-ephemeral: wait ## Check database writes and file delivery in the ephemeral release
 	$(COMPOSE_EPHEMERAL) exec -T $(APPLICATION_SERVICE) python -m app.manage test_deployment
 	$(if $(EPHEMERAL_MEDIA_SMOKE),$(COMPOSE_EPHEMERAL) exec -T $(APPLICATION_SERVICE) \
 		sh -c "printf 'MEDIA_OK\\n' > $(EPHEMERAL_MEDIA_SMOKE)")
@@ -471,7 +491,7 @@ integration-test-ephemeral: .check-ephemeral-project wait ## Check database writ
 	@$(call RECORD_EPHEMERAL_CHECK,integration-check)
 
 .PHONY: prepare-ephemeral
-prepare-ephemeral: .check-ephemeral-project ## Prepare isolated, non-secret release smoke-test configuration
+prepare-ephemeral: ## Prepare isolated, non-secret release smoke-test configuration
 	@mkdir -p "$(dir $(EPHEMERAL_ENV_FILE))publication" "$(EPHEMERAL_CERTS_PATH)"
 	@chmod 2770 "$(dir $(EPHEMERAL_ENV_FILE))publication"
 	@printf '%s\n' \
@@ -506,9 +526,6 @@ up-ephemeral: .check-ephemeral-release ## Start the recorded release with test-e
 	$(MAKE) deploy-release 'COMPOSE=$(COMPOSE_EPHEMERAL)' RELEASE_PULL=true
 
 down-ephemeral: ## Stop ephemeral services while preserving test volumes
-
-rm-ephemeral: ## Remove ephemeral services and disposable test volumes
-	@if [ -f "$(EPHEMERAL_ENV_FILE)" ]; then $(COMPOSE) down -v --remove-orphans; fi
 
 logs-ephemeral: ## Follow recent ephemeral logs
 

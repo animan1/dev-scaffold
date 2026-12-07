@@ -49,6 +49,20 @@ def test_ephemeral_refuses_to_mutate_a_persistent_project(
     assert private.read_text() == "existing configuration\n"
 
 
+@pytest.mark.parametrize("environment", ["dev", "ephemeral"])
+def test_rm_prod_requires_a_distinct_project(environment: str) -> None:
+    result = _make(
+        "rm-prod",
+        "CONFIRM=rm-prod",
+        "DEV_COMPOSE_PROJECT=existing-dev",
+        "EPHEMERAL_COMPOSE_PROJECT=existing-ephemeral",
+        f"PROD_COMPOSE_PROJECT=existing-{environment}",
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "must be distinct from both dev and ephemeral" in result.stderr
+
+
 def test_precommit_runs_as_a_recipe() -> None:
     output = _make("--dry-run", "precommit").stdout
     assert "uv run --project /app --no-sync pre-commit run" in output
