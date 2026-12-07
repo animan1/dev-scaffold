@@ -89,7 +89,7 @@ def test_download_latest_delegates_the_selected_publication(
         ]
 
 
-@pytest.mark.parametrize("source", ["cached", "published", "wrong-platform"])
+@pytest.mark.parametrize("source", ["cached", "retained", "published", "wrong-platform"])
 def test_download_prepares_the_exact_revision(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
 ) -> None:
@@ -119,6 +119,28 @@ def test_download_prepares_the_exact_revision(
     for check, evidence in records.items():
         manifest.with_name(f"{commit}-{check}.json").write_text(
             json.dumps(dict(evidence, revision=commit, profile="react-vite"))
+        )
+    state = tmp_path / "state"
+    if source == "retained":
+        directory = state / "tenant/prod"
+        directory.mkdir(parents=True, mode=0o700)
+        retained_path = "releases/" + "a" * 32
+        retained = directory / retained_path
+        retained.mkdir(parents=True)
+        shutil.copyfile(manifest, retained / "release.env")
+        for check in records:
+            shutil.copyfile(
+                manifest.with_name(f"{commit}-{check}.json"), retained / f"{check}.json"
+            )
+        entries = directory / "deployments"
+        entries.mkdir()
+        (entries / "attempt.json").write_text(
+            json.dumps(
+                {
+                    "compose_project": "tenant-prod",
+                    "previous": {"revision": commit, "artifacts": retained_path},
+                }
+            )
         )
     gh = tmp_path / "gh"
     gh.write_text(
@@ -152,7 +174,8 @@ def test_download_prepares_the_exact_revision(
     log = tmp_path / "gh.log"
     monkeypatch.setenv("ARTIFACT", str(artifact))
     monkeypatch.setenv("GH_LOG", str(log))
-    monkeypatch.setenv("DOWNLOAD_TEST_SOURCE", source)
+    local = source in ("cached", "retained")
+    monkeypatch.setenv("DOWNLOAD_TEST_SOURCE", "cached" if local else source)
     docker_log = tmp_path / "docker.log"
     monkeypatch.setenv("DOCKER_LOG", str(docker_log))
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
@@ -163,6 +186,8 @@ def test_download_prepares_the_exact_revision(
             "download",
             "SCAFFOLD_PROFILE=react-vite",
             "SCAFFOLD_BACKUP_PROFILE=none",
+            "PROJECT_NAME=tenant",
+            f"DEPLOYMENT_STATE_DIR={state}",
             f"RELEASE_FILE={selected}",
         ],
         cwd=ROOT,
@@ -171,7 +196,7 @@ def test_download_prepares_the_exact_revision(
     )
     assert (result.returncode == 0) == (source != "wrong-platform"), result.stderr
     assert selected.is_file() == (source != "wrong-platform")
-    assert log.exists() == (source != "cached")
+    assert log.exists() == (not local)
     if log.exists():
         assert f"head_sha={commit}" in log.read_text()
     pulls = [line for line in docker_log.read_text().splitlines() if line.startswith("pull ")]
