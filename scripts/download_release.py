@@ -67,12 +67,11 @@ def fetch_publication(stage, commit, platform):
 
 def check_release(manifest, options, platform, *, prefix=None):
     values = manifest_values(manifest)
-    references = release_references(values, options.revision, options.profile, options.backup)
+    commit, references = release_references(values, options.profile, options.backup)
+    require(commit == options.revision, "checkout changed during release download")
     if prefix:
         require(values["RELEASE_IMAGE_PREFIX"] == prefix, "release manifest repository mismatch")
-        recorded = json.loads(
-            manifest.with_name(f"{options.revision}-image-check.json").read_text()
-        )
+        recorded = json.loads(manifest.with_name(f"{commit}-image-check.json").read_text())
         require(
             recorded.get("platform") == platform,
             f"published release requires matching {platform} evidence",
@@ -85,14 +84,14 @@ def check_release(manifest, options, platform, *, prefix=None):
     identities = {}
     for role, reference in references.items():
         try:
-            identities[role] = inspect_recorded_image(reference, role, options.revision, platform)
+            identities[role] = inspect_recorded_image(reference, role, commit, platform)
         except subprocess.CalledProcessError:
             if not prefix:
                 raise
             subprocess.run(["docker", "pull", "--platform", platform, reference], check=True)
-            identities[role] = inspect_recorded_image(reference, role, options.revision, platform)
+            identities[role] = inspect_recorded_image(reference, role, commit, platform)
     validate_release_evidence(
-        manifest, options.profile, options.revision, identities, platform, local=not prefix
+        manifest, options.profile, commit, identities, platform, local=not prefix
     )
 
 

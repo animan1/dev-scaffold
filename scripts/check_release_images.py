@@ -18,19 +18,15 @@ PINNED_IMAGE = re.compile(r"(?:[a-zA-Z0-9_./:-]+@)?sha256:[0-9a-f]{64}")
 
 
 def recorded_images(options):
-    values = manifest_values(options.manifest)
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-    images = release_references(
-        values, revision, options.profile, options.require_backup, label="HEAD"
+    return release_references(
+        manifest_values(options.manifest), options.profile, options.require_backup
     )
-    return revision, images
 
 
-def release_references(
-    values, revision, profile, require_backup, *, label="the requested revision"
-):
+def release_references(values, profile, require_backup):
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     if values.get("RELEASE_REVISION") != revision:
-        raise ValueError(f"recorded release revision does not match {label}")
+        raise ValueError("recorded release revision does not match HEAD")
     if values.get("SCAFFOLD_PROFILE") != profile:
         raise ValueError("recorded release profile does not match the selected profile")
     images = {}
@@ -44,7 +40,7 @@ def release_references(
         if not PINNED_IMAGE.fullmatch(reference):
             raise ValueError(f"{role} image must have a pinned ID or digest")
         images[role] = reference
-    return images
+    return revision, images
 
 
 def inspect_recorded_image(reference, role, revision, platform, user=None):
