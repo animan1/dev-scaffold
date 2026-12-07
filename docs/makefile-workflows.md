@@ -282,7 +282,7 @@ published release. Run in order, stopping at the first failure:
 make snapshots-prod SELECT=newest ENV_FILE=.local/recovery.env
 . .local/recovery.env
 git switch --detach "$RELEASE_REVISION"
-make download RELEASE_REVISION="$RELEASE_REVISION"
+make download
 make setup
 make image-check
 make restore-prod BACKUP_SNAPSHOT="$BACKUP_SNAPSHOT" CONFIRM=restore-prod

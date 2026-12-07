@@ -13,6 +13,109 @@ import pytest
 ROOT = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
 
 
+def test_download_rejects_a_revision_other_than_head(tmp_path: Path) -> None:
+    previous = subprocess.check_output(["git", "rev-parse", "HEAD^"], cwd=ROOT, text=True).strip()
+    manifest = tmp_path / "previous.env"
+    result = subprocess.run(
+        ["make", "download", f"RELEASE_REVISION={previous}", f"RELEASE_FILE={manifest}"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "release revision does not match HEAD" in result.stderr
+    assert not manifest.exists()
+
+
+@pytest.mark.parametrize("source", ["cached", "published", "wrong-platform"])
+def test_download_prepares_the_exact_revision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    artifact = tmp_path / "artifact"
+    artifact.mkdir()
+    dest = tmp_path / "destination"
+    dest.mkdir()
+    prefix = "ghcr.io/owner/tenant"
+    image = "sha256:" + "a" * 64
+    manifest = (dest if source == "cached" else artifact) / f"{commit}.env"
+    manifest.write_text(
+        f"SCAFFOLD_PROFILE=react-vite\nRELEASE_REVISION={commit}\nRELEASE_IMAGE_PREFIX={prefix}\n"
+        f"RELEASE_BACKEND_IMAGE={prefix}-backend@{image}\n"
+        f"RELEASE_WEB_IMAGE={prefix}-web@{image}\n"
+    )
+    records: dict[str, dict[str, object]] = {
+        "source-check": {"schema": 1, "source": "source-checks"},
+        "image-check": {
+            "schema": 1,
+            "platform": "linux/arm64" if source == "wrong-platform" else "linux/amd64",
+            "image_ids": {"backend": image, "web": image},
+        },
+        "integration-check": {"image_ids": {"backend": image, "web": image}},
+        "runtime-check": {"image_ids": {"backend": image, "web": image}},
+    }
+    for check, evidence in records.items():
+        manifest.with_name(f"{commit}-{check}.json").write_text(
+            json.dumps(dict(evidence, revision=commit, profile="react-vite"))
+        )
+    gh = tmp_path / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        'echo "$*" >> "$GH_LOG"\n'
+        'case "$*" in\n'
+        '  "repo view "*) echo owner/tenant ;;\n'
+        '  "api "*"/workflows/"*) '
+        f"""echo '{{"workflow_runs":[{{"id":1,"head_sha":"{commit}","head_branch":"main","event":"push","status":"completed","conclusion":"success"}}]}}' ;;\n"""
+        '  "api "*"/artifacts"*) '
+        f"""echo '{{"artifacts":[{{"name":"release-{commit}","expired":false}}]}}' ;;\n"""
+        '  "run download "*) for directory do :; done; mkdir -p "$directory"; '
+        'cp "$ARTIFACT"/* "$directory" ;;\n'
+        "  *) exit 1 ;;\nesac\n"
+    )
+    gh.chmod(0o755)
+    docker = tmp_path / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        'echo "$*" >> "$DOCKER_LOG"\n'
+        'case "$*" in\n'
+        "  version*) echo linux/amd64 ;;\n"
+        '  "image inspect --format "*) echo linux/amd64 ;;\n'
+        '  "pull --platform linux/amd64 ghcr.io/"*"@sha256:"*) ;;\n'
+        '  "image inspect "*) [ "$DOWNLOAD_TEST_SOURCE" = cached ] || '
+        'grep -Fqx "pull --platform linux/amd64 $3" "$DOCKER_LOG" || exit 1; '
+        f"""echo '[{{"Id":"{image}","Os":"linux","Architecture":"amd64","Config":{{"Labels":{{"org.opencontainers.image.revision":"{commit}"}}}}}}]' ;;\n"""
+        "  *) exit 1 ;;\nesac\n"
+    )
+    docker.chmod(0o755)
+    log = tmp_path / "gh.log"
+    monkeypatch.setenv("ARTIFACT", str(artifact))
+    monkeypatch.setenv("GH_LOG", str(log))
+    monkeypatch.setenv("DOWNLOAD_TEST_SOURCE", source)
+    docker_log = tmp_path / "docker.log"
+    monkeypatch.setenv("DOCKER_LOG", str(docker_log))
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    selected = dest / f"{commit}.env"
+    result = subprocess.run(
+        [
+            "make",
+            "download",
+            "SCAFFOLD_PROFILE=react-vite",
+            "SCAFFOLD_BACKUP_PROFILE=none",
+            f"RELEASE_FILE={selected}",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode == 0) == (source != "wrong-platform"), result.stderr
+    assert selected.is_file() == (source != "wrong-platform")
+    assert log.exists() == (source != "cached")
+    if log.exists():
+        assert f"head_sha={commit}" in log.read_text()
+    pulls = [line for line in docker_log.read_text().splitlines() if line.startswith("pull ")]
+    assert len(pulls) == (2 if source == "published" else 0)
+
+
 @pytest.mark.parametrize("compose_succeeds", [True, False])
 @pytest.mark.parametrize("environment", ["prod", "ephemeral"])
 def test_remove_environment_clears_only_owned_release_state(
