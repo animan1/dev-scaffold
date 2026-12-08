@@ -40,11 +40,15 @@ RELEASE_CONFIG_IMAGES = RELEASE_BACKEND_IMAGE=$(RELEASE_BACKEND_TAG) RELEASE_WEB
 	RELEASE_IMAGE_PREFIX=$(RELEASE_IMAGE_PREFIX) RELEASE_REVISION=$(RELEASE_REVISION) \
 	$(if $(RELEASE_BACKUP_IMAGE),RELEASE_BACKUP_IMAGE="$(RELEASE_BACKUP_IMAGE)")
 COMPOSE_PROD_WITHOUT_MANIFEST = $(RELEASE_CONFIG_IMAGES) $(COMPOSE_PROD_BASE)
-READ_PROD_TLS = python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --read-tls-mode "$(PROD_ENV_FILE)"
-HOST_INGRESS ?= $(shell $(READ_PROD_TLS) HOST_INGRESS 1 || echo invalid)
-HOST_INGRESS := $(HOST_INGRESS)
-LOCAL_TLS ?= $(shell $(READ_PROD_TLS) LOCAL_TLS 0 || echo invalid)
-LOCAL_TLS := $(LOCAL_TLS)
+define read-prod-tls
+$(shell unset $(1); \
+	if [ -f "$(PROD_ENV_FILE)" ]; then source "$(abspath $(PROD_ENV_FILE))" >/dev/null 2>&1 || { echo invalid; exit; }; fi; \
+	case "$${$(1)-}" in (0|1) echo "$$$(1)";; ('') ;; (*) echo invalid;; esac)
+endef
+SAVED_HOST_INGRESS := $(call read-prod-tls,HOST_INGRESS)
+SAVED_LOCAL_TLS := $(call read-prod-tls,LOCAL_TLS)
+HOST_INGRESS ?= $(or $(SAVED_HOST_INGRESS),1)
+LOCAL_TLS ?= $(or $(SAVED_LOCAL_TLS),0)
 ifneq ($(filter invalid,$(HOST_INGRESS) $(LOCAL_TLS)),)
 $(error HOST_INGRESS and LOCAL_TLS in $(PROD_ENV_FILE) must be 0 or 1)
 endif
@@ -587,7 +591,7 @@ history-prod: ## List recorded production deployments
 prepare-prod: ## Prepare and validate private production inputs without starting services
 	@PROD_ENV_FILE="$(PROD_ENV_FILE)" bash "$(SCAFFOLD_ROOT)deploy/setup-env.sh"
 	@PROD_ENV_FILE="$(PROD_ENV_FILE)" python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" \
-		--tls-mode "$(HOST_INGRESS)" "$(LOCAL_TLS)"
+		--tls-mode "$(SAVED_HOST_INGRESS)" "$(SAVED_LOCAL_TLS)" "$(HOST_INGRESS)" "$(LOCAL_TLS)"
 	@$(MAKE) --no-print-directory -f "$(SCAFFOLD_ROOT)Makefile" .prepare-prod
 
 .prepare-prod:
