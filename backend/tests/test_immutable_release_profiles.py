@@ -580,6 +580,9 @@ def test_server_rendered_only_selector_runs_the_shared_release_publication() -> 
     assert workflow.count("runs-on: ${{ matrix.runner }}") == 3
     assert "name: release-${{ github.sha }}${{ matrix.suffix }}" in release_job
     assert 'tag="${GITHUB_SHA}${RELEASE_TAG_SUFFIX}"' in release_job
+    assert '"containerd-snapshotter":true' in server_job
+    assert workflow.count("- *release-image-store") == 2
+    assert 'if [[ "${published##*@}" != "$image" ]]; then' in release_job
     assert release_job.count("uses: anchore/sbom-action@v0") == 3
     assert "RELEASE_BACKEND_SBOM" in release_job
     assert "RELEASE_WEB_SBOM" in release_job

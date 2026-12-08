@@ -39,6 +39,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      - &release-image-store
+        name: Use the containerd image store
+        uses: docker/setup-docker-action@v5
+        with:
+          daemon-config: '{"features":{"containerd-snapshotter":true}}'
+
       - name: Check source and exercise the ephemeral release
         env:
           DIFF_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD^' }}
@@ -86,6 +92,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - *release-image-store
 
       - name: Check source and exercise the ephemeral release
         env:
@@ -159,6 +167,8 @@ jobs:
       RELEASE_WEB_SBOM: deploy/releases/${{ github.sha }}-web.spdx.json
     steps:
       - uses: actions/checkout@v4
+
+      - *release-image-store
 
       - name: Detect artifact attestation support
         id: provenance
@@ -262,6 +272,15 @@ jobs:
         shell: bash
         run: |
           make publish
+          evidence="$(dirname "$RELEASE_FILE")/${RELEASE_REVISION}-image-check.json"
+          tested="$(jq -er '.image_ids | to_entries[] | "\(.key)=\(.value)"' "$evidence")"
+          while IFS='=' read -r role image; do
+            published="$(sed -n "s/^RELEASE_${role^^}_IMAGE=//p" "$RELEASE_FILE")"
+            if [[ "${published##*@}" != "$image" ]]; then
+              echo "::error::Published $role digest differs from the image verified by CI"
+              exit 1
+            fi
+          done <<< "$tested"
           backend="$(sed -n 's/^RELEASE_BACKEND_IMAGE=//p' "$RELEASE_FILE")"
           web="$(sed -n 's/^RELEASE_WEB_IMAGE=//p' "$RELEASE_FILE")"
           test -n "$backend" && test -n "$web"
