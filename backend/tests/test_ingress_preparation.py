@@ -9,6 +9,17 @@ from pathlib import Path
 import pytest
 
 
+def test_saved_tls_mode_selects_the_production_verification_url(tmp_path: Path) -> None:
+    root = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
+    private = tmp_path / "prod.env"
+    private.write_text('HOST_INGRESS="0" # use direct TLS\nLOCAL_TLS=1\n')
+    command = ["make", "--dry-run", f"PROD_ENV_FILE={private}", "verify-prod"]
+    output = subprocess.check_output(command, cwd=root, text=True)
+    assert "https://127.0.0.1:18443/api/healthz" in output
+    overridden = subprocess.check_output([*command, "HOST_INGRESS=1"], cwd=root, text=True)
+    assert "https://127.0.0.1/api/healthz" in overridden
+
+
 @pytest.mark.parametrize(
     ("existing", "override", "answer", "port"),
     [

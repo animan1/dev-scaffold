@@ -76,6 +76,7 @@ def _prompted_prepare(
         os.execvp(command[0], command)
     output = b""
     responses = {b"BACKUP_PASSWORD: ": value}
+    responses[b"HOST_INGRESS (0 or 1) [1]: "] = "1"
     responses[b"Host ingress origin port (HOST_INGRESS_PORT) [18080]: "] = "19080"
     responses[b"BACKUP_PUBLICATION_PATH"] = (
         publication_path if publication_path is not None else str(directory / "publication")
@@ -219,7 +220,12 @@ def test_local_tls_preparation_requires_opt_in_and_covers_browser_hosts(
     rejected = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
     assert rejected.returncode != 0
     assert not (tmp_path / "deploy/nginx/certs/server.key").exists()
-    subprocess.run([*command, "LOCAL_TLS=1"], cwd=tmp_path, capture_output=True, check=True)
+    saved = existing + '\nHOST_INGRESS="0"\n\nLOCAL_TLS="0"\n'
+    assert private_env.read_text() == saved
+    saved = saved.replace('LOCAL_TLS="0"', 'LOCAL_TLS="1"')
+    private_env.write_text(saved)
+    command.remove("HOST_INGRESS=0")
+    subprocess.run(command, cwd=tmp_path, capture_output=True, check=True)
     state = Path(os.environ["XDG_STATE_HOME"]) / "dev-scaffold" / tmp_path.name / "prod"
     assert state.is_dir()
     assert state.stat().st_mode & 0o777 == 0o700
@@ -256,7 +262,7 @@ def test_local_tls_preparation_requires_opt_in_and_covers_browser_hosts(
     assert rejected.returncode != 0
     assert "DEPLOYMENT_STATE_DIR must be absolute and outside the checkout" in rejected.stderr
     assert not invalid_state.exists()
-    assert private_env.read_text() == existing
+    assert private_env.read_text() == saved
     assert private_env.stat().st_mode & 0o077 == 0
     assert (tmp_path / "deploy/nginx/certs/server.key").stat().st_mode & 0o077 == 0
 

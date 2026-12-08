@@ -40,7 +40,21 @@ RELEASE_CONFIG_IMAGES = RELEASE_BACKEND_IMAGE=$(RELEASE_BACKEND_TAG) RELEASE_WEB
 	RELEASE_IMAGE_PREFIX=$(RELEASE_IMAGE_PREFIX) RELEASE_REVISION=$(RELEASE_REVISION) \
 	$(if $(RELEASE_BACKUP_IMAGE),RELEASE_BACKUP_IMAGE="$(RELEASE_BACKUP_IMAGE)")
 COMPOSE_PROD_WITHOUT_MANIFEST = $(RELEASE_CONFIG_IMAGES) $(COMPOSE_PROD_BASE)
-HOST_INGRESS ?= 1
+# Read only the two flags that select Make recipes. Never source private inputs.
+PROD_TLS_FLAGS := $(shell if [ -f "$(PROD_ENV_FILE)" ]; then \
+	awk '/^[[:space:]]*(HOST_INGRESS|LOCAL_TLS)[[:space:]]*=/ { \
+		key = $$0; sub(/=.*/, "", key); gsub(/[[:space:]]/, "", key); \
+		value = $$0; sub(/^[^=]*=[[:space:]]*/, "", value); sub(/[[:space:]]*\#.*/, "", value); \
+		sub(/[[:space:]\r]+$$/, "", value); \
+		if (value ~ /^("[01]"|\047[01]\047)$$/) value = substr(value, 2, 1); \
+		flags[key] = value ~ /^[01]$$/ ? value : "invalid"; \
+	} END { print (("HOST_INGRESS" in flags) ? flags["HOST_INGRESS"] : "-"), (("LOCAL_TLS" in flags) ? flags["LOCAL_TLS"] : "-") }' "$(PROD_ENV_FILE)"; \
+	fi)
+HOST_INGRESS ?= $(or $(filter-out -,$(word 1,$(PROD_TLS_FLAGS))),1)
+LOCAL_TLS ?= $(or $(filter-out -,$(word 2,$(PROD_TLS_FLAGS))),0)
+ifneq ($(filter invalid,$(HOST_INGRESS) $(LOCAL_TLS)),)
+$(error HOST_INGRESS and LOCAL_TLS in $(PROD_ENV_FILE) must be 0 or 1)
+endif
 # Capture tenant/operator input before the smoke-test placeholder default.
 PREPARE_PUBLIC_HOST := $(HOST_INGRESS_HOST)
 HOST_INGRESS_HOST ?= 127.0.0.1
@@ -540,7 +554,6 @@ down-ephemeral: ## Stop ephemeral services while preserving test volumes
 
 logs-ephemeral: ## Follow recent ephemeral logs
 
-LOCAL_TLS ?= 0
 RELEASE_RUNTIME_IMAGES = test -f "$(RELEASE_FILE)" || { \
 	printf 'Release manifest missing: %s\nRun make build for this checkout, or set RELEASE_FILE to an existing manifest for this revision.\n' "$(RELEASE_FILE)" >&2; \
 	exit 1; \
@@ -553,7 +566,7 @@ PROD_INPUT_CHECK = --validate-prod-config "$(HOST_INGRESS)" "$(PREPARE_PUBLIC_HO
 CHECK_PROD_TLS = if [ "$(HOST_INGRESS)" != "1" ]; then \
 	test -f deploy/nginx/certs/server.key && \
 	openssl x509 -in deploy/nginx/certs/server.crt -noout -checkend 0 >/dev/null || \
-	{ echo 'Install valid production TLS inputs, or run make prepare-prod LOCAL_TLS=1 for the laptop dummy' >&2; exit 1; }; fi
+	{ echo 'Install valid production TLS inputs, or set LOCAL_TLS=1 in the production env file and run make prepare-prod for the local dummy' >&2; exit 1; }; fi
 PROD_RELEASE_HISTORY = set -e -o pipefail; runtime_images="$$( $(PROD_RUNTIME_IMAGES) $(PROD_INPUT_CHECK) )"; \
 	python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" \
 		"$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --manifest "$(RELEASE_FILE)" \
@@ -577,9 +590,15 @@ up-prod-db: ## Start only the prepared production database and wait for readines
 history-prod: ## List recorded production deployments
 	@python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)"
 
-.PHONY: prepare-prod
+.PHONY: prepare-prod .prepare-prod
 prepare-prod: ## Prepare and validate private production inputs without starting services
 	@PROD_ENV_FILE="$(PROD_ENV_FILE)" bash "$(SCAFFOLD_ROOT)deploy/setup-env.sh"
+	@PROD_ENV_FILE="$(PROD_ENV_FILE)" python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" \
+		--tls-mode "$(or $(word 1,$(PROD_TLS_FLAGS)),-)" "$(or $(word 2,$(PROD_TLS_FLAGS)),-)" \
+		"$(HOST_INGRESS)" "$(LOCAL_TLS)"
+	@$(MAKE) --no-print-directory -f "$(SCAFFOLD_ROOT)Makefile" .prepare-prod
+
+.prepare-prod:
 	@set -o pipefail; prepare_interactive=0; \
 		if [ -t 0 ]; then prepare_interactive=1; fi; \
 		if [ "$(HOST_INGRESS)" = "1" ]; then \

@@ -315,6 +315,35 @@ def read_prod_inputs(*, without=None):
     )
 
 
+def prepare_tls_mode(saved_ingress, saved_local, default_ingress, default_local):
+    ingress = default_ingress
+    missing = []
+    for name, saved, default in (
+        ("HOST_INGRESS", saved_ingress, default_ingress),
+        ("LOCAL_TLS", saved_local, default_local),
+    ):
+        if saved != "-":
+            continue
+        value = default
+        if sys.stdin.isatty() and (name == "HOST_INGRESS" or ingress == "0"):
+            description = (
+                "Use a host proxy for HTTPS" if name == "HOST_INGRESS"
+                else "Generate a self-signed certificate for local HTTPS"
+            )
+            print(description)
+            try:
+                value = input(f"{name} (0 or 1) [{default}]: ").strip() or default
+            except (EOFError, KeyboardInterrupt):
+                raise ConfigurationError(f"Unable to read {name} from the terminal") from None
+        if value not in ("0", "1"):
+            raise ConfigurationError(f"{name} must be 0 or 1")
+        if name == "HOST_INGRESS":
+            ingress = value
+        missing.append((name, value))
+    for name, value in missing:
+        save_prod_input(name, value)
+
+
 def prepare_ingress_port():
     name = "HOST_INGRESS_PORT"
     configured = read_prod_inputs(without=name).get(name, "")
@@ -528,6 +557,9 @@ def verify_deployment_state(state):
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:2] == ["--tls-mode"]:
+            prepare_tls_mode(*sys.argv[2:])
+            sys.exit(0)
         if sys.argv[1:] == ["--ingress-port"]:
             prepare_ingress_port()
             sys.exit(0)
