@@ -227,6 +227,8 @@ make history-prod
 make rollback-prod CONFIRM=rollback-prod
 ```
 
+Run `make verify-prod` separately to exercise the configured HTTPS endpoint.
+
 Rollback uses automatically retained local release artifacts and the recorded
 snapshot pair, not the latest published release or scheduled backup. For a
 different recovery point, inspect `history-prod` and `snapshots-prod`, then supply

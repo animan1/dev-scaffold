@@ -113,7 +113,6 @@ def rollback(options):
         )
         write_json_atomic(marker, {**restore, "outcome": "restored"})
     run(options.make, "up-prod", *release)
-    run(options.make, "verify-prod", *release)
 
 
 def main():
