@@ -1,9 +1,15 @@
-# Cuplr Backport Queue
+# Dev-scaffold roadmap
 
-This document tracks improvements to bring back from Cuplr so future projects
-created from dev-scaffold inherit them. Checked items have landed at their
-destination; unchecked items still require implementation, proof, or
-investigation.
+This document tracks planned improvements, downstream acceptance checks, and
+backports from Cuplr and other projects. Checked items have landed at their
+destination; unchecked items still require implementation, proof, or investigation.
+
+## Downstream acceptance
+
+- [ ] Run bare `make verify-prod` from the deploy host of an existing tenant with
+  normal DNS and a trusted HTTPS certificate. Confirm that the health endpoint,
+  static asset, and homepage pass using the prepared production configuration.
+  The scaffold dummy's internal TLS and hosts-file setup is a separate exercise.
 
 ## Ready to track or request now
 
