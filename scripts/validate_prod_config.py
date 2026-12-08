@@ -316,24 +316,29 @@ def read_prod_inputs(*, without=None):
 
 
 def read_tls_mode(path):
-    flags = {"HOST_INGRESS": "-", "LOCAL_TLS": "-"}
-    for line in Path(path).read_text().splitlines():
+    flags = {}
+    try:
+        lines = Path(path).read_text().splitlines()
+    except FileNotFoundError:
+        return flags
+    for line in lines:
         key, separator, value = line.partition("=")
         key = key.strip()
-        if separator and key in flags:
+        if separator and key in ("HOST_INGRESS", "LOCAL_TLS"):
             match = re.fullmatch(r"""\s*(['"]?)([01])\1\s*(?:\#.*)?""", value)
             flags[key] = match[2] if match else "invalid"
-    return flags.values()
+    return flags
 
 
-def prepare_tls_mode(saved_ingress, saved_local, default_ingress, default_local):
+def prepare_tls_mode(default_ingress, default_local):
+    saved = read_tls_mode(os.environ["PROD_ENV_FILE"])
     ingress = default_ingress
     missing = []
-    for name, saved, default in (
-        ("HOST_INGRESS", saved_ingress, default_ingress),
-        ("LOCAL_TLS", saved_local, default_local),
+    for name, default in (
+        ("HOST_INGRESS", default_ingress),
+        ("LOCAL_TLS", default_local),
     ):
-        if saved != "-":
+        if name in saved:
             continue
         value = default
         if sys.stdin.isatty() and (name == "HOST_INGRESS" or ingress == "0"):
@@ -569,7 +574,8 @@ def verify_deployment_state(state):
 if __name__ == "__main__":
     try:
         if sys.argv[1:2] == ["--read-tls-mode"]:
-            print(*read_tls_mode(sys.argv[2]))
+            path, name, default = sys.argv[2:]
+            print(read_tls_mode(path).get(name, default))
             sys.exit(0)
         if sys.argv[1:2] == ["--tls-mode"]:
             prepare_tls_mode(*sys.argv[2:])
