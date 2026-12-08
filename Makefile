@@ -216,6 +216,13 @@ deploy-release: initialize-release ## Deploy the recorded images through normal 
 
 rollback-release: deploy-release ## Deploy a previously recorded release manifest
 
+.PHONY: rollback-prod
+rollback-prod: ## Restore the previous production release and snapshot; requires CONFIRM=rollback-prod
+	@python3 "$(SCAFFOLD_ROOT)scripts/rollback_prod.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" \
+		"$(PROD_COMPOSE_PROJECT)" "$(MAKE_COMMAND)" --confirm "$(CONFIRM)" \
+		$(if $(filter command environment,$(origin RELEASE_REVISION)),--revision "$(RELEASE_REVISION)") \
+		$(if $(filter command environment,$(origin BACKUP_SNAPSHOT)),--snapshot "$(BACKUP_SNAPSHOT)")
+
 .PHONY: shell-dev shell-prod migrate-prod monitor-check-prod monitor-check-external-prod logs-prod-monitor
 shell-dev: ## Shell into the development application container
 	$(COMPOSE_DEV) exec $(APPLICATION_SERVICE) bash

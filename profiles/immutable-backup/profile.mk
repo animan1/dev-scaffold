@@ -207,6 +207,14 @@ logs-prod-backup: ## Show recent scheduled backup worker logs
 	$(COMPOSE_PROD) logs --tail=200 $(BACKUP_SERVICE)
 
 .PHONY: restore-prod
+.PHONY: .check-rollback-snapshot
+.check-rollback-snapshot:
+	$(COMPOSE_PROD) run --rm --no-deps --pull never --entrypoint sh \
+		-e BACKUP_RESTORE_SNAPSHOT=$(BACKUP_SNAPSHOT) $(BACKUP_SERVICE) -ec \
+		'restic snapshots --no-lock --json --host "$$BACKUP_HOST" --tag "$$BACKUP_TAG" \
+		--tag "$$BACKUP_TAG-rollback" | jq -e --arg id "$$BACKUP_RESTORE_SNAPSHOT" \
+		"any(.[]; .id == \$$id)" >/dev/null'
+
 restore-prod: ## Replace the configured database from BACKUP_SNAPSHOT; requires CONFIRM=restore-prod
 	@if [[ "$(CONFIRM)" != "restore-prod" ]]; then \
 		echo "Refusing to replace the configured database."; \
