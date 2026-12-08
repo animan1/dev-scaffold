@@ -9,6 +9,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+from profile_metadata import APPLICATIONS
 from release_bundle import Rejected, manifest_values, require, revision, write_json_atomic
 from validate_prod_config import ConfigurationError, deployment_state_path, verify_deployment_state
 
@@ -63,11 +64,16 @@ def rollback(options):
     record = recovery_point(entries, options)
     previous = record["previous"]
     commit, snapshot = previous["revision"], record["snapshot"]
+    artifacts = previous.get("artifacts", "")
+    require(re.fullmatch(r"releases/[0-9a-f]{32}", artifacts), "invalid retained release path")
+    retained = manifest_values(directory / artifacts / "release.env")
+    profile = retained.get("SCAFFOLD_PROFILE")
+    require(profile in APPLICATIONS, "invalid retained release profile")
     snapshot_arg = f"BACKUP_SNAPSHOT={snapshot}"
     run(options.make, ".check-rollback-snapshot", snapshot_arg)
     run("git", "switch", "--detach", commit)
     manifest = f"deploy/releases/{commit}.env"
-    release = (f"RELEASE_REVISION={commit}", f"RELEASE_FILE={manifest}")
+    release = (f"RELEASE_REVISION={commit}", f"RELEASE_FILE={manifest}", f"SCAFFOLD_PROFILE={profile}")
     run(options.make, "download", *release)
     values = manifest_values(Path(manifest))
     require(
