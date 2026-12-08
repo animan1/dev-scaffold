@@ -12,6 +12,7 @@ import shlex
 import stat
 import subprocess
 import sys
+import tempfile
 from ipaddress import IPv6Address, ip_address
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -273,7 +274,10 @@ def save_prod_input(name, value):
     path = os.environ["PROD_ENV_FILE"]
     # Compose double-quoted dotenv values support JSON escapes and $$ for a
     # literal dollar. Keep existing configuration bytes and credentials intact.
-    encoded = json.dumps(value.replace("$", "$$"), ensure_ascii=False)
+    if name in ("HOST_INGRESS", "LOCAL_TLS", "HOST_INGRESS_PORT"):
+        encoded = value
+    else:
+        encoded = json.dumps(value.replace("$", "$$"), ensure_ascii=False)
     try:
         descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW)
         with os.fdopen(descriptor, "a", encoding="utf-8") as private:
@@ -313,6 +317,72 @@ def read_prod_inputs(*, without=None):
     return dict(
         line.split("=", 1) for line in resolved.stdout.splitlines() if "=" in line
     )
+
+
+def normalize_prod_make_inputs():
+    path = Path(os.environ["PROD_ENV_FILE"])
+    original = path.read_bytes().decode()
+    normalized = []
+    saved = {}
+    for line in original.splitlines(keepends=True):
+        key, separator, value = line.partition("=")
+        key = key.strip()
+        if separator and key in ("RELEASE_REVISION", "RELEASE_IMAGE_PREFIX"):
+            continue
+        if separator and key in ("HOST_INGRESS", "LOCAL_TLS", "HOST_INGRESS_PORT"):
+            match = re.fullmatch(r"""\s*(['"]?)([0-9]+)\1(\s*(?:\#[^\r\n]*)?\s*)""", value)
+            if match:
+                saved[key] = match[2]
+                comment = match[3].strip()
+                if comment:
+                    normalized.append(f"{comment}\n")
+                line = f"{key}={match[2]}\n"
+            elif key != "HOST_INGRESS_PORT":
+                raise ConfigurationError(f"{key} must be 0 or 1")
+        normalized.append(line)
+    contents = "".join(normalized)
+    if contents != original:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as replacement:
+            temporary_path = Path(replacement.name)
+            try:
+                replacement.write(contents.encode())
+                replacement.close()
+                temporary_path.replace(path)
+            finally:
+                temporary_path.unlink(missing_ok=True)
+    return saved
+
+
+def prepare_tls_mode(default_ingress, default_local):
+    saved = normalize_prod_make_inputs()
+    ingress = saved.get("HOST_INGRESS", default_ingress)
+    missing = []
+    for name, default in (
+        ("HOST_INGRESS", default_ingress),
+        ("LOCAL_TLS", default_local),
+    ):
+        if name in saved:
+            if saved[name] not in ("0", "1"):
+                raise ConfigurationError(f"{name} must be 0 or 1")
+            continue
+        value = default
+        if sys.stdin.isatty() and (name == "HOST_INGRESS" or ingress == "0"):
+            description = (
+                "Use a host proxy for HTTPS" if name == "HOST_INGRESS"
+                else "Generate a self-signed certificate for local HTTPS"
+            )
+            print(description)
+            try:
+                value = input(f"{name} (0 or 1) [{default}]: ").strip() or default
+            except (EOFError, KeyboardInterrupt):
+                raise ConfigurationError(f"Unable to read {name} from the terminal") from None
+        if value not in ("0", "1"):
+            raise ConfigurationError(f"{name} must be 0 or 1")
+        if name == "HOST_INGRESS":
+            ingress = value
+        missing.append((name, value))
+    for name, value in missing:
+        save_prod_input(name, value)
 
 
 def prepare_ingress_port():
@@ -528,6 +598,9 @@ def verify_deployment_state(state):
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:2] == ["--tls-mode"]:
+            prepare_tls_mode(*sys.argv[2:])
+            sys.exit(0)
         if sys.argv[1:] == ["--ingress-port"]:
             prepare_ingress_port()
             sys.exit(0)

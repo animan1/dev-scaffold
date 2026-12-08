@@ -254,6 +254,7 @@ def test_shared_lifecycle_commands_select_each_requested_environment(profile: st
         profile,
         "--dry-run",
         "verify-prod",
+        "HOST_INGRESS=1",
         "HOST_INGRESS_PORT=19080",
         "RELEASE_HTTP_PORT=28080",
         "APP_HOST=dev.example",

@@ -110,6 +110,7 @@ def test_prod_and_ephemeral_use_the_same_recorded_release_workflow() -> None:
     production = _make(
         "--dry-run",
         "deploy-release",
+        "HOST_INGRESS=1",
         "COMPOSE=$(COMPOSE_PROD)",
         "RELEASE_PULL=true",
         "RELEASE_START_FLAGS=--pull never",
