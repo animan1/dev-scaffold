@@ -571,7 +571,15 @@ def test_server_rendered_only_selector_runs_the_shared_release_publication() -> 
     assert (
         "for check in source-check image-check integration-check runtime-check; do" in release_job
     )
-    assert "tested-release-images" in server_job and "tested-release-images" in release_job
+    archive = "name: tested-release-images${{ matrix.suffix }}"
+    assert archive in server_job and archive in release_job
+    assert "strategy: &release-platforms" in server_job
+    assert 'runner: ubuntu-latest\n            suffix: ""' in server_job
+    assert 'runner: ubuntu-24.04-arm\n            suffix: "-arm64"' in server_job
+    assert workflow.count("strategy: *release-platforms") == 2
+    assert workflow.count("runs-on: ${{ matrix.runner }}") == 3
+    assert "name: release-${{ github.sha }}${{ matrix.suffix }}" in release_job
+    assert 'tag="${GITHUB_SHA}${RELEASE_TAG_SUFFIX}"' in release_job
     assert release_job.count("uses: anchore/sbom-action@v0") == 3
     assert "RELEASE_BACKEND_SBOM" in release_job
     assert "RELEASE_WEB_SBOM" in release_job

@@ -23,9 +23,17 @@ jobs:
           echo "selected=$(jq -r '.selected.application' <<< "$metadata")" >> "$GITHUB_OUTPUT"
 
   server-rendered-profile:
+    name: server-rendered-profile${{ matrix.suffix }}
     needs: profile-selection
     if: contains(needs.profile-selection.outputs.ci-profiles, 'server-rendered-django')
-    runs-on: ubuntu-latest
+    strategy: &release-platforms
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            suffix: ""
+          - runner: ubuntu-24.04-arm
+            suffix: "-arm64"
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -59,7 +67,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: needs.profile-selection.outputs.selected-profile == 'server-rendered-django'
         with: &tested-release-artifact
-          name: tested-release-images
+          name: tested-release-images${{ matrix.suffix }}
           path: |
             ${{ runner.temp }}/tested-release.env
             ${{ runner.temp }}/tested-release.tar
@@ -69,9 +77,11 @@ jobs:
           compression-level: 1
 
   backend:
+    name: backend${{ matrix.suffix }}
     needs: profile-selection
     if: contains(needs.profile-selection.outputs.ci-profiles, 'react-vite')
-    runs-on: ubuntu-latest
+    strategy: *release-platforms
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -126,6 +136,7 @@ jobs:
             --server-rendered-result '${{ needs.server-rendered-profile.result }}'
 
   immutable-release:
+    name: immutable-release${{ matrix.suffix }}
     needs: [profile-selection, immutable-release-gate]
     if: >-
       ${{
@@ -133,7 +144,8 @@ jobs:
         needs.profile-selection.result == 'success' &&
         needs.immutable-release-gate.result == 'success'
       }}
-    runs-on: ubuntu-latest
+    strategy: *release-platforms
+    runs-on: ${{ matrix.runner }}
     permissions:
       attestations: write
       contents: read
@@ -160,18 +172,21 @@ jobs:
 
       - name: Configure project-owned release packages
         shell: bash
+        env:
+          RELEASE_TAG_SUFFIX: ${{ matrix.suffix }}
         run: |
           prefix="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tag="${GITHUB_SHA}${RELEASE_TAG_SUFFIX}"
           echo "RELEASE_IMAGE_PREFIX=${prefix}" >> "$GITHUB_ENV"
-          echo "RELEASE_BACKEND_TAG=${prefix}-backend:${GITHUB_SHA}" >> "$GITHUB_ENV"
-          echo "RELEASE_WEB_TAG=${prefix}-web:${GITHUB_SHA}" >> "$GITHUB_ENV"
-          echo "RELEASE_BACKUP_TAG=${prefix}-backup:${GITHUB_SHA}" >> "$GITHUB_ENV"
+          echo "RELEASE_BACKEND_TAG=${prefix}-backend:${tag}" >> "$GITHUB_ENV"
+          echo "RELEASE_WEB_TAG=${prefix}-web:${tag}" >> "$GITHUB_ENV"
+          echo "RELEASE_BACKUP_TAG=${prefix}-backup:${tag}" >> "$GITHUB_ENV"
           project="${GITHUB_REPOSITORY//\//-}"
           echo "EPHEMERAL_COMPOSE_PROJECT=${project,,}-ephemeral-${GITHUB_RUN_ID}" >> "$GITHUB_ENV"
 
       - uses: actions/download-artifact@v4
         with:
-          name: tested-release-images
+          name: tested-release-images${{ matrix.suffix }}
           path: ${{ runner.temp }}/tested-release
 
       - name: Load the images verified by ci-ephemeral
@@ -264,7 +279,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
-          name: release-${{ github.sha }}
+          name: release-${{ github.sha }}${{ matrix.suffix }}
           path: |
             ${{ env.RELEASE_FILE }}
             deploy/releases/${{ github.sha }}-*.spdx.json
