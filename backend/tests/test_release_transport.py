@@ -54,8 +54,9 @@ def test_rollback_validates_pair_before_database_restore(
     make = tmp_path / "make"
     make.write_text(
         '#!/bin/sh\necho "$1" >> "$ROLLBACK_LOG"\n'
-        'if [ "$1" != .check-rollback-snapshot ]; then\n'
-        '  case " $* " in *" SCAFFOLD_PROFILE=server-rendered-django "*) ;; *) exit 2 ;; esac\n'
+        'case " $* " in *" SCAFFOLD_PROFILE=server-rendered-django "*) ;; *) exit 2 ;; esac\n'
+        'if [ "$1" = .check-rollback-snapshot ]; then\n'
+        '  case " $* " in *" RELEASE_FILE=$RETAINED_MANIFEST "*) ;; *) exit 2 ;; esac\n'
         "fi\n"
         'case "$1:$FAILURE" in .check-rollback-snapshot:snapshot|download:download) exit 1 ;; esac\n'
     )
@@ -64,6 +65,7 @@ def test_rollback_validates_pair_before_database_restore(
     log = tmp_path / "rollback.log"
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     monkeypatch.setenv("ROLLBACK_LOG", str(log))
+    monkeypatch.setenv("RETAINED_MANIFEST", str(retained / "release.env"))
     monkeypatch.setenv("FAILURE", failure)
     confirm = "" if failure == "confirmation" else "rollback-prod"
     result = subprocess.run(

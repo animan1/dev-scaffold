@@ -66,14 +66,22 @@ def rollback(options):
     commit, snapshot = previous["revision"], record["snapshot"]
     artifacts = previous.get("artifacts", "")
     require(re.fullmatch(r"releases/[0-9a-f]{32}", artifacts), "invalid retained release path")
-    retained = manifest_values(directory / artifacts / "release.env")
+    retained_manifest = directory / artifacts / "release.env"
+    retained = manifest_values(retained_manifest)
     profile = retained.get("SCAFFOLD_PROFILE")
     require(profile in APPLICATIONS, "invalid retained release profile")
+    release = (f"RELEASE_REVISION={commit}", f"SCAFFOLD_PROFILE={profile}")
     snapshot_arg = f"BACKUP_SNAPSHOT={snapshot}"
-    run(options.make, ".check-rollback-snapshot", snapshot_arg)
+    run(
+        options.make,
+        ".check-rollback-snapshot",
+        snapshot_arg,
+        f"RELEASE_FILE={retained_manifest}",
+        *release,
+    )
     run("git", "switch", "--detach", commit)
     manifest = f"deploy/releases/{commit}.env"
-    release = (f"RELEASE_REVISION={commit}", f"RELEASE_FILE={manifest}", f"SCAFFOLD_PROFILE={profile}")
+    release = (*release, f"RELEASE_FILE={manifest}")
     run(options.make, "download", *release)
     values = manifest_values(Path(manifest))
     require(
