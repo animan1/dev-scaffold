@@ -19,15 +19,6 @@ BACKUP_SERVICE ?= backup
 BACKUP_SNAPSHOT ?= latest
 BACKUP_RESTORE_CONFIRM_VALUE := restore-production-database
 BACKUP_BUILD ?= $(MAKE) build-backup-image
-ifneq ($(origin BACKUP_LOCAL_PATH),undefined)
-export BACKUP_LOCAL_PATH
-endif
-ifneq ($(origin BACKUP_GROUP),undefined)
-export BACKUP_GROUP
-endif
-ifneq ($(origin BACKUP_PUBLICATION_PATH),undefined)
-export BACKUP_PUBLICATION_PATH
-endif
 
 PROD_COMPOSE_FILES += -f $(BACKUP_COMPOSE_FILE)
 ifeq ($(SCAFFOLD_PROFILE),react-vite)

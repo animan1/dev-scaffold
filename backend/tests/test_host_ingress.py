@@ -220,9 +220,9 @@ def test_local_tls_preparation_requires_opt_in_and_covers_browser_hosts(
     rejected = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
     assert rejected.returncode != 0
     assert not (tmp_path / "deploy/nginx/certs/server.key").exists()
-    saved = existing + '\nHOST_INGRESS="0"\n\nLOCAL_TLS="0"\n'
+    saved = existing + "\nHOST_INGRESS=0\n\nLOCAL_TLS=0\n"
     assert private_env.read_text() == saved
-    saved = saved.replace('LOCAL_TLS="0"', 'LOCAL_TLS="1"')
+    saved = saved.replace("LOCAL_TLS=0", "LOCAL_TLS=1")
     private_env.write_text(saved)
     command.remove("HOST_INGRESS=0")
     subprocess.run(command, cwd=tmp_path, capture_output=True, check=True)
@@ -374,7 +374,7 @@ def test_preparation_prompts_for_missing_backup_key_and_preserves_it_on_repeat(
     assert "environment-supplied-key" not in supplied.stdout + supplied.stderr
     empty_status, empty_output = _prompted_prepare(command, tmp_path, "")
     assert empty_status == 0, empty_output
-    assert 'HOST_INGRESS_PORT="19080"' in private_env.read_text()
+    assert "HOST_INGRESS_PORT=19080" in private_env.read_text()
     generated = private_env.read_text().split("BACKUP_PASSWORD=", 1)[1].strip().strip('"')
     assert len(generated) >= 64
     assert generated not in empty_output

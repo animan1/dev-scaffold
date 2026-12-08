@@ -23,6 +23,10 @@ configuration with `prepare-<env>` for the intended environment, for example:
 make prepare-prod
 ```
 
+After upgrading an existing production checkout, run `make prepare-prod` before
+other release commands to update the private env file for the shared Make and
+Compose configuration.
+
 This command uses scaffold templates and tenant extensions for private inputs:
 project identity, ports/ingress, application/database secrets, and backup
 storage/keys when enabled. Supply required external credentials and ingress
