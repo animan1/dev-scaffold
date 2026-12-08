@@ -1,8 +1,8 @@
 # Dev-scaffold roadmap
 
 This document tracks planned improvements, downstream acceptance checks, and
-backports from Cuplr and other projects. Checked items have landed at their
-destination; unchecked items still require implementation, proof, or investigation.
+backports from Cuplr and other projects. A checked item has landed in
+dev-scaffold. Link to reference implementations in other projects where relevant.
 
 ## Downstream acceptance
 
