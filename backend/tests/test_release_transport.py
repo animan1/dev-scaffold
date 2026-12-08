@@ -51,7 +51,11 @@ def test_rollback_validates_pair_before_database_restore(
         json.dumps(
             {
                 "compose_project": "tenant-prod",
-                "previous": {"revision": commit, "images": {"backend": image}, "artifacts": artifacts},
+                "previous": {
+                    "revision": commit,
+                    "images": {"backend": image},
+                    "artifacts": artifacts,
+                },
                 "snapshot": snapshot,
             }
         )
@@ -63,7 +67,7 @@ def test_rollback_validates_pair_before_database_restore(
         '#!/bin/sh\necho "$1" >> "$ROLLBACK_LOG"\n'
         'if [ "$1" != .check-rollback-snapshot ]; then\n'
         '  case " $* " in *" SCAFFOLD_PROFILE=server-rendered-django "*) ;; *) exit 2 ;; esac\n'
-        'fi\n'
+        "fi\n"
         'case "$1:$FAILURE" in .check-rollback-snapshot:snapshot|download:download) exit 1 ;; esac\n'
     )
     git.chmod(0o755)
