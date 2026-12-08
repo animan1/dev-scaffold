@@ -168,6 +168,12 @@ revision. Its architecture must match the destination. The destination does not
 rebuild, substitute tags, or repeat writable tests against production data.
 Stopping and starting prod uses the same commands as workflow 2.
 
+Pending downstream acceptance: run bare `make verify-prod` from the deploy
+host of an existing tenant with normal DNS and a trusted HTTPS certificate.
+Confirm that the health endpoint, static asset, and homepage pass using the
+prepared production configuration. The scaffold dummy's internal TLS and
+hosts-file setup is a separate exercise.
+
 For either production workflow, a failed ephemeral test stops promotion; use
 `make rm-ephemeral` for cleanup. A production migration failure stops startup and
 does not imply database changes can be reversed. Remote orchestration belongs
