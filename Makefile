@@ -40,16 +40,8 @@ RELEASE_CONFIG_IMAGES = RELEASE_BACKEND_IMAGE=$(RELEASE_BACKEND_TAG) RELEASE_WEB
 	RELEASE_IMAGE_PREFIX=$(RELEASE_IMAGE_PREFIX) RELEASE_REVISION=$(RELEASE_REVISION) \
 	$(if $(RELEASE_BACKUP_IMAGE),RELEASE_BACKUP_IMAGE="$(RELEASE_BACKUP_IMAGE)")
 COMPOSE_PROD_WITHOUT_MANIFEST = $(RELEASE_CONFIG_IMAGES) $(COMPOSE_PROD_BASE)
-# Read only the two flags that select Make recipes. Never source private inputs.
-PROD_TLS_FLAGS := $(shell if [ -f "$(PROD_ENV_FILE)" ]; then \
-	awk '/^[[:space:]]*(HOST_INGRESS|LOCAL_TLS)[[:space:]]*=/ { \
-		key = $$0; sub(/=.*/, "", key); gsub(/[[:space:]]/, "", key); \
-		value = $$0; sub(/^[^=]*=[[:space:]]*/, "", value); sub(/[[:space:]]*\#.*/, "", value); \
-		sub(/[[:space:]\r]+$$/, "", value); \
-		if (value ~ /^("[01]"|\047[01]\047)$$/) value = substr(value, 2, 1); \
-		flags[key] = value ~ /^[01]$$/ ? value : "invalid"; \
-	} END { print (("HOST_INGRESS" in flags) ? flags["HOST_INGRESS"] : "-"), (("LOCAL_TLS" in flags) ? flags["LOCAL_TLS"] : "-") }' "$(PROD_ENV_FILE)"; \
-	fi)
+# Read the recipe selectors as data before resolving Compose files.
+PROD_TLS_FLAGS := $(shell if [ -f "$(PROD_ENV_FILE)" ]; then python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --read-tls-mode "$(PROD_ENV_FILE)" || echo invalid invalid; fi)
 HOST_INGRESS ?= $(or $(filter-out -,$(word 1,$(PROD_TLS_FLAGS))),1)
 LOCAL_TLS ?= $(or $(filter-out -,$(word 2,$(PROD_TLS_FLAGS))),0)
 ifneq ($(filter invalid,$(HOST_INGRESS) $(LOCAL_TLS)),)

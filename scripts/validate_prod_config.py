@@ -315,6 +315,17 @@ def read_prod_inputs(*, without=None):
     )
 
 
+def read_tls_mode(path):
+    flags = {"HOST_INGRESS": "-", "LOCAL_TLS": "-"}
+    for line in Path(path).read_text().splitlines():
+        key, separator, value = line.partition("=")
+        key = key.strip()
+        if separator and key in flags:
+            match = re.fullmatch(r"""\s*(['"]?)([01])\1\s*(?:\#.*)?""", value)
+            flags[key] = match[2] if match else "invalid"
+    return flags.values()
+
+
 def prepare_tls_mode(saved_ingress, saved_local, default_ingress, default_local):
     ingress = default_ingress
     missing = []
@@ -557,6 +568,9 @@ def verify_deployment_state(state):
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:2] == ["--read-tls-mode"]:
+            print(*read_tls_mode(sys.argv[2]))
+            sys.exit(0)
         if sys.argv[1:2] == ["--tls-mode"]:
             prepare_tls_mode(*sys.argv[2:])
             sys.exit(0)
