@@ -175,12 +175,25 @@ to infra; these commands operate on their current host.
 
 ## 4. Database backup and recovery
 
-On a host with backup storage and credentials configured:
+On a host with backup storage and credentials configured, choose `prod` or
+`dev` for `<env>`. Development requires its Compose PostgreSQL service. Set
+`DEV_COMPOSE_PROFILES=--profile backup` and a private `BACKUP_PASSWORD` in `deploy/.env.dev`.
+Use `deploy/.env.dev.example` as the starting template, then run `make prepare-dev`
+and `make setup` before `make up-dev`. Development ignores `BACKUP_PUBLICATION_PATH`.
 
 ```sh
-make backup-prod
-make snapshots-prod
+make backup-<env>
+make snapshots-<env>
 ```
+
+Development uses a Compose-managed working repository under its own project.
+`make backup-dev` records the checkout's `HEAD` at capture time because the running
+development app reloads source changes after `make up-dev`. The checkout can
+have uncommitted changes, so the recorded commit may describe only part of the
+source the app was running.
+With backups enabled, `make rm-dev CONFIRM=rm-dev` removes the development
+repository and preserves `deploy/.env.dev`. Keep that file with any dev
+repository you save for recovery.
 
 The configured backup worker periodically creates a backup and runs the same
 restore test as `backup-test-prod` after each successful backup. It records

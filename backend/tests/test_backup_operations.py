@@ -329,6 +329,51 @@ def test_active_make_targets_dispatch_through_selected_backup_container() -> Non
         assert "backup snapshots" in snapshots
 
 
+@pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
+def test_development_backup_uses_shared_worker_and_separate_store(
+    profile: str, tmp_path: Path
+) -> None:
+    env_file = tmp_path / ".env.dev"
+    env_file.write_text("DEV_COMPOSE_PROFILES=--profile backup\nBACKUP_PASSWORD=test-only\n")
+    result = _make(
+        f"SCAFFOLD_PROFILE={profile}",
+        "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
+        "PROJECT_NAME=dev-scaffold",
+        f"DEV_ENV_FILE={env_file}",
+        "backup-dev",
+        "snapshots-dev",
+    ).stdout
+    assert "COMPOSE_PROJECT_NAME=dev-scaffold-dev" in result
+    assert "profiles/immutable-backup/development.compose.yml" in result
+    assert f' --env-file "{env_file}"' in result
+    assert "BACKUP_PASSWORD=test-only" not in result
+    assert "profiles/immutable-backup/publication.compose.yml" not in result
+    assert ".build-backup-image-dev" in result
+    assert "backup-storage-ready-dev" in result
+    assert "backup-database-ready-dev" in result
+    assert "backup once" in result
+    assert "backup snapshots" in result
+    assert "COMPOSE_PROJECT_NAME=dev-scaffold-prod" not in result
+
+
+def test_setup_builds_and_up_dev_checks_the_configured_backup_image(tmp_path: Path) -> None:
+    common = ("SCAFFOLD_PROFILE=server-rendered-django", "SCAFFOLD_BACKUP_PROFILE=immutable-backup")
+    env_file = tmp_path / ".env.dev"
+    env_file.write_text("DEV_COMPOSE_PROFILES=--profile backup\nBACKUP_PASSWORD=test-only\n")
+    enabled = _make(*common, f"DEV_ENV_FILE={env_file}", "up-dev").stdout
+    disabled = _make(*common, f"DEV_ENV_FILE={env_file}", "DEV_COMPOSE_PROFILES=", "up-dev").stdout
+    setup = _make(*common, f"DEV_ENV_FILE={env_file}", "setup").stdout
+    assert "profiles/immutable-backup/development.compose.yml" in enabled
+    assert "docker image inspect" in enabled
+    assert "Run make setup" in enabled
+    assert "docker build -f profiles/immutable-backup/Dockerfile" not in enabled
+    assert "docker build -f profiles/immutable-backup/Dockerfile" in setup
+    assert "-backup:dev" in setup
+    assert "--profile backup" in enabled
+    assert "profiles/immutable-backup/development.compose.yml" not in disabled
+    assert f' --env-file "{env_file}"' in disabled
+
+
 @pytest.mark.parametrize("dependency", ["ready", "db", "init"])
 def test_up_prod_backup_leaves_other_services_alone(
     dependency: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

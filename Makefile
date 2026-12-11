@@ -20,6 +20,8 @@ SCAFFOLD_BACKUP_PROFILE ?= immutable-backup
 CI_BACKUP_PROFILES ?= immutable-backup
 PROD_ENV_FILE ?= deploy/.env.prod
 -include $(PROD_ENV_FILE)
+DEV_ENV_FILE ?= deploy/.env.dev
+-include $(DEV_ENV_FILE)
 DEPLOYMENT_STATE_DIR ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/dev-scaffold
 COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) \
 	$(if $(HOST_INGRESS_PORT),HOST_INGRESS_PORT="$(HOST_INGRESS_PORT)") \
@@ -77,9 +79,11 @@ PRECOMMIT_CONFIG := .pre-commit-config.yaml
 GIT_COMMON_DIR ?= $(shell git rev-parse --path-format=absolute --git-common-dir)
 HOST_UID ?= $(shell id -u)
 HOST_GID ?= $(shell id -g)
+DEV_COMPOSE_FILES = -f $(DEV_COMPOSE_FILE)
 COMPOSE_DEV = COMPOSE_PROJECT_NAME=$(DEV_COMPOSE_PROJECT) APP_HOST=$(APP_HOST) DEV_HTTP_PORT=$(DEV_HTTP_PORT) \
 	GIT_COMMON_DIR="$(GIT_COMMON_DIR)" HOST_UID=$(HOST_UID) HOST_GID=$(HOST_GID) \
-	docker compose --project-directory $(COMPOSE_PROJECT_DIR) -f $(DEV_COMPOSE_FILE)
+	docker compose --project-directory $(COMPOSE_PROJECT_DIR) \
+	$(DEV_COMPOSE_FILES)$(if $(DEV_COMPOSE_PROFILES), $(DEV_COMPOSE_PROFILES))$(if $(wildcard $(DEV_ENV_FILE)), --env-file "$(DEV_ENV_FILE)")
 DEV_RUN_BACKEND_MAKE = $(COMPOSE_DEV) run --rm --workdir /workspace/backend --env REPO_DIR=/workspace $(1) \
 	$(APPLICATION_SERVICE) make --no-print-directory -f /workspace/Makefile SCAFFOLD_PROFILE=$(SCAFFOLD_PROFILE)
 DJANGO_DEV_MANAGE = $(COMPOSE_DEV) run --rm$(if $(1), $(1)) --workdir $(CONTAINER_PYTHON_PROJECT_DIR) \
@@ -384,6 +388,7 @@ restart restart-dev restart-prod:
 
 .PHONY: up-dev down-dev logs-dev ps-dev up-prod down-prod logs-prod
 up-dev: ## Build and start development services
+	@$(DEV_RUNTIME_IMAGES)
 	$(COMPOSE_DEV) up -d --build
 
 down-dev: ## Stop development services and orphans while preserving volumes
@@ -400,7 +405,7 @@ down-prod: ## Stop production services while preserving volumes
 rm-dev: CHECKED_ENV = DEV
 rm-dev: COMPOSE = $(COMPOSE_DEV)
 rm-dev: RM_PRECHECK = test "$(CONFIRM)" = rm-dev || { echo 'Run make rm-dev CONFIRM=rm-dev to remove development data and dependency caches.' >&2; exit 1; };
-rm-dev: ## Remove development services, volumes, and dependency caches; requires CONFIRM=rm-dev
+rm-dev: ## Remove development data, backups, and dependency caches; requires CONFIRM=rm-dev
 
 rm-prod rm-ephemeral: RM_STATE_WRAPPER = python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --environment "$(@:rm-%=%)" --remove env
 rm-prod: CHECKED_ENV = PROD
