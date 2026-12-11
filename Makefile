@@ -428,7 +428,6 @@ rm-dev rm-prod rm-ephemeral:
 	@$(MAKE) check-project CHECKED_ENV="$(CHECKED_ENV)"
 	@$(RM_PRECHECK) $(RM_STATE_WRAPPER) $(COMPOSE) --profile '*' down -v --remove-orphans
 	@$(RM_DEPENDENCY_CACHE)
-	@$(RM_BACKUP_STORE)
 
 logs-prod: ## Follow recent production logs
 

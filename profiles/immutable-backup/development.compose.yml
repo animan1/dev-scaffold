@@ -2,9 +2,6 @@ services:
   backup-init:
     tmpfs:
       - /var/lib/postgresql/data
-    volumes: !override
-      - "${BACKUP_LOCAL_PATH:?Run make prepare-dev}:/backups"
-      - "${DEV_BACKUP_STATUS_PATH:?Run make prepare-dev}:/backup-status"
   backup:
     environment:
       BACKUP_DATABASE_BACKEND: postgresql
@@ -19,5 +16,5 @@ services:
     tmpfs:
       - /var/lib/postgresql/data
     volumes: !override
-      - "${BACKUP_LOCAL_PATH:?Run make prepare-dev}:/backups"
-      - "${DEV_BACKUP_STATUS_PATH:?Run make prepare-dev}:/backup-status"
+      - "backup_working:/backups"
+      - "backup_status:/backup-status"

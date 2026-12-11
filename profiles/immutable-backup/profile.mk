@@ -160,13 +160,12 @@ backup-image-versions: build-backup-image ## Print the exact tools installed in 
 
 backup-database-ready-prod backup-storage-ready-prod backup-prod snapshots-prod backup-test-prod inspect-backup-prod: BACKUP_COMPOSE = $(COMPOSE_PROD)
 
-DEV_BACKUP_REPOSITORY := $(abspath .local/backups-dev)
 DEV_BACKUPS ?= 0
 ifeq ($(DEV_BACKUPS),1)
-DEV_COMPOSE_ENV = BACKUP_LOCAL_PATH="$(DEV_BACKUP_REPOSITORY)" BACKUP_PUBLICATION_PATH="$(DEV_BACKUP_REPOSITORY)" \
-	DEV_BACKUP_STATUS_PATH="$(abspath .local/backups-dev-status)" BACKUP_STATUS_DIR=/backup-status \
+# The dev overlay removes the publication mount after Compose interpolates it.
+DEV_COMPOSE_ENV = BACKUP_LOCAL_PATH= BACKUP_PUBLICATION_PATH=/dev/null BACKUP_STATUS_DIR=/backup-status \
 	RELEASE_BACKUP_IMAGE="$(RELEASE_BACKUP_IMAGE)" \
-	BACKUP_PUBLICATION_REPOSITORY= BACKUP_HOST="$(DEV_COMPOSE_PROJECT)" BACKUP_RUNTIME_UID=$(HOST_UID) BACKUP_RUNTIME_GID=$(HOST_GID)
+	BACKUP_PUBLICATION_REPOSITORY= BACKUP_HOST="$(DEV_COMPOSE_PROJECT)" BACKUP_RUNTIME_UID=10001 BACKUP_RUNTIME_GID=10001
 DEV_COMPOSE_OPTIONS = -f $(BACKUP_COMPOSE_FILE) -f profiles/immutable-backup/development.compose.yml
 up-dev: prepare-dev build-backup-image
 endif
@@ -175,19 +174,16 @@ backup-dev: BACKUP_RELEASE_TAGS = -e BACKUP_RELEASE_REVISION="$(shell git rev-pa
 backup-dev: BACKUP_BUILD_BEFORE_CAPTURE = $(BACKUP_BUILD)
 backup-dev: ## Back up the running development database
 snapshots-dev: ## List snapshots in the development backup repository
-rm-dev: RM_BACKUP_STORE = if [ ! -L .local ]; then rm -rf -- .local/backups-dev .local/backups-dev-status .local/recovery-dev.env; fi
 
 .PHONY: prepare-dev
-prepare-dev: ## Prepare development backup storage using the configured credentials
+prepare-dev: ## Validate the configured development backup inputs
 	@$(MAKE) check-project CHECKED_ENV=DEV
 	@test "$(DEV_BACKUPS)" = 1 || \
 		{ echo 'Set DEV_BACKUPS=1 in $(DEV_ENV_FILE) to enable development backups.' >&2; exit 1; }
-	@test ! -L .local && test ! -L "$(DEV_ENV_FILE)" && test ! -L "$(DEV_BACKUP_REPOSITORY)" \
-		&& test ! -L .local/backups-dev-status && test -f "$(DEV_ENV_FILE)" || \
+	@test ! -L "$(DEV_ENV_FILE)" && test -f "$(DEV_ENV_FILE)" || \
 		{ echo 'Configure development backups in $(DEV_ENV_FILE) before running make prepare-dev.' >&2; exit 1; }
 	@$(COMPOSE_DEV) config --services | grep -Fxq "$(BACKUP_DATABASE_SERVICE)" || \
 		{ echo 'Development backups require the development Compose PostgreSQL service.' >&2; exit 1; }
-	@mkdir -p -m 700 "$(DEV_BACKUP_REPOSITORY)" .local/backups-dev-status
 
 .PHONY: .force-backup-ready
 .force-backup-ready:
