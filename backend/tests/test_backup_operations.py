@@ -329,6 +329,25 @@ def test_active_make_targets_dispatch_through_selected_backup_container() -> Non
         assert "backup snapshots" in snapshots
 
 
+@pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
+def test_development_backup_uses_shared_worker_and_separate_store(profile: str) -> None:
+    result = _make(
+        f"SCAFFOLD_PROFILE={profile}",
+        "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
+        "PROJECT_NAME=dev-scaffold",
+        "backup-dev",
+        "snapshots-dev",
+    ).stdout
+    assert "COMPOSE_PROJECT_NAME=dev-scaffold-dev" in result
+    assert "profiles/immutable-backup/development.compose.yml" in result
+    assert ' --env-file ".local/backup-dev.env"' in result
+    assert "BACKUP_PUBLICATION_REPOSITORY= " in result
+    assert "backup-storage-ready-dev" in result
+    assert "capture_database_backup.py" in result
+    assert "backup snapshots" in result
+    assert "COMPOSE_PROJECT_NAME=dev-scaffold-prod" not in result
+
+
 @pytest.mark.parametrize("dependency", ["ready", "db", "init"])
 def test_up_prod_backup_leaves_other_services_alone(
     dependency: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

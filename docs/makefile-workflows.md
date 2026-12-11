@@ -182,6 +182,18 @@ make backup-prod
 make snapshots-prod
 ```
 
+On a development checkout with the application running:
+
+```sh
+make prepare-dev
+make backup-dev
+make snapshots-dev
+```
+
+Development uses its own working repository under `.local/backups-dev`.
+The backup records the checkout revision even when it has uncommitted changes.
+`make rm-dev CONFIRM=rm-dev` removes the repository and its private configuration.
+
 The configured backup worker periodically creates a backup and runs the same
 restore test as `backup-test-prod` after each successful backup. It records
 restore-test freshness for `monitor-check-prod`; monitoring does not perform the

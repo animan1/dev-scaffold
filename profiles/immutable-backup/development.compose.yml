@@ -1,0 +1,19 @@
+services:
+  backup-init:
+    tmpfs:
+      - /var/lib/postgresql/data
+    volumes: !override
+      - "${BACKUP_LOCAL_PATH:?Run make prepare-dev}:/backups"
+      - "${DEV_BACKUP_STATUS_PATH:?Run make prepare-dev}:/backup-status"
+  backup:
+    depends_on: !reset {}
+    environment:
+      RESTIC_PASSWORD: "${DEV_BACKUP_PASSWORD:?Run make prepare-dev}"
+      RESTIC_REPOSITORY: /backups
+      BACKUP_STATUS_DIR: /backup-status
+      XDG_CACHE_HOME: /tmp
+    tmpfs:
+      - /var/lib/postgresql/data
+    volumes: !override
+      - "${BACKUP_LOCAL_PATH:?Run make prepare-dev}:/backups"
+      - "${DEV_BACKUP_STATUS_PATH:?Run make prepare-dev}:/backup-status"

@@ -400,7 +400,7 @@ down-prod: ## Stop production services while preserving volumes
 rm-dev: CHECKED_ENV = DEV
 rm-dev: COMPOSE = $(COMPOSE_DEV)
 rm-dev: RM_PRECHECK = test "$(CONFIRM)" = rm-dev || { echo 'Run make rm-dev CONFIRM=rm-dev to remove development data and dependency caches.' >&2; exit 1; };
-rm-dev: ## Remove development services, volumes, and dependency caches; requires CONFIRM=rm-dev
+rm-dev: ## Remove development data, backups, and dependency caches; requires CONFIRM=rm-dev
 
 rm-prod rm-ephemeral: RM_STATE_WRAPPER = python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --environment "$(@:rm-%=%)" --remove env
 rm-prod: CHECKED_ENV = PROD
@@ -425,6 +425,7 @@ rm-dev rm-prod rm-ephemeral:
 	@$(MAKE) check-project CHECKED_ENV="$(CHECKED_ENV)"
 	@$(RM_PRECHECK) $(RM_STATE_WRAPPER) $(COMPOSE) --profile '*' down -v --remove-orphans
 	@$(RM_DEPENDENCY_CACHE)
+	@$(RM_BACKUP_STORE)
 
 logs-prod: ## Follow recent production logs
 
@@ -599,7 +600,7 @@ prepare-prod: ## Prepare and validate private production inputs without starting
 		fi; \
 		if [ "$(SCAFFOLD_BACKUP_PROFILE)" != "none" ]; then \
 			PREPARE_INTERACTIVE=$$prepare_interactive PROD_ENV_FILE="$(PROD_ENV_FILE)" \
-			python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --backup-path || exit 1; \
+			"$(MAKE_COMMAND)" --no-print-directory -f "$(SCAFFOLD_ROOT)Makefile" .prepare-backup || exit 1; \
 		fi; \
 		$(COMPOSE_PROD_WITHOUT_MANIFEST) config --format json 2>/dev/null | \
 		PREPARE_INTERACTIVE=$$prepare_interactive PROD_ENV_FILE="$(PROD_ENV_FILE)" HOST_INGRESS="$(HOST_INGRESS)" HOST_INGRESS_HOST="$(PREPARE_PUBLIC_HOST)" \

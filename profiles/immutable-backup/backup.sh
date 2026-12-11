@@ -172,6 +172,12 @@ backup_once() (
     # Older workers that select only BACKUP_TAG cannot prune a rollback snapshot.
     snapshot_tags=(--tag "${ROLLBACK_SCOPE}" --tag "${rollback_tag}")
   fi
+  if [[ -n "${BACKUP_RELEASE_REVISION:-}${BACKUP_RELEASE_IDENTITY:-}" ]]; then
+    [[ "${BACKUP_RELEASE_REVISION:-}" =~ ^[0-9a-f]{40}$ ]] || return 1
+    [[ "${BACKUP_RELEASE_IDENTITY:-}" =~ ^[0-9a-f]{64}$ ]] || return 1
+    snapshot_tags+=(--tag "release-revision:${BACKUP_RELEASE_REVISION}"
+                    --tag "release-identity:${BACKUP_RELEASE_IDENTITY}")
+  fi
   snapshot_id="$(
     backup_stream \
       | restic backup \
