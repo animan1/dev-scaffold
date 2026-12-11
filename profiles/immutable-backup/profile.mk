@@ -163,7 +163,9 @@ backup-database-ready-prod backup-storage-ready-prod backup-prod snapshots-prod 
 
 ifneq ($(filter backup,$(DEV_COMPOSE_PROFILES)),)
 DEV_COMPOSE_FILES += -f $(BACKUP_COMPOSE_FILE) -f profiles/immutable-backup/development.compose.yml
-up-dev: prepare-dev .build-backup-image-dev
+setup: .build-backup-image-dev
+DEV_RUNTIME_IMAGES = docker image inspect local/$(DEV_COMPOSE_PROJECT)-backup:dev >/dev/null 2>&1 || \
+	{ echo 'Development backup image missing. Run make setup before make up-dev.' >&2; exit 1; }
 endif
 .PHONY: .build-backup-image-dev
 .build-backup-image-dev: RELEASE_BACKUP_IMAGE = local/$(DEV_COMPOSE_PROJECT)-backup:dev

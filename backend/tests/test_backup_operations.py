@@ -356,15 +356,19 @@ def test_development_backup_uses_shared_worker_and_separate_store(
     assert "COMPOSE_PROJECT_NAME=dev-scaffold-prod" not in result
 
 
-def test_up_dev_uses_backup_compose_configuration_when_enabled(tmp_path: Path) -> None:
+def test_setup_builds_and_up_dev_checks_the_configured_backup_image(tmp_path: Path) -> None:
     common = ("SCAFFOLD_PROFILE=server-rendered-django", "SCAFFOLD_BACKUP_PROFILE=immutable-backup")
     env_file = tmp_path / ".env.dev"
     env_file.write_text("DEV_COMPOSE_PROFILES=--profile backup\nBACKUP_PASSWORD=test-only\n")
     enabled = _make(*common, f"DEV_ENV_FILE={env_file}", "up-dev").stdout
     disabled = _make(*common, f"DEV_ENV_FILE={env_file}", "DEV_COMPOSE_PROFILES=", "up-dev").stdout
+    setup = _make(*common, f"DEV_ENV_FILE={env_file}", "setup").stdout
     assert "profiles/immutable-backup/development.compose.yml" in enabled
-    assert "docker build -f profiles/immutable-backup/Dockerfile" in enabled
-    assert "-backup:dev" in enabled
+    assert "docker image inspect" in enabled
+    assert "Run make setup" in enabled
+    assert "docker build -f profiles/immutable-backup/Dockerfile" not in enabled
+    assert "docker build -f profiles/immutable-backup/Dockerfile" in setup
+    assert "-backup:dev" in setup
     assert "--profile backup" in enabled
     assert "profiles/immutable-backup/development.compose.yml" not in disabled
     assert f' --env-file "{env_file}"' in disabled
