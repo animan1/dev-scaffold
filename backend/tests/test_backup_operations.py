@@ -110,9 +110,11 @@ def test_backup_script_has_valid_bash_syntax() -> None:
 
 def test_backup_is_custom_format_and_validated_before_success() -> None:
     backup = _operation("backup_once()", "verify_restore()")
+    stream = _operation("backup_stream()", "backup_once()")
 
-    assert "pg_dump" in backup
-    assert "--format custom" in backup
+    assert "backup_stream" in backup
+    assert "pg_dump" in stream
+    assert "--format custom" in stream
     assert backup.index("restic check") < backup.index("record_latest_snapshot")
     assert (
         backup.index("--prune")

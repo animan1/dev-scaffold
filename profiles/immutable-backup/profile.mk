@@ -46,8 +46,9 @@ BACKUP_COMPOSE_CONTRACT = COMPOSE_PROJECT_NAME=$(BACKUP_COMPOSE_CONTRACT_PROJECT
 	$(BACKUP_COMPOSE_CONTRACT_FILES) --env-file $(BACKUP_COMPOSE_CONTRACT_ENV_FILE) \
 	--profile monitoring
 
-BACKUP_RUN_PROD = $(COMPOSE_PROD) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) \
+BACKUP_RUN = $(1) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) \
 	$(if $(BACKUP_ROLLBACK_TAG),-e BACKUP_ROLLBACK_TAG -e BACKUP_PREVIOUS_ROLLBACK_TAG )$(BACKUP_SERVICE)
+BACKUP_RUN_PROD = $(call BACKUP_RUN,$(COMPOSE_PROD))
 BACKUP_EXERCISE_COMPOSE = COMPOSE_PROJECT_NAME=$(BACKUP_EXERCISE_PROJECT) \
 	RELEASE_BACKUP_IMAGE=$(RELEASE_BACKUP_IMAGE) BACKUP_LOCAL_PATH=$(BACKUP_EXERCISE_ROOT)/repository \
 	BACKUP_PUBLICATION_PATH=$(BACKUP_EXERCISE_ROOT)/publication \
@@ -154,19 +155,21 @@ backup-image-versions: build-backup-image ## Print the exact tools installed in 
 	docker run --rm --entrypoint sh $(RELEASE_BACKUP_IMAGE) -c \
 		'pg_dump --version; restic version; rclone version'
 
+backup-database-ready-prod backup-storage-ready-prod backup-prod snapshots-prod: BACKUP_COMPOSE = $(COMPOSE_PROD)
+
 .PHONY: backup-database-ready-prod
 backup-database-ready-prod:
-	$(COMPOSE_PROD) up -d --wait$(if $(RELEASE_START_FLAGS), --no-build $(RELEASE_START_FLAGS)) $(BACKUP_DATABASE_SERVICE)
+	$(BACKUP_COMPOSE) up -d --wait$(if $(RELEASE_START_FLAGS), --no-build $(RELEASE_START_FLAGS)) $(BACKUP_DATABASE_SERVICE)
 
 .PHONY: backup-storage-ready-prod
-backup-storage-ready-prod: prepare-prod
-	$(COMPOSE_PROD) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) backup-init
+backup-storage-ready-prod: backup-storage-ready-%: prepare-%
+	$(BACKUP_COMPOSE) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) backup-init
 
 .PHONY: backup-prod
-backup-prod: prepare-prod ## Create, retain, prune, and integrity-check an encrypted database backup
-	$(MAKE) -o prepare-prod backup-storage-ready-prod
-	$(MAKE) backup-database-ready-prod
-	$(BACKUP_RUN_PROD) once
+backup-prod: backup-%: prepare-% ## Create, retain, prune, and integrity-check an encrypted database backup
+	$(MAKE) -o prepare-$* backup-storage-ready-$*
+	$(MAKE) backup-database-ready-$*
+	$(call BACKUP_RUN,$(BACKUP_COMPOSE)) once
 
 .PHONY: backup-test-prod
 backup-test-prod: ## Restore the latest backup into an isolated temporary database
@@ -182,10 +185,10 @@ inspect-backup-prod: ## Refresh backup freshness from the existing repository
 	$(BACKUP_RUN_PROD) inspect
 
 .PHONY: snapshots-prod
-snapshots-prod: ## List restorable database snapshots without creating a repository
+snapshots-prod: snapshots-%: ## List restorable database snapshots without creating a repository
 	$(BACKUP_BUILD)
-	$(MAKE) backup-storage-ready-prod
-	$(BACKUP_RUN_PROD) snapshots
+	$(MAKE) backup-storage-ready-$*
+	$(call BACKUP_RUN,$(BACKUP_COMPOSE)) snapshots
 
 .PHONY: up-prod-backup down-prod-backup
 up-prod-backup: ## Start only the backup worker using the recorded release
