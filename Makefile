@@ -79,10 +79,11 @@ PRECOMMIT_CONFIG := .pre-commit-config.yaml
 GIT_COMMON_DIR ?= $(shell git rev-parse --path-format=absolute --git-common-dir)
 HOST_UID ?= $(shell id -u)
 HOST_GID ?= $(shell id -g)
+DEV_COMPOSE_FILES = -f $(DEV_COMPOSE_FILE)
 COMPOSE_DEV = COMPOSE_PROJECT_NAME=$(DEV_COMPOSE_PROJECT) APP_HOST=$(APP_HOST) DEV_HTTP_PORT=$(DEV_HTTP_PORT) \
 	GIT_COMMON_DIR="$(GIT_COMMON_DIR)" HOST_UID=$(HOST_UID) HOST_GID=$(HOST_GID) \
-	$(if $(DEV_COMPOSE_ENV),$(DEV_COMPOSE_ENV) )docker compose --project-directory $(COMPOSE_PROJECT_DIR) \
-	-f $(DEV_COMPOSE_FILE)$(if $(DEV_COMPOSE_OPTIONS), $(DEV_COMPOSE_OPTIONS))$(if $(wildcard $(DEV_ENV_FILE)), --env-file "$(DEV_ENV_FILE)")
+	docker compose --project-directory $(COMPOSE_PROJECT_DIR) \
+	$(DEV_COMPOSE_FILES)$(if $(DEV_COMPOSE_PROFILES), $(DEV_COMPOSE_PROFILES))$(if $(wildcard $(DEV_ENV_FILE)), --env-file "$(DEV_ENV_FILE)")
 DEV_RUN_BACKEND_MAKE = $(COMPOSE_DEV) run --rm --workdir /workspace/backend --env REPO_DIR=/workspace $(1) \
 	$(APPLICATION_SERVICE) make --no-print-directory -f /workspace/Makefile SCAFFOLD_PROFILE=$(SCAFFOLD_PROFILE)
 DJANGO_DEV_MANAGE = $(COMPOSE_DEV) run --rm$(if $(1), $(1)) --workdir $(CONTAINER_PYTHON_PROJECT_DIR) \

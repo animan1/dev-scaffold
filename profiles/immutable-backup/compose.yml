@@ -1,13 +1,13 @@
 services:
   backup-init:
-    image: "${RELEASE_BACKUP_IMAGE:?Set RELEASE_BACKUP_IMAGE for this release}"
+    image: "${RELEASE_BACKUP_IMAGE:-local/${COMPOSE_PROJECT_NAME}-backup:dev}"
     entrypoint: ["sh", "-c"]
     command:
       - >-
         if [ -z "${BACKUP_LOCAL_PATH:-}" ]; then
-        install -d -o ${BACKUP_RUNTIME_UID:-10001} -g ${BACKUP_RUNTIME_GID:?Run make prepare-prod to select the tenant backup group}
+        install -d -o ${BACKUP_RUNTIME_UID:-10001} -g ${BACKUP_RUNTIME_GID:-10001}
         -m 2770 /backups; fi;
-        install -d -o ${BACKUP_RUNTIME_UID:-10001} -g ${BACKUP_RUNTIME_GID:?Run make prepare-prod to select the tenant backup group}
+        install -d -o ${BACKUP_RUNTIME_UID:-10001} -g ${BACKUP_RUNTIME_GID:-10001}
         ${BACKUP_STATUS_DIR:-/backup-status}
     user: "0:0"
     volumes:
@@ -15,7 +15,7 @@ services:
       - "backup_status:${BACKUP_STATUS_DIR:-/backup-status}"
 
   backup:
-    image: "${RELEASE_BACKUP_IMAGE:?Set RELEASE_BACKUP_IMAGE for this release}"
+    image: "${RELEASE_BACKUP_IMAGE:-local/${COMPOSE_PROJECT_NAME}-backup:dev}"
     command: ["watch"]
     depends_on:
       db:
@@ -41,10 +41,9 @@ services:
       RESTIC_PASSWORD: "${BACKUP_PASSWORD:-}"
       RESTIC_REPOSITORY: "${BACKUP_REPOSITORY:-/backups}"
     restart: unless-stopped
-    user: "${BACKUP_RUNTIME_UID:-10001}:${BACKUP_RUNTIME_GID:?Run make prepare-prod to select the tenant backup group}"
+    user: "${BACKUP_RUNTIME_UID:-10001}:${BACKUP_RUNTIME_GID:-10001}"
     volumes:
       - "${BACKUP_LOCAL_PATH:-backup_working}:/backups"
-      - "${BACKUP_PUBLICATION_PATH:?Run make prepare-prod to select the publication directory}:/publication"
       - "backup_status:${BACKUP_STATUS_DIR:-/backup-status}"
 
   monitor:

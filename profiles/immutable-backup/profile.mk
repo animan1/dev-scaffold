@@ -9,6 +9,7 @@ RELEASE_BACKUP_IMAGE ?= local/$(PROJECT_NAME)-backup:$(shell git -C $(SCAFFOLD_R
 BACKUP_DOCKERFILE := profiles/immutable-backup/Dockerfile
 DEPENDENCY_IMAGE_FILES += $(BACKUP_DOCKERFILE) profiles/immutable-backup/profile.mk
 BACKUP_COMPOSE_FILE := profiles/immutable-backup/compose.yml
+BACKUP_PUBLICATION_FILES = -f $(BACKUP_COMPOSE_FILE) -f profiles/immutable-backup/publication.compose.yml
 BACKUP_EXERCISE_COMPOSE_FILE := profiles/immutable-backup/exercise.compose.yml
 BACKUP_EXERCISE_ROOT ?= $(CURDIR)/.tmp/immutable-backup-exercise
 BACKUP_EXERCISE_PROJECT ?= $(PROJECT_NAME)-backup-exercise
@@ -22,14 +23,14 @@ BACKUP_SNAPSHOT ?= latest
 BACKUP_RESTORE_CONFIRM_VALUE := restore-production-database
 BACKUP_BUILD ?= $(MAKE) build-backup-image
 
-PROD_COMPOSE_FILES += -f $(BACKUP_COMPOSE_FILE)
+PROD_COMPOSE_FILES += $(BACKUP_PUBLICATION_FILES)
 ifeq ($(SCAFFOLD_PROFILE),react-vite)
-EPHEMERAL_COMPOSE_FILES += -f $(BACKUP_COMPOSE_FILE)
-BACKUP_COMPOSE_CONTRACT_FILES = -f deploy/docker-compose.prod.yml -f $(BACKUP_COMPOSE_FILE)
+EPHEMERAL_COMPOSE_FILES += $(BACKUP_PUBLICATION_FILES)
+BACKUP_COMPOSE_CONTRACT_FILES = -f deploy/docker-compose.prod.yml $(BACKUP_PUBLICATION_FILES)
 BACKUP_COMPOSE_CONTRACT_PROJECT_DIRECTORY =
 BACKUP_WRITER_SERVICES ?= backend monitor backup
 else ifeq ($(SCAFFOLD_PROFILE),server-rendered-django)
-BACKUP_COMPOSE_CONTRACT_FILES = -f $(RELEASE_COMPOSE_FILE) -f $(BACKUP_COMPOSE_FILE)
+BACKUP_COMPOSE_CONTRACT_FILES = -f $(RELEASE_COMPOSE_FILE) $(BACKUP_PUBLICATION_FILES)
 BACKUP_COMPOSE_CONTRACT_PROJECT_DIRECTORY = --project-directory .
 BACKUP_WRITER_SERVICES ?= app monitor backup
 else
@@ -58,7 +59,7 @@ BACKUP_EXERCISE_COMPOSE = COMPOSE_PROJECT_NAME=$(BACKUP_EXERCISE_PROJECT) \
 	BACKUP_POSTGRES_IMAGE=$(BACKUP_POSTGRES_IMAGE) BACKUP_REPOSITORY=/backups \
 	BACKUP_PASSWORD=exercise-only POSTGRES_DB=backup_exercise \
 	POSTGRES_USER=backup_exercise POSTGRES_PASSWORD=exercise-only \
-	docker compose --project-directory . -f $(BACKUP_COMPOSE_FILE) \
+	docker compose --project-directory . $(BACKUP_PUBLICATION_FILES) \
 	-f $(BACKUP_EXERCISE_COMPOSE_FILE)
 BACKUP_EXERCISE_RUN = $(BACKUP_EXERCISE_COMPOSE) run --rm --no-deps $(BACKUP_SERVICE)
 
@@ -160,26 +161,24 @@ backup-image-versions: build-backup-image ## Print the exact tools installed in 
 
 backup-database-ready-prod backup-storage-ready-prod backup-prod snapshots-prod backup-test-prod inspect-backup-prod: BACKUP_COMPOSE = $(COMPOSE_PROD)
 
-DEV_BACKUPS ?= 0
-ifeq ($(DEV_BACKUPS),1)
-# The dev overlay removes the publication mount after Compose interpolates it.
-DEV_COMPOSE_ENV = BACKUP_LOCAL_PATH= BACKUP_PUBLICATION_PATH=/dev/null BACKUP_STATUS_DIR=/backup-status \
-	RELEASE_BACKUP_IMAGE="$(RELEASE_BACKUP_IMAGE)" \
-	BACKUP_PUBLICATION_REPOSITORY= BACKUP_HOST="$(DEV_COMPOSE_PROJECT)" BACKUP_RUNTIME_UID=10001 BACKUP_RUNTIME_GID=10001
-DEV_COMPOSE_OPTIONS = -f $(BACKUP_COMPOSE_FILE) -f profiles/immutable-backup/development.compose.yml
-up-dev: prepare-dev build-backup-image
+ifneq ($(filter backup,$(DEV_COMPOSE_PROFILES)),)
+DEV_COMPOSE_FILES += -f $(BACKUP_COMPOSE_FILE) -f profiles/immutable-backup/development.compose.yml
+up-dev: prepare-dev .build-backup-image-dev
 endif
+.PHONY: .build-backup-image-dev
+.build-backup-image-dev: RELEASE_BACKUP_IMAGE = local/$(DEV_COMPOSE_PROJECT)-backup:dev
+.build-backup-image-dev: build-backup-image
 backup-database-ready-dev backup-storage-ready-dev backup-dev snapshots-dev: BACKUP_COMPOSE = $(COMPOSE_DEV)
+snapshots-dev: BACKUP_BUILD = $(MAKE) .build-backup-image-dev
 backup-dev: BACKUP_RELEASE_TAGS = -e BACKUP_RELEASE_REVISION="$(shell git rev-parse HEAD)" -e BACKUP_BACKEND_IMAGE="$$image"
-backup-dev: BACKUP_BUILD_BEFORE_CAPTURE = $(BACKUP_BUILD)
 backup-dev: ## Back up the running development database
 snapshots-dev: ## List snapshots in the development backup repository
 
 .PHONY: prepare-dev
 prepare-dev: ## Validate the configured development backup inputs
 	@$(MAKE) check-project CHECKED_ENV=DEV
-	@test "$(DEV_BACKUPS)" = 1 || \
-		{ echo 'Set DEV_BACKUPS=1 in $(DEV_ENV_FILE) to enable development backups.' >&2; exit 1; }
+	@test -n "$(filter backup,$(DEV_COMPOSE_PROFILES))" || \
+		{ echo 'Set DEV_COMPOSE_PROFILES=--profile backup in $(DEV_ENV_FILE) to enable development backups.' >&2; exit 1; }
 	@test ! -L "$(DEV_ENV_FILE)" && test -f "$(DEV_ENV_FILE)" || \
 		{ echo 'Configure development backups in $(DEV_ENV_FILE) before running make prepare-dev.' >&2; exit 1; }
 	@$(COMPOSE_DEV) config --services | grep -Fxq "$(BACKUP_DATABASE_SERVICE)" || \
@@ -196,7 +195,6 @@ backup-storage-ready-%: prepare-% .force-backup-ready
 
 backup-prod: ## Create, retain, prune, and integrity-check an encrypted database backup
 backup-%: prepare-% .force-backup-ready
-	$(BACKUP_BUILD_BEFORE_CAPTURE)
 	$(MAKE) -o prepare-$* backup-storage-ready-$*
 	$(MAKE) backup-database-ready-$*
 	@set -e; \

@@ -183,9 +183,10 @@ make snapshots-prod
 ```
 
 On a development checkout using its Compose PostgreSQL service, set
-`DEV_BACKUPS=1` and a private `DEV_BACKUP_PASSWORD` in `deploy/.env.dev`.
+`DEV_COMPOSE_PROFILES=--profile backup` and a private `BACKUP_PASSWORD` in `deploy/.env.dev`.
 Use `deploy/.env.dev.example` as the starting template. `make up-dev` starts
 the backup worker alongside the app. SQLite backup is outside this workflow.
+Development ignores `BACKUP_PUBLICATION_PATH`.
 
 ```sh
 make prepare-dev

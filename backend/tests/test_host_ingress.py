@@ -43,6 +43,7 @@ def _production_checkout(tmp_path: Path) -> str:
         "profiles/server-rendered-django/release.compose.yml",
         "profiles/server-rendered-django/standalone.compose.yml",
         "profiles/immutable-backup/compose.yml",
+        "profiles/immutable-backup/publication.compose.yml",
     ):
         destination = tmp_path / name
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -420,6 +421,8 @@ def test_preparation_prompts_for_missing_backup_key_and_preserves_it_on_repeat(
             base,
             "-f",
             "profiles/immutable-backup/compose.yml",
+            "-f",
+            "profiles/immutable-backup/publication.compose.yml",
             "--env-file",
             str(private_env),
             "config",
@@ -510,6 +513,8 @@ def test_preparation_prompts_only_for_publication_directory_and_reuses_selection
             "deploy/docker-compose.prod.yml",
             "-f",
             "profiles/immutable-backup/compose.yml",
+            "-f",
+            "profiles/immutable-backup/publication.compose.yml",
             "--env-file",
             str(private_env),
             "config",
@@ -525,6 +530,8 @@ def test_preparation_prompts_only_for_publication_directory_and_reuses_selection
             "PROD_ENV_FILE": str(private_env),
             "COMPOSE_PROJECT_NAME": "dev-scaffold",
             "RELEASE_BACKUP_IMAGE": f"local/dev-scaffold-backup:{revision}",
+            "BACKUP_DATABASE_BACKEND": "postgresql",
+            "BACKUP_PUBLICATION_REPOSITORY": "/publication",
             "DOCKER_HOST": "unix:///nonexistent",
         },
     )
