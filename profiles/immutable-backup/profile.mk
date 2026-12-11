@@ -162,12 +162,16 @@ backup-database-ready-prod backup-storage-ready-prod backup-prod snapshots-prod 
 
 DEV_BACKUP_ENV := .local/backup-dev.env
 DEV_BACKUP_REPOSITORY := $(abspath .local/backups-dev)
-DEV_BACKUP_COMPOSE = BACKUP_LOCAL_PATH="$(DEV_BACKUP_REPOSITORY)" BACKUP_PUBLICATION_PATH="$(DEV_BACKUP_REPOSITORY)" \
+DEV_BACKUPS ?= $(if $(wildcard $(DEV_BACKUP_ENV)),1,0)
+ifeq ($(DEV_BACKUPS),1)
+DEV_COMPOSE_ENV = BACKUP_LOCAL_PATH="$(DEV_BACKUP_REPOSITORY)" BACKUP_PUBLICATION_PATH="$(DEV_BACKUP_REPOSITORY)" \
 	DEV_BACKUP_STATUS_PATH="$(abspath .local/backups-dev-status)" BACKUP_STATUS_DIR=/backup-status \
 	RELEASE_BACKUP_IMAGE="$(RELEASE_BACKUP_IMAGE)" \
-	BACKUP_PUBLICATION_REPOSITORY= BACKUP_HOST="$(DEV_COMPOSE_PROJECT)" BACKUP_RUNTIME_UID=$(HOST_UID) BACKUP_RUNTIME_GID=$(HOST_GID) \
-	$(COMPOSE_DEV) -f $(BACKUP_COMPOSE_FILE) -f profiles/immutable-backup/development.compose.yml --env-file "$(DEV_BACKUP_ENV)"
-backup-database-ready-dev backup-storage-ready-dev backup-dev snapshots-dev: BACKUP_COMPOSE = $(DEV_BACKUP_COMPOSE)
+	BACKUP_PUBLICATION_REPOSITORY= BACKUP_HOST="$(DEV_COMPOSE_PROJECT)" BACKUP_RUNTIME_UID=$(HOST_UID) BACKUP_RUNTIME_GID=$(HOST_GID)
+DEV_COMPOSE_OPTIONS = -f $(BACKUP_COMPOSE_FILE) -f profiles/immutable-backup/development.compose.yml --env-file "$(DEV_BACKUP_ENV)"
+up-dev: prepare-dev build-backup-image
+endif
+backup-database-ready-dev backup-storage-ready-dev backup-dev snapshots-dev: BACKUP_COMPOSE = $(COMPOSE_DEV)
 backup-dev: BACKUP_RELEASE_TAGS = -e BACKUP_RELEASE_REVISION="$(shell git rev-parse HEAD)" -e BACKUP_BACKEND_IMAGE="$$image"
 backup-dev: BACKUP_BUILD_BEFORE_CAPTURE = $(BACKUP_BUILD)
 backup-dev: ## Back up the running development database
@@ -177,6 +181,8 @@ rm-dev: RM_BACKUP_STORE = if [ ! -L .local ]; then rm -rf -- .local/backups-dev 
 .PHONY: prepare-dev
 prepare-dev: ## Prepare development backup storage using the configured credentials
 	@$(MAKE) check-project CHECKED_ENV=DEV
+	@test "$(DEV_BACKUPS)" = 1 || \
+		{ echo 'Enable development backups by configuring .local/backup-dev.env.' >&2; exit 1; }
 	@test ! -L .local && test ! -L "$(DEV_BACKUP_ENV)" && test ! -L "$(DEV_BACKUP_REPOSITORY)" \
 		&& test ! -L .local/backups-dev-status && test -f "$(DEV_BACKUP_ENV)" || \
 		{ echo 'Configure DEV_BACKUP_PASSWORD in .local/backup-dev.env before running make prepare-dev.' >&2; exit 1; }

@@ -6,7 +6,6 @@ services:
       - "${BACKUP_LOCAL_PATH:?Run make prepare-dev}:/backups"
       - "${DEV_BACKUP_STATUS_PATH:?Run make prepare-dev}:/backup-status"
   backup:
-    depends_on: !reset {}
     environment:
       BACKUP_DATABASE_BACKEND: postgresql
       PGHOST: db

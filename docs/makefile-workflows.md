@@ -182,9 +182,10 @@ make backup-prod
 make snapshots-prod
 ```
 
-On a development checkout with the application running against its Compose
-PostgreSQL service, set `DEV_BACKUP_PASSWORD` in `.local/backup-dev.env` to a
-private development repository password. SQLite backup is outside this workflow.
+On a development checkout using its Compose PostgreSQL service, enable
+backups by setting `DEV_BACKUP_PASSWORD` in `.local/backup-dev.env` to a private
+development repository password. `make up-dev` starts the backup worker
+alongside the app. SQLite backup is outside this workflow.
 
 ```sh
 make prepare-dev
@@ -193,7 +194,7 @@ make snapshots-dev
 ```
 
 Development uses its own working repository under `.local/backups-dev`.
-The backup records the checkout's `HEAD` at capture time because the running
+`make backup-dev` records the checkout's `HEAD` at capture time because the running
 development app reloads source changes after `make up-dev`. The checkout can
 have uncommitted changes, so the recorded commit may describe only part of the
 source the app was running.

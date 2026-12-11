@@ -335,6 +335,7 @@ def test_development_backup_uses_shared_worker_and_separate_store(profile: str) 
         f"SCAFFOLD_PROFILE={profile}",
         "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
         "PROJECT_NAME=dev-scaffold",
+        "DEV_BACKUPS=1",
         "backup-dev",
         "snapshots-dev",
     ).stdout
@@ -347,6 +348,15 @@ def test_development_backup_uses_shared_worker_and_separate_store(profile: str) 
     assert "backup once" in result
     assert "backup snapshots" in result
     assert "COMPOSE_PROJECT_NAME=dev-scaffold-prod" not in result
+
+
+def test_up_dev_uses_backup_compose_configuration_when_enabled() -> None:
+    common = ("SCAFFOLD_PROFILE=server-rendered-django", "SCAFFOLD_BACKUP_PROFILE=immutable-backup")
+    enabled = _make(*common, "DEV_BACKUPS=1", "up-dev").stdout
+    disabled = _make(*common, "DEV_BACKUPS=0", "up-dev").stdout
+    assert "profiles/immutable-backup/development.compose.yml" in enabled
+    assert "docker build -f profiles/immutable-backup/Dockerfile" in enabled
+    assert "profiles/immutable-backup/development.compose.yml" not in disabled
 
 
 @pytest.mark.parametrize("dependency", ["ready", "db", "init"])
