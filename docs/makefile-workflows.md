@@ -180,10 +180,14 @@ to infra; these commands operate on their current host.
 ## 4. Database backup and recovery
 
 On a host with backup storage and credentials configured, choose `prod` or
-`dev` for `<env>`. Development requires its Compose PostgreSQL service. Set
+`dev` for `<env>`. Set
 `DEV_COMPOSE_PROFILES=--profile backup` and a private `BACKUP_PASSWORD` in `deploy/.env.dev`.
 Use `deploy/.env.dev.example` as the starting template, then run `make prepare-dev`
-and `make setup` before `make up-dev`. Development ignores `BACKUP_PUBLICATION_PATH`.
+and `make setup` before `make up-dev`. Enabling backups on React/Vite starts
+PostgreSQL and connects the dev app to it. Run `make migrate` before backing
+up a fresh database. Any existing SQLite file is preserved, and disabling the
+backup profile returns React/Vite to SQLite. Development ignores
+`BACKUP_PUBLICATION_PATH`.
 
 ```sh
 make backup-<env>

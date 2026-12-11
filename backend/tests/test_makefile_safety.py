@@ -102,7 +102,7 @@ def test_react_profile_exposes_django_development_helpers() -> None:
 
 
 def test_down_preserves_development_volumes() -> None:
-    output = _make("--dry-run", "down-dev").stdout
+    output = _make("--dry-run", "down-dev", "DEV_ENV_FILE=").stdout
     assert (
         "docker compose --project-directory deploy -f deploy/docker-compose.dev.yml down" in output
     )
@@ -116,7 +116,7 @@ def test_rm_dev_requires_explicit_confirmation() -> None:
 
 
 def test_confirmed_rm_dev_removes_development_volumes_and_cache() -> None:
-    output = _make("--dry-run", "rm-dev", "CONFIRM=rm-dev").stdout
+    output = _make("--dry-run", "rm-dev", "CONFIRM=rm-dev", "DEV_ENV_FILE=").stdout
     assert (
         "docker compose --project-directory deploy -f deploy/docker-compose.dev.yml --profile '*' down -v"
         in output

@@ -602,9 +602,10 @@ prepare-dev prepare-prod:
 	@$(MAKE) --no-print-directory -f "$(SCAFFOLD_ROOT)Makefile" .$@
 
 .prepare-dev:
-	@set -o pipefail; prepare_interactive=0; \
+	@set -e -o pipefail; prepare_interactive=0; \
 		if [ -t 0 ]; then prepare_interactive=1; fi; \
-		$(COMPOSE_DEV) config --format json | \
+		config="$$( $(COMPOSE_DEV) config --format json )"; \
+		printf '%s\n' "$$config" | \
 		PREPARE_INTERACTIVE=$$prepare_interactive \
 		python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --backup-inputs "$(DEV_ENV_FILE)"
 
