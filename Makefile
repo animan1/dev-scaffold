@@ -588,9 +588,21 @@ up-prod-db: ## Start only the prepared production database and wait for readines
 history-prod: ## List recorded production deployments
 	@python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)"
 
-.PHONY: prepare-prod .prepare-prod
+.PHONY: prepare-dev .prepare-dev prepare-prod .prepare-prod
+prepare-dev: ## Prepare and validate private development inputs without starting services
+	@$(MAKE) check-project CHECKED_ENV=DEV
+	@bash "$(SCAFFOLD_ROOT)deploy/setup-env.sh" "$(DEV_ENV_FILE)" "$(SCAFFOLD_ROOT)deploy/.env.dev.example"
+	@$(MAKE) --no-print-directory -f "$(SCAFFOLD_ROOT)Makefile" .prepare-dev
+
+.prepare-dev:
+	@set -o pipefail; prepare_interactive=0; \
+		if [ -t 0 ]; then prepare_interactive=1; fi; \
+		$(COMPOSE_DEV) config --format json | \
+		PREPARE_INTERACTIVE=$$prepare_interactive \
+		python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --backup-inputs "$(DEV_ENV_FILE)"
+
 prepare-prod: ## Prepare and validate private production inputs without starting services
-	@PROD_ENV_FILE="$(PROD_ENV_FILE)" bash "$(SCAFFOLD_ROOT)deploy/setup-env.sh"
+	@bash "$(SCAFFOLD_ROOT)deploy/setup-env.sh" "$(PROD_ENV_FILE)"
 	@PROD_ENV_FILE="$(PROD_ENV_FILE)" python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" \
 		--tls-mode "$(HOST_INGRESS)" "$(LOCAL_TLS)"
 	@$(MAKE) --no-print-directory -f "$(SCAFFOLD_ROOT)Makefile" .prepare-prod

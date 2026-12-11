@@ -9,7 +9,7 @@
 
 set -euo pipefail
 
-ENV_FILE="${PROD_ENV_FILE:-deploy/.env.prod}"
+ENV_FILE="${1:-${PROD_ENV_FILE:-deploy/.env.prod}}"
 umask 077
 
 mkdir -p "$(dirname "$ENV_FILE")"
@@ -21,7 +21,14 @@ fi
 
 if [ -f "$ENV_FILE" ]; then
   chmod 600 "$ENV_FILE"
-  echo "Existing production configuration preserved"
+  echo "Existing configuration preserved: $ENV_FILE"
+  exit 0
+fi
+
+if [ "$#" -eq 2 ]; then
+  set -o noclobber
+  cat "$2" > "$ENV_FILE"
+  echo "Created private configuration: $ENV_FILE"
   exit 0
 fi
 

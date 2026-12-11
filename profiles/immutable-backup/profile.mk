@@ -165,7 +165,9 @@ ifneq ($(filter backup,$(DEV_COMPOSE_PROFILES)),)
 DEV_COMPOSE_FILES += -f $(BACKUP_COMPOSE_FILE) -f profiles/immutable-backup/development.compose.yml
 setup: .build-backup-image-dev
 DEV_RUNTIME_IMAGES = docker image inspect local/$(DEV_COMPOSE_PROJECT)-backup:dev >/dev/null 2>&1 || \
-	{ echo 'Development backup image missing. Run make setup before make up-dev.' >&2; exit 1; }
+	{ echo 'Development backup image missing. Run make setup before make up-dev.' >&2; exit 1; }; \
+		set -o pipefail; $(COMPOSE_DEV) config --format json | \
+		python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --backup-inputs
 endif
 .PHONY: .build-backup-image-dev
 .build-backup-image-dev: RELEASE_BACKUP_IMAGE = local/$(DEV_COMPOSE_PROJECT)-backup:dev
@@ -176,15 +178,11 @@ backup-dev: BACKUP_RELEASE_TAGS = -e BACKUP_RELEASE_REVISION="$(shell git rev-pa
 backup-dev: ## Back up the running development database
 snapshots-dev: ## List snapshots in the development backup repository
 
-.PHONY: prepare-dev
-prepare-dev: ## Validate the configured development backup inputs
-	@$(MAKE) check-project CHECKED_ENV=DEV
+.PHONY: .check-dev-backups
+backup-storage-ready-dev: .check-dev-backups
+.check-dev-backups:
 	@test -n "$(filter backup,$(DEV_COMPOSE_PROFILES))" || \
 		{ echo 'Set DEV_COMPOSE_PROFILES=--profile backup in $(DEV_ENV_FILE) to enable development backups.' >&2; exit 1; }
-	@test ! -L "$(DEV_ENV_FILE)" && test -f "$(DEV_ENV_FILE)" || \
-		{ echo 'Configure development backups in $(DEV_ENV_FILE) before running make prepare-dev.' >&2; exit 1; }
-	@$(COMPOSE_DEV) config --services | grep -Fxq "$(BACKUP_DATABASE_SERVICE)" || \
-		{ echo 'Development backups require the development Compose PostgreSQL service.' >&2; exit 1; }
 
 .PHONY: .force-backup-ready
 .force-backup-ready:

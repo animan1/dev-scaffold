@@ -374,6 +374,34 @@ def test_setup_builds_and_up_dev_checks_the_configured_backup_image(tmp_path: Pa
     assert f' --env-file "{env_file}"' in disabled
 
 
+def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_docker = tmp_path / "docker"
+    fake_docker.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        "  *\"config --format json\") printf '%s\\n' '{\"services\":{}}' ;;\n"
+        "  *) exit 1 ;;\n"
+        "esac\n"
+    )
+    fake_docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    env_file = tmp_path / ".env.dev"
+    command = ["make", f"DEV_ENV_FILE={env_file}", "prepare-dev"]
+    run = subprocess.run(command, cwd=_repository_root(), capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert "DEV_COMPOSE_PROFILES=\n" in env_file.read_text()
+    assert env_file.stat().st_mode & 0o777 == 0o600
+
+    existing = "DEV_COMPOSE_PROFILES=\nBACKUP_PASSWORD=preserve-me\n"
+    env_file.write_text(existing)
+    repeat = subprocess.run(command, cwd=_repository_root(), capture_output=True, text=True)
+    assert repeat.returncode == 0, repeat.stderr
+    assert env_file.read_text() == existing
+    assert "preserve-me" not in repeat.stdout
+
+
 @pytest.mark.parametrize("dependency", ["ready", "db", "init"])
 def test_up_prod_backup_leaves_other_services_alone(
     dependency: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

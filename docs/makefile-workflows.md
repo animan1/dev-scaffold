@@ -23,6 +23,10 @@ configuration with `prepare-<env>` for the intended environment, for example:
 make prepare-prod
 ```
 
+On a development host, `make prepare-dev` creates `deploy/.env.dev` from the
+template when missing and preserves existing values. Backups stay off unless
+enabled in that file.
+
 After upgrading an existing production checkout, run `make prepare-prod` before
 other release commands to update the private env file for the shared Make and
 Compose configuration.
