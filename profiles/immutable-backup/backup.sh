@@ -1,13 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-: "${POSTGRES_USER:?POSTGRES_USER is required}"
-: "${POSTGRES_DB:?POSTGRES_DB is required}"
-: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}"
 : "${RESTIC_REPOSITORY:?RESTIC_REPOSITORY is required}"
 : "${RESTIC_PASSWORD:?RESTIC_PASSWORD is required}"
-
-export PGPASSWORD="${POSTGRES_PASSWORD}"
 
 readonly PGHOST="${PGHOST:-db}"
 readonly BACKUP_HOST="${BACKUP_HOST:-production}"
@@ -121,25 +116,45 @@ require_repository() {
 }
 
 copy_repository() (
+  local publication="${BACKUP_PUBLICATION_REPOSITORY?Set the backup publication repository}"
+  [[ -n "${publication}" ]] || return 0
   require_repository
-  if [[ "${RESTIC_REPOSITORY}" -ef /publication ]]; then
+  if [[ "${RESTIC_REPOSITORY}" -ef "${publication}" ]]; then
     echo "Source and publication repositories must be separate." >&2
     exit 1
   fi
-  if [[ ! -f /publication/config ]]; then
-    if [[ -n "$(find /publication -mindepth 1 -print -quit)" ]]; then
+  if [[ ! -f "${publication}/config" ]]; then
+    if [[ -n "$(find "${publication}" -mindepth 1 -print -quit)" ]]; then
       echo "Refusing to initialize a nonempty publication directory." >&2
       exit 1
     fi
-    RESTIC_FROM_PASSWORD="${RESTIC_PASSWORD}" restic -r /publication init \
+    RESTIC_FROM_PASSWORD="${RESTIC_PASSWORD}" restic -r "${publication}" init \
       --from-repo "${RESTIC_REPOSITORY}" --copy-chunker-params || exit
-    share_new_repository /publication || exit
+    share_new_repository "${publication}" || exit
   fi
-  RESTIC_FROM_PASSWORD="${RESTIC_PASSWORD}" restic -r /publication copy \
+  RESTIC_FROM_PASSWORD="${RESTIC_PASSWORD}" restic -r "${publication}" copy \
     --from-repo "${RESTIC_REPOSITORY}" --host "${BACKUP_HOST}" \
     --tag "${BACKUP_TAG}" --tag "${ROLLBACK_SCOPE}" || exit
-  restic -r /publication check
+  restic -r "${publication}" check
 )
+
+postgres_credentials() {
+  : "${POSTGRES_USER:?POSTGRES_USER is required}"
+  : "${POSTGRES_DB:?POSTGRES_DB is required}"
+  export PGPASSWORD="${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}"
+}
+
+backup_stream() {
+  case "${BACKUP_DATABASE_BACKEND:?Set the backup database backend}" in
+    postgresql)
+      postgres_credentials
+      pg_dump --host "${PGHOST}" --username "${POSTGRES_USER}" \
+        --format custom --no-owner --no-privileges "${POSTGRES_DB}"
+      ;;
+    sqlite) cat ;;
+    *) echo 'Unsupported backup database backend.' >&2; return 1 ;;
+  esac
+}
 
 backup_once() (
   mkdir -p "${BACKUP_STATUS_DIR}" || return
@@ -158,13 +173,7 @@ backup_once() (
     snapshot_tags=(--tag "${ROLLBACK_SCOPE}" --tag "${rollback_tag}")
   fi
   snapshot_id="$(
-    pg_dump \
-      --host "${PGHOST}" \
-      --username "${POSTGRES_USER}" \
-      --format custom \
-      --no-owner \
-      --no-privileges \
-      "${POSTGRES_DB}" \
+    backup_stream \
       | restic backup \
         --json --quiet \
         --stdin \
@@ -356,6 +365,10 @@ watch() {
     sleep "${inspection_interval}"
   done
 }
+
+case "${1:-watch}" in
+  verify|restore|watch) postgres_credentials ;;
+esac
 
 case "${1:-watch}" in
   once) backup_once ;;

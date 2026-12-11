@@ -15,6 +15,8 @@ BACKUP_EXERCISE_PROJECT ?= $(PROJECT_NAME)-backup-exercise
 BACKUP_COMPOSE_CONTRACT_PROJECT ?= $(PROJECT_NAME)-backup-contract
 BACKUP_COMPOSE_CONTRACT_ENV_FILE ?= $(CURDIR)/.tmp/immutable-backup-compose.env
 BACKUP_DATABASE_SERVICE ?= db
+export BACKUP_DATABASE_BACKEND ?= postgresql
+export BACKUP_PUBLICATION_REPOSITORY ?= /publication
 BACKUP_SERVICE ?= backup
 BACKUP_SNAPSHOT ?= latest
 BACKUP_RESTORE_CONFIRM_VALUE := restore-production-database
@@ -46,7 +48,7 @@ BACKUP_COMPOSE_CONTRACT = COMPOSE_PROJECT_NAME=$(BACKUP_COMPOSE_CONTRACT_PROJECT
 	$(BACKUP_COMPOSE_CONTRACT_FILES) --env-file $(BACKUP_COMPOSE_CONTRACT_ENV_FILE) \
 	--profile monitoring
 
-BACKUP_RUN_PROD = $(COMPOSE_PROD) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) \
+BACKUP_RUN = run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) \
 	$(if $(BACKUP_ROLLBACK_TAG),-e BACKUP_ROLLBACK_TAG -e BACKUP_PREVIOUS_ROLLBACK_TAG )$(BACKUP_SERVICE)
 BACKUP_EXERCISE_COMPOSE = COMPOSE_PROJECT_NAME=$(BACKUP_EXERCISE_PROJECT) \
 	RELEASE_BACKUP_IMAGE=$(RELEASE_BACKUP_IMAGE) BACKUP_LOCAL_PATH=$(BACKUP_EXERCISE_ROOT)/repository \
@@ -94,6 +96,7 @@ verify-backup-image: build-backup-image ## Verify the exact backup image tool an
 	docker run --rm --user 0:0 --entrypoint bash \
 		-v "$(SCAFFOLD_ROOT)profiles/immutable-backup/verify-image.sh:/tmp/verify-image.sh:ro" \
 		-e POSTGRES_USER=check -e POSTGRES_DB=check -e POSTGRES_PASSWORD=check \
+		-e BACKUP_PUBLICATION_REPOSITORY=/publication \
 		-e RESTIC_PASSWORD=check -e RESTIC_REPOSITORY=/backups $(RELEASE_BACKUP_IMAGE) -ec \
 		'bash /tmp/verify-image.sh'
 
@@ -154,38 +157,41 @@ backup-image-versions: build-backup-image ## Print the exact tools installed in 
 	docker run --rm --entrypoint sh $(RELEASE_BACKUP_IMAGE) -c \
 		'pg_dump --version; restic version; rclone version'
 
-.PHONY: backup-database-ready-prod
-backup-database-ready-prod:
-	$(COMPOSE_PROD) up -d --wait$(if $(RELEASE_START_FLAGS), --no-build $(RELEASE_START_FLAGS)) $(BACKUP_DATABASE_SERVICE)
+backup-database-ready-prod backup-storage-ready-prod backup-prod snapshots-prod backup-test-prod inspect-backup-prod: BACKUP_COMPOSE = $(COMPOSE_PROD)
 
-.PHONY: backup-storage-ready-prod
-backup-storage-ready-prod: prepare-prod
-	$(COMPOSE_PROD) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) backup-init
+.PHONY: .force-backup-ready
+.force-backup-ready:
 
-.PHONY: backup-prod
-backup-prod: prepare-prod ## Create, retain, prune, and integrity-check an encrypted database backup
-	$(MAKE) -o prepare-prod backup-storage-ready-prod
-	$(MAKE) backup-database-ready-prod
-	$(BACKUP_RUN_PROD) once
+backup-database-ready-%: .force-backup-ready
+	$(BACKUP_COMPOSE) up -d --wait$(if $(RELEASE_START_FLAGS), --no-build $(RELEASE_START_FLAGS)) $(BACKUP_DATABASE_SERVICE)
 
-.PHONY: backup-test-prod
+backup-storage-ready-%: prepare-% .force-backup-ready
+	$(BACKUP_COMPOSE) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) backup-init
+
+backup-prod: ## Create, retain, prune, and integrity-check an encrypted database backup
+backup-%: prepare-% .force-backup-ready
+	$(MAKE) -o prepare-$* backup-storage-ready-$*
+	$(MAKE) backup-database-ready-$*
+	$(BACKUP_COMPOSE) $(BACKUP_RUN) once
+
 backup-test-prod: ## Restore the latest backup into an isolated temporary database
+backup-test-%: .force-backup-ready
 	$(BACKUP_BUILD)
-	$(MAKE) backup-storage-ready-prod
-	$(MAKE) backup-database-ready-prod
-	$(BACKUP_RUN_PROD) verify
+	$(MAKE) backup-storage-ready-$*
+	$(MAKE) backup-database-ready-$*
+	$(BACKUP_COMPOSE) $(BACKUP_RUN) verify
 
-.PHONY: inspect-backup-prod
 inspect-backup-prod: ## Refresh backup freshness from the existing repository
+inspect-backup-%: .force-backup-ready
 	$(BACKUP_BUILD)
-	$(MAKE) backup-storage-ready-prod
-	$(BACKUP_RUN_PROD) inspect
+	$(MAKE) backup-storage-ready-$*
+	$(BACKUP_COMPOSE) $(BACKUP_RUN) inspect
 
-.PHONY: snapshots-prod
 snapshots-prod: ## List restorable database snapshots without creating a repository
+snapshots-%: .force-backup-ready
 	$(BACKUP_BUILD)
-	$(MAKE) backup-storage-ready-prod
-	$(BACKUP_RUN_PROD) snapshots
+	$(MAKE) backup-storage-ready-$*
+	$(BACKUP_COMPOSE) $(BACKUP_RUN) snapshots
 
 .PHONY: up-prod-backup down-prod-backup
 up-prod-backup: ## Start only the backup worker using the recorded release
