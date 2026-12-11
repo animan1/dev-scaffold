@@ -600,7 +600,7 @@ prepare-prod: ## Prepare and validate private production inputs without starting
 		fi; \
 		if [ "$(SCAFFOLD_BACKUP_PROFILE)" != "none" ]; then \
 			PREPARE_INTERACTIVE=$$prepare_interactive PROD_ENV_FILE="$(PROD_ENV_FILE)" \
-			"$(MAKE_COMMAND)" --no-print-directory -f "$(SCAFFOLD_ROOT)Makefile" .prepare-backup || exit 1; \
+			python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --backup-path || exit 1; \
 		fi; \
 		$(COMPOSE_PROD_WITHOUT_MANIFEST) config --format json 2>/dev/null | \
 		PREPARE_INTERACTIVE=$$prepare_interactive PROD_ENV_FILE="$(PROD_ENV_FILE)" HOST_INGRESS="$(HOST_INGRESS)" HOST_INGRESS_HOST="$(PREPARE_PUBLIC_HOST)" \

@@ -182,7 +182,9 @@ make backup-prod
 make snapshots-prod
 ```
 
-On a development checkout with the application running:
+On a development checkout with the application running against its Compose
+PostgreSQL service, set `DEV_BACKUP_PASSWORD` in `.local/backup-dev.env` to a
+private development repository password. SQLite backup is outside this workflow.
 
 ```sh
 make prepare-dev

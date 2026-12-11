@@ -8,6 +8,11 @@ services:
   backup:
     depends_on: !reset {}
     environment:
+      BACKUP_DATABASE_BACKEND: postgresql
+      PGHOST: db
+      POSTGRES_DB: "${DEV_BACKUP_POSTGRES_DB:-app}"
+      POSTGRES_USER: "${DEV_BACKUP_POSTGRES_USER:-app}"
+      POSTGRES_PASSWORD: "${DEV_BACKUP_POSTGRES_PASSWORD:-app}"
       RESTIC_PASSWORD: "${DEV_BACKUP_PASSWORD:?Run make prepare-dev}"
       RESTIC_REPOSITORY: /backups
       BACKUP_STATUS_DIR: /backup-status

@@ -16,10 +16,6 @@ import time
 from pathlib import Path, PurePosixPath
 
 
-def release_identity(images):
-    return hashlib.sha256(json.dumps(images, sort_keys=True).encode()).hexdigest()
-
-
 class Rejected(Exception):
     pass
 

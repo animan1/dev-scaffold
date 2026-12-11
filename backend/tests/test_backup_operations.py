@@ -343,7 +343,8 @@ def test_development_backup_uses_shared_worker_and_separate_store(profile: str) 
     assert ' --env-file ".local/backup-dev.env"' in result
     assert "BACKUP_PUBLICATION_REPOSITORY= " in result
     assert "backup-storage-ready-dev" in result
-    assert "capture_database_backup.py" in result
+    assert "backup-database-ready-dev" in result
+    assert "backup once" in result
     assert "backup snapshots" in result
     assert "COMPOSE_PROJECT_NAME=dev-scaffold-prod" not in result
 

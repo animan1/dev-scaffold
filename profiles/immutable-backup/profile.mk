@@ -48,8 +48,8 @@ BACKUP_COMPOSE_CONTRACT = COMPOSE_PROJECT_NAME=$(BACKUP_COMPOSE_CONTRACT_PROJECT
 	$(BACKUP_COMPOSE_CONTRACT_FILES) --env-file $(BACKUP_COMPOSE_CONTRACT_ENV_FILE) \
 	--profile monitoring
 
-BACKUP_RUN_COMMAND = run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS))
-BACKUP_RUN = $(BACKUP_RUN_COMMAND) \
+BACKUP_RUN = run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) \
+	$(BACKUP_RELEASE_TAGS) \
 	$(if $(BACKUP_ROLLBACK_TAG),-e BACKUP_ROLLBACK_TAG -e BACKUP_PREVIOUS_ROLLBACK_TAG )$(BACKUP_SERVICE)
 BACKUP_EXERCISE_COMPOSE = COMPOSE_PROJECT_NAME=$(BACKUP_EXERCISE_PROJECT) \
 	RELEASE_BACKUP_IMAGE=$(RELEASE_BACKUP_IMAGE) BACKUP_LOCAL_PATH=$(BACKUP_EXERCISE_ROOT)/repository \
@@ -167,20 +167,22 @@ DEV_BACKUP_COMPOSE = BACKUP_LOCAL_PATH="$(DEV_BACKUP_REPOSITORY)" BACKUP_PUBLICA
 	RELEASE_BACKUP_IMAGE="$(RELEASE_BACKUP_IMAGE)" \
 	BACKUP_PUBLICATION_REPOSITORY= BACKUP_HOST="$(DEV_COMPOSE_PROJECT)" BACKUP_RUNTIME_UID=$(HOST_UID) BACKUP_RUNTIME_GID=$(HOST_GID) \
 	$(COMPOSE_DEV) -f $(BACKUP_COMPOSE_FILE) -f profiles/immutable-backup/development.compose.yml --env-file "$(DEV_BACKUP_ENV)"
-backup-storage-ready-dev backup-dev snapshots-dev: BACKUP_COMPOSE = $(DEV_BACKUP_COMPOSE)
-backup-dev: BACKUP_APPLICATION_SERVICE = $(APPLICATION_SERVICE)
+backup-database-ready-dev backup-storage-ready-dev backup-dev snapshots-dev: BACKUP_COMPOSE = $(DEV_BACKUP_COMPOSE)
+backup-dev: BACKUP_RELEASE_TAGS = -e BACKUP_RELEASE_REVISION="$(shell git rev-parse HEAD)" -e BACKUP_BACKEND_IMAGE="$$image"
 backup-dev: BACKUP_BUILD_BEFORE_CAPTURE = $(BACKUP_BUILD)
 backup-dev: ## Back up the running development database
 snapshots-dev: ## List snapshots in the development backup repository
 rm-dev: RM_BACKUP_STORE = if [ ! -L .local ]; then rm -rf -- .local/backups-dev .local/backups-dev-status .local/backup-dev.env .local/backups-dev.password .local/recovery-dev.env; fi
 
-.PHONY: prepare-dev .prepare-backup
-prepare-dev: CHECKED_ENV = DEV
-prepare-dev: BACKUP_PREPARE_ARGS = "$(DEV_BACKUP_REPOSITORY)" "$(DEV_BACKUP_ENV)" .local/backups-dev-status
-prepare-dev: .prepare-backup ## Prepare private development backup inputs
-.prepare-backup:
-	$(if $(CHECKED_ENV),@$(MAKE) check-project CHECKED_ENV="$(CHECKED_ENV)")
-	@python3 "$(SCAFFOLD_ROOT)scripts/prepare_backup_store.py" $(BACKUP_PREPARE_ARGS)
+.PHONY: prepare-dev
+prepare-dev: ## Prepare development backup storage using the configured credentials
+	@$(MAKE) check-project CHECKED_ENV=DEV
+	@test ! -L .local && test ! -L "$(DEV_BACKUP_ENV)" && test ! -L "$(DEV_BACKUP_REPOSITORY)" \
+		&& test ! -L .local/backups-dev-status && test -f "$(DEV_BACKUP_ENV)" || \
+		{ echo 'Configure DEV_BACKUP_PASSWORD in .local/backup-dev.env before running make prepare-dev.' >&2; exit 1; }
+	@$(COMPOSE_DEV) config --services | grep -Fxq "$(BACKUP_DATABASE_SERVICE)" || \
+		{ echo 'Development backups require the development Compose PostgreSQL service.' >&2; exit 1; }
+	@mkdir -p -m 700 "$(DEV_BACKUP_REPOSITORY)" .local/backups-dev-status
 
 .PHONY: .force-backup-ready
 .force-backup-ready:
@@ -192,14 +194,14 @@ backup-storage-ready-%: prepare-% .force-backup-ready
 	$(BACKUP_COMPOSE) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) backup-init
 
 backup-prod: ## Create, retain, prune, and integrity-check an encrypted database backup
-backup-prod: BACKUP_DATABASE_TARGET = backup-database-ready-$*
-BACKUP_CAPTURE = python3 "$(SCAFFOLD_ROOT)scripts/capture_database_backup.py" "$(BACKUP_APPLICATION_SERVICE)" \
-	"$(CONTAINER_PYTHON_PROJECT_DIR)" $(BACKUP_SERVICE) $(BACKUP_RUN_COMMAND) -- env $(BACKUP_COMPOSE)
 backup-%: prepare-% .force-backup-ready
 	$(BACKUP_BUILD_BEFORE_CAPTURE)
 	$(MAKE) -o prepare-$* backup-storage-ready-$*
-	$(if $(BACKUP_DATABASE_TARGET),$(MAKE) $(BACKUP_DATABASE_TARGET))
-	$(if $(BACKUP_APPLICATION_SERVICE),$(BACKUP_CAPTURE),$(BACKUP_COMPOSE) $(BACKUP_RUN) once)
+	$(MAKE) backup-database-ready-$*
+	@set -e; \
+		$(if $(BACKUP_RELEASE_TAGS),container="$$( $(BACKUP_COMPOSE) ps -q $(APPLICATION_SERVICE) )"; \
+		image="$$(docker container inspect --format '{{.Image}}' "$$container")";) \
+		$(BACKUP_COMPOSE) $(BACKUP_RUN) once
 
 backup-test-prod: ## Restore the latest backup into an isolated temporary database
 backup-test-%: .force-backup-ready
