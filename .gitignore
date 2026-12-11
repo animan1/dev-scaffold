@@ -18,6 +18,7 @@ coverage/
 .env
 .env.*
 !.env.example
+!/deploy/.env.dev.example
 
 # VS Code
 .vscode/.history/

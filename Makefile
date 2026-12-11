@@ -20,6 +20,8 @@ SCAFFOLD_BACKUP_PROFILE ?= immutable-backup
 CI_BACKUP_PROFILES ?= immutable-backup
 PROD_ENV_FILE ?= deploy/.env.prod
 -include $(PROD_ENV_FILE)
+DEV_ENV_FILE ?= deploy/.env.dev
+-include $(DEV_ENV_FILE)
 DEPLOYMENT_STATE_DIR ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/dev-scaffold
 COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) \
 	$(if $(HOST_INGRESS_PORT),HOST_INGRESS_PORT="$(HOST_INGRESS_PORT)") \
@@ -80,7 +82,7 @@ HOST_GID ?= $(shell id -g)
 COMPOSE_DEV = COMPOSE_PROJECT_NAME=$(DEV_COMPOSE_PROJECT) APP_HOST=$(APP_HOST) DEV_HTTP_PORT=$(DEV_HTTP_PORT) \
 	GIT_COMMON_DIR="$(GIT_COMMON_DIR)" HOST_UID=$(HOST_UID) HOST_GID=$(HOST_GID) \
 	$(if $(DEV_COMPOSE_ENV),$(DEV_COMPOSE_ENV) )docker compose --project-directory $(COMPOSE_PROJECT_DIR) \
-	-f $(DEV_COMPOSE_FILE)$(if $(DEV_COMPOSE_OPTIONS), $(DEV_COMPOSE_OPTIONS))
+	-f $(DEV_COMPOSE_FILE)$(if $(DEV_COMPOSE_OPTIONS), $(DEV_COMPOSE_OPTIONS))$(if $(wildcard $(DEV_ENV_FILE)), --env-file "$(DEV_ENV_FILE)")
 DEV_RUN_BACKEND_MAKE = $(COMPOSE_DEV) run --rm --workdir /workspace/backend --env REPO_DIR=/workspace $(1) \
 	$(APPLICATION_SERVICE) make --no-print-directory -f /workspace/Makefile SCAFFOLD_PROFILE=$(SCAFFOLD_PROFILE)
 DJANGO_DEV_MANAGE = $(COMPOSE_DEV) run --rm$(if $(1), $(1)) --workdir $(CONTAINER_PYTHON_PROJECT_DIR) \

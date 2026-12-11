@@ -330,18 +330,23 @@ def test_active_make_targets_dispatch_through_selected_backup_container() -> Non
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-def test_development_backup_uses_shared_worker_and_separate_store(profile: str) -> None:
+def test_development_backup_uses_shared_worker_and_separate_store(
+    profile: str, tmp_path: Path
+) -> None:
+    env_file = tmp_path / ".env.dev"
+    env_file.write_text("DEV_BACKUPS=1\nDEV_BACKUP_PASSWORD=test-only\n")
     result = _make(
         f"SCAFFOLD_PROFILE={profile}",
         "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
         "PROJECT_NAME=dev-scaffold",
-        "DEV_BACKUPS=1",
+        f"DEV_ENV_FILE={env_file}",
         "backup-dev",
         "snapshots-dev",
     ).stdout
     assert "COMPOSE_PROJECT_NAME=dev-scaffold-dev" in result
     assert "profiles/immutable-backup/development.compose.yml" in result
-    assert ' --env-file ".local/backup-dev.env"' in result
+    assert f' --env-file "{env_file}"' in result
+    assert "DEV_BACKUP_PASSWORD=test-only" not in result
     assert "BACKUP_PUBLICATION_REPOSITORY= " in result
     assert "backup-storage-ready-dev" in result
     assert "backup-database-ready-dev" in result
@@ -350,13 +355,16 @@ def test_development_backup_uses_shared_worker_and_separate_store(profile: str) 
     assert "COMPOSE_PROJECT_NAME=dev-scaffold-prod" not in result
 
 
-def test_up_dev_uses_backup_compose_configuration_when_enabled() -> None:
+def test_up_dev_uses_backup_compose_configuration_when_enabled(tmp_path: Path) -> None:
     common = ("SCAFFOLD_PROFILE=server-rendered-django", "SCAFFOLD_BACKUP_PROFILE=immutable-backup")
-    enabled = _make(*common, "DEV_BACKUPS=1", "up-dev").stdout
-    disabled = _make(*common, "DEV_BACKUPS=0", "up-dev").stdout
+    env_file = tmp_path / ".env.dev"
+    env_file.write_text("DEV_BACKUPS=1\nDEV_BACKUP_PASSWORD=test-only\n")
+    enabled = _make(*common, f"DEV_ENV_FILE={env_file}", "up-dev").stdout
+    disabled = _make(*common, f"DEV_ENV_FILE={env_file}", "DEV_BACKUPS=0", "up-dev").stdout
     assert "profiles/immutable-backup/development.compose.yml" in enabled
     assert "docker build -f profiles/immutable-backup/Dockerfile" in enabled
     assert "profiles/immutable-backup/development.compose.yml" not in disabled
+    assert f' --env-file "{env_file}"' in disabled
 
 
 @pytest.mark.parametrize("dependency", ["ready", "db", "init"])
