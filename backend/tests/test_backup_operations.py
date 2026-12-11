@@ -17,6 +17,73 @@ def _repository_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
+@pytest.mark.parametrize("newest_has_metadata", [True, False])
+def test_disaster_recovery_selects_the_newest_snapshot(
+    tmp_path: Path, newest_has_metadata: bool
+) -> None:
+    state = tmp_path / ".local"
+    state.mkdir()
+    output = state / "recovery.env"
+    output.write_text("stale")
+    tags = ["release-revision:" + "a" * 40, "release-identity:" + "b" * 64]
+    snapshots = [
+        {"id": "c" * 64, "time": "2026-12-05T00:00:00+00:00", "tags": tags},
+        {
+            "id": "d" * 64,
+            "time": "2026-12-06T00:00:00+00:00",
+            "tags": tags if newest_has_metadata else [],
+        },
+    ]
+    docker = tmp_path / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        'case " $* " in '
+        '*"target=/publication,readonly "*"-r /publication --no-cache snapshots "*) ;; '
+        "*) exit 2 ;; esac\n"
+        f"echo '{json.dumps(snapshots)}'\n"
+    )
+    docker.chmod(0o755)
+    config = {
+        "services": {
+            "backup": {
+                "user": "10001:10001",
+                "environment": {
+                    "RESTIC_PASSWORD": "private-fixture",
+                    "BACKUP_HOST": "tenant",
+                    "BACKUP_TAG": "postgres",
+                },
+                "volumes": [
+                    {"target": "/backups", "type": "volume", "source": "backup_working"},
+                    {"target": "/publication", "type": "bind", "source": str(tmp_path)},
+                ],
+            }
+        },
+    }
+    result = subprocess.run(
+        [
+            "python3",
+            str(_repository_root() / "scripts/select_recovery_snapshot.py"),
+            str(output),
+            "restic/restic@sha256:" + "f" * 64,
+            "printf",
+            "%s",
+            json.dumps(config),
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"},
+    )
+    assert (result.returncode == 0) == newest_has_metadata, result.stderr
+    assert output.exists() == newest_has_metadata
+    assert "private-fixture" not in result.stdout + result.stderr
+    if newest_has_metadata:
+        assert f"export BACKUP_SNAPSHOT={'d' * 64}\n" in output.read_text()
+        assert output.stat().st_mode & 0o777 == 0o600
+    else:
+        assert "newest snapshot has missing" in result.stderr
+
+
 def _script() -> str:
     return (_repository_root() / "profiles/immutable-backup/backup.sh").read_text()
 
@@ -321,8 +388,12 @@ def test_active_make_targets_dispatch_through_selected_backup_container() -> Non
         for output in (backup, verification, snapshots):
             assert primary_compose in output
             assert "profiles/immutable-backup/compose.yml" in output
+        for output in (verification, snapshots):
             assert "run --rm --no-deps backup" in output
-        assert "backup once" in backup
+        assert "exec -T backup" in backup
+        assert "BACKUP_RELEASE_REVISION" in backup
+        assert "BACKUP_RELEASE_IDENTITY" in backup
+        assert "scaffold-backup once" in backup
         assert "build-backup-image" not in backup
         assert "docker build" not in backup
         assert "backup verify" in verification
