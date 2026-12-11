@@ -65,19 +65,22 @@ def test_generated_backup_password_requires_proven_new_storage(
 
     monkeypatch.setattr(module.subprocess, "run", inspect)
     monkeypatch.setattr(module.getpass, "getpass", lambda prompt: "")
-    monkeypatch.setenv("PROD_ENV_FILE", str(private))
+    production = tmp_path / ".env.prod"
+    production.write_text("BACKUP_PASSWORD=production-password\n")
+    monkeypatch.setenv("PROD_ENV_FILE", str(production))
     monkeypatch.setenv("PREPARE_INTERACTIVE", "1")
     if storage == "new":
-        key = module.prompt_backup_input("BACKUP_PASSWORD", config=config)
+        key = module.prompt_backup_input("BACKUP_PASSWORD", config=config, path=str(private))
         assert len(key) >= 64
         assert key in private.read_text()
         assert key not in capsys.readouterr().out
         assert private.stat().st_mode & 0o777 == 0o600
     else:
         with pytest.raises(module.ConfigurationError):
-            module.prompt_backup_input("BACKUP_PASSWORD", config=config)
+            module.prompt_backup_input("BACKUP_PASSWORD", config=config, path=str(private))
         assert private.read_bytes() == original
         assert "private error details" not in capsys.readouterr().out
+    assert production.read_text() == "BACKUP_PASSWORD=production-password\n"
 
 
 @pytest.mark.parametrize("project,gid", [("cuplr", 12001), ("cranescastle-frappe", 12002)])

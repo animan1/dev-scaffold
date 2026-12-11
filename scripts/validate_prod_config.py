@@ -171,9 +171,9 @@ def prepare_backup_group(values):
             "BACKUP_RUNTIME_GID must match the selected BACKUP_GROUP"
         )
     if values.get("BACKUP_GROUP") != name:
-        save_prod_input("BACKUP_GROUP", name)
+        save_prod_input("BACKUP_GROUP", name, path=os.environ["PROD_ENV_FILE"])
     if values.get("BACKUP_RUNTIME_GID") != gid:
-        save_prod_input("BACKUP_RUNTIME_GID", gid)
+        save_prod_input("BACKUP_RUNTIME_GID", gid, path=os.environ["PROD_ENV_FILE"])
 
 
 def read_backup_path(name, default=None):
@@ -242,8 +242,7 @@ def new_backup_password(config):
     return secrets.token_urlsafe(48)
 
 
-def prompt_backup_input(name, secret=True, default=None, config=None):
-    path = os.environ.get("PROD_ENV_FILE")
+def prompt_backup_input(name, secret=True, default=None, config=None, *, path):
     if not path or os.environ.get("PREPARE_INTERACTIVE") != "1":
         raise ConfigurationError(
             f"Missing required backup input: {name}; supply it for non-interactive use"
@@ -266,12 +265,11 @@ def prompt_backup_input(name, secret=True, default=None, config=None):
         raise ConfigurationError(f"{name} cannot be empty")
     if name in ("BACKUP_LOCAL_PATH", "BACKUP_PUBLICATION_PATH"):
         validate_backup_path(value, name)
-    save_prod_input(name, value)
+    save_prod_input(name, value, path=path)
     return value
 
 
-def save_prod_input(name, value):
-    path = os.environ["PROD_ENV_FILE"]
+def save_prod_input(name, value, *, path):
     # Compose double-quoted dotenv values support JSON escapes and $$ for a
     # literal dollar. Keep existing configuration bytes and credentials intact.
     if name in ("HOST_INGRESS", "LOCAL_TLS", "HOST_INGRESS_PORT"):
@@ -382,7 +380,7 @@ def prepare_tls_mode(default_ingress, default_local):
             ingress = value
         missing.append((name, value))
     for name, value in missing:
-        save_prod_input(name, value)
+        save_prod_input(name, value, path=os.environ["PROD_ENV_FILE"])
 
 
 def prepare_ingress_port():
@@ -397,7 +395,7 @@ def prepare_ingress_port():
     if port and (not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535):
         raise ConfigurationError("HOST_INGRESS_PORT must be a TCP port from 1 to 65535")
     if port and not configured:
-        save_prod_input(name, port)
+        save_prod_input(name, port, path=os.environ["PROD_ENV_FILE"])
 
 
 def prepare_backup_path():
@@ -415,7 +413,10 @@ def prepare_backup_path():
             )
         )
         publication = prompt_backup_input(
-            "BACKUP_PUBLICATION_PATH", secret=False, default=default
+            "BACKUP_PUBLICATION_PATH",
+            secret=False,
+            default=default,
+            path=os.environ["PROD_ENV_FILE"],
         )
     validate_backup_path(publication, "BACKUP_PUBLICATION_PATH")
     destination = Path(publication).resolve()
@@ -433,7 +434,7 @@ def prepare_backup_path():
     prepare_backup_group(values)
 
 
-def validate(config, application_service="backend", *, interactive=True):
+def validate(config, application_service="backend", *, interactive=True, path=None):
     services = config["services"]
     database = services["db"]["environment"]
     application = services[application_service]["environment"]
@@ -462,6 +463,11 @@ def validate(config, application_service="backend", *, interactive=True):
         raise ConfigurationError("DATABASE_URL does not match the database credentials")
     if os.environ.get("HOST_INGRESS") == "1":
         validate_ingress(config, application)
+    validate_backup_inputs(config, interactive=interactive, path=path)
+
+
+def validate_backup_inputs(config, *, interactive=True, path):
+    services = config["services"]
     if "backup" in services:
         backup = services["backup"]["environment"]
         for name in (
@@ -477,7 +483,7 @@ def validate(config, application_service="backend", *, interactive=True):
                     "RESTIC_PASSWORD": "BACKUP_PASSWORD",
                 }.get(name, name)
                 if interactive and source in ("BACKUP_PASSWORD", "BACKUP_REPOSITORY"):
-                    prompt_backup_input(source, config=config)
+                    prompt_backup_input(source, config=config, path=path)
                 else:
                     raise ConfigurationError(f"Missing required backup input: {source}")
 
@@ -614,7 +620,16 @@ if __name__ == "__main__":
         if sys.argv[1:2] == ["--host-ingress"]:
             validate_ingress(config, config["services"][sys.argv[2]]["environment"])
             sys.exit(0)
-        validate(config, sys.argv[1] if len(sys.argv) > 1 else "backend")
+        if sys.argv[1:2] == ["--backup-inputs"]:
+            if len(sys.argv) != 3 or not sys.argv[2]:
+                raise ConfigurationError("--backup-inputs requires an env file path")
+            validate_backup_inputs(config, path=sys.argv[2])
+            sys.exit(0)
+        validate(
+            config,
+            sys.argv[1] if len(sys.argv) > 1 else "backend",
+            path=os.environ.get("PROD_ENV_FILE"),
+        )
         prepare_backup_paths(config)
     except ConfigurationError as error:
         sys.exit(str(error))
