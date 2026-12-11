@@ -19,6 +19,7 @@ from release_bundle import (
     image_id,
     manifest_values,
     members,
+    release_identity,
     require,
     revision,
     validate_images,
@@ -130,6 +131,12 @@ def check_release(manifest, options, platform, *, prefix=None):
     values = manifest_values(manifest)
     commit, references = release_references(values, options.profile, options.backup)
     require(commit == options.revision, "checkout changed during release download")
+    expected_identity = os.environ.get("RELEASE_IDENTITY")
+    if expected_identity:
+        require(
+            release_identity(references) == expected_identity,
+            "release images differ from the selected backup's release identity",
+        )
     if prefix:
         require(values["RELEASE_IMAGE_PREFIX"] == prefix, "release manifest repository mismatch")
         recorded = json.loads(manifest.with_name(f"{commit}-image-check.json").read_text())

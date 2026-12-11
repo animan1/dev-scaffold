@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -1049,6 +1050,9 @@ def test_up_prod_checks_local_images_before_starting_services(
         '      grep -q \'"snapshot":\' "$ATTEMPT_RECORD_DIR"/*.json || exit 98\n'
         "    fi\n"
         '    [ "$FAILURE" != migration ] ;;\n'
+        '  *"up -d --no-build")\n'
+        '    printf "%s %s\\n" "$BACKUP_RELEASE_REVISION" "$BACKUP_RELEASE_IDENTITY" '
+        '> "$DOCKER_LOG.release" ;;\n'
         "esac\n"
     )
     docker.chmod(0o755)
@@ -1177,9 +1181,19 @@ def test_up_prod_checks_local_images_before_starting_services(
         assert entry["compose_project"] == f"{project}-prod"
         assert entry["outcome"] == ("failed" if expected_failure else "succeeded")
         if failure == "backup":
-            backup = (
-                "--pull never -e BACKUP_ROLLBACK_TAG -e BACKUP_PREVIOUS_ROLLBACK_TAG backup once"
+            backup = next(line for line in calls.splitlines() if line.endswith("backup once"))
+            assert (
+                calls.index(backup)
+                < calls.index(" stop backup")
+                < calls.index("app.manage migrate")
             )
+            identity = hashlib.sha256(
+                json.dumps(expected_images, sort_keys=True).encode()
+            ).hexdigest()
+            assert (tmp_path / "docker.log.release").read_text().split() == [revision, identity]
+            assert "--pull never -e BACKUP_ROLLBACK_TAG -e BACKUP_PREVIOUS_ROLLBACK_TAG" in backup
+            assert f"-e BACKUP_RELEASE_REVISION={previous_revision}" in backup
+            assert re.search(r"-e BACKUP_RELEASE_IDENTITY=[0-9a-f]{64}", backup)
             assert calls.index(backup) < calls.index("app.manage migrate")
             artifact_path = entries.parent / entry["previous"]["artifacts"]
             assert entry["previous"]["revision"] == previous_revision
@@ -1197,10 +1211,14 @@ def test_up_prod_checks_local_images_before_starting_services(
             assert (
                 artifact_path / "runtime-check.json"
             ).read_bytes() == runtime_evidence.read_bytes()
-            for name in ("source-check", "integration-check"):
-                assert (artifact_path / f"{name}.json").read_bytes() == manifest.with_name(
-                    f"{previous_revision}-{name}.json"
-                ).read_bytes()
+            source_check = json.loads((artifact_path / "source-check.json").read_text())
+            assert source_check["revision"] == previous_revision
+            assert source_check["profile"] == "react-vite"
+            assert source_check["schema"] == 1
+            assert source_check["source"] == "source-checks"
+            assert (artifact_path / "integration-check.json").read_bytes() == manifest.with_name(
+                f"{previous_revision}-integration-check.json"
+            ).read_bytes()
             assert (artifact_path / "release.env").read_bytes() == (
                 manifest.with_name(f"{previous_revision}.env").read_bytes()
             )

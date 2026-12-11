@@ -212,6 +212,9 @@ the checkout SQLite files, legacy backup artifacts, and generated dependency
 caches respectively. Save the env file with any dev repository you keep for
 recovery. Custom env files and host publication repositories are preserved.
 
+Run `make backup-prod` against the running production backup worker. It uses the
+same release metadata and repository as a scheduled backup.
+
 The configured backup worker periodically creates a backup and runs the same
 restore test as `backup-test-prod` after each successful backup. It records
 restore-test freshness for `monitor-check-prod`; monitoring does not perform the
@@ -308,6 +311,9 @@ artifacts must be retained off-host, including locally built releases. Restore
 any application-specific non-database persistent data through its own procedure.
 Keep traffic and writers on the old host fenced off before cutover.
 
+Point `BACKUP_PUBLICATION_PATH` at the recovered Restic repository and supply
+its original password. Keep the working repository in its Docker volume.
+
 Select the newest backup once and use its recorded revision, not the latest
 published release. Run in order, stopping at the first failure:
 
@@ -317,7 +323,7 @@ make snapshots-prod SELECT=newest ENV_FILE=.local/recovery.env
 git switch --detach "$RELEASE_REVISION"
 make download
 make image-check
-make restore-prod BACKUP_SNAPSHOT="$BACKUP_SNAPSHOT" CONFIRM=restore-prod
+make restore-prod BACKUP_REPOSITORY=/publication BACKUP_SNAPSHOT="$BACKUP_SNAPSHOT" CONFIRM=restore-prod
 make up-prod
 make verify-prod
 ```
