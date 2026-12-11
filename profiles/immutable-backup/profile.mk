@@ -96,6 +96,7 @@ verify-backup-image: build-backup-image ## Verify the exact backup image tool an
 	docker run --rm --user 0:0 --entrypoint bash \
 		-v "$(SCAFFOLD_ROOT)profiles/immutable-backup/verify-image.sh:/tmp/verify-image.sh:ro" \
 		-e POSTGRES_USER=check -e POSTGRES_DB=check -e POSTGRES_PASSWORD=check \
+		-e BACKUP_PUBLICATION_REPOSITORY=/publication \
 		-e RESTIC_PASSWORD=check -e RESTIC_REPOSITORY=/backups $(RELEASE_BACKUP_IMAGE) -ec \
 		'bash /tmp/verify-image.sh'
 
@@ -167,27 +168,27 @@ backup-database-ready-%: .force-backup-ready
 backup-storage-ready-%: prepare-% .force-backup-ready
 	$(BACKUP_COMPOSE) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) backup-init
 
-.PHONY: backup-prod
-backup-prod: backup-%: prepare-% ## Create, retain, prune, and integrity-check an encrypted database backup
+backup-prod: ## Create, retain, prune, and integrity-check an encrypted database backup
+backup-%: prepare-% .force-backup-ready
 	$(MAKE) -o prepare-$* backup-storage-ready-$*
 	$(MAKE) backup-database-ready-$*
 	$(BACKUP_COMPOSE) $(BACKUP_RUN) once
 
-.PHONY: backup-test-prod
 backup-test-prod: ## Restore the latest backup into an isolated temporary database
+backup-test-%: .force-backup-ready
 	$(BACKUP_BUILD)
-	$(MAKE) backup-storage-ready-prod
-	$(MAKE) backup-database-ready-prod
+	$(MAKE) backup-storage-ready-$*
+	$(MAKE) backup-database-ready-$*
 	$(BACKUP_COMPOSE) $(BACKUP_RUN) verify
 
-.PHONY: inspect-backup-prod
 inspect-backup-prod: ## Refresh backup freshness from the existing repository
+inspect-backup-%: .force-backup-ready
 	$(BACKUP_BUILD)
-	$(MAKE) backup-storage-ready-prod
+	$(MAKE) backup-storage-ready-$*
 	$(BACKUP_COMPOSE) $(BACKUP_RUN) inspect
 
-.PHONY: snapshots-prod
-snapshots-prod: snapshots-%: ## List restorable database snapshots without creating a repository
+snapshots-prod: ## List restorable database snapshots without creating a repository
+snapshots-%: .force-backup-ready
 	$(BACKUP_BUILD)
 	$(MAKE) backup-storage-ready-$*
 	$(BACKUP_COMPOSE) $(BACKUP_RUN) snapshots
