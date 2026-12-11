@@ -436,6 +436,8 @@ def test_preparation_prompts_for_missing_backup_key_and_preserves_it_on_repeat(
             "RELEASE_BACKUP_IMAGE": f"local/dev-scaffold-backup:{revision}",
             "BACKUP_LOCAL_PATH": str(tmp_path / "repository"),
             "BACKUP_PUBLICATION_PATH": str(tmp_path / "publication"),
+            "BACKUP_DATABASE_BACKEND": "postgresql",
+            "BACKUP_PUBLICATION_REPOSITORY": "/publication",
             "BACKUP_RUNTIME_GID": str(os.getgid()),
             "RELEASE_BACKEND_IMAGE": f"local/dev-scaffold-backend:{revision}",
             "RELEASE_WEB_IMAGE": f"local/dev-scaffold-web:{revision}",

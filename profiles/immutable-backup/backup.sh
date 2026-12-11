@@ -10,7 +10,6 @@ readonly BACKUP_TAG="${BACKUP_TAG:-postgres}"
 readonly ROLLBACK_SCOPE="${BACKUP_TAG}-rollback"
 readonly BACKUP_FILENAME="${BACKUP_FILENAME:-database.dump}"
 readonly BACKUP_STATUS_DIR="${BACKUP_STATUS_DIR:-/backup-status}"
-readonly BACKUP_PUBLICATION_REPOSITORY="${BACKUP_PUBLICATION_REPOSITORY-/publication}"
 VERIFICATION_DB=""
 RESTORE_FILE=""
 
@@ -117,8 +116,8 @@ require_repository() {
 }
 
 copy_repository() (
-  [[ -n "${BACKUP_PUBLICATION_REPOSITORY}" ]] || return 0
-  local publication="${BACKUP_PUBLICATION_REPOSITORY}"
+  local publication="${BACKUP_PUBLICATION_REPOSITORY?Set the backup publication repository}"
+  [[ -n "${publication}" ]] || return 0
   require_repository
   if [[ "${RESTIC_REPOSITORY}" -ef "${publication}" ]]; then
     echo "Source and publication repositories must be separate." >&2
@@ -146,7 +145,7 @@ postgres_credentials() {
 }
 
 backup_stream() {
-  case "${BACKUP_DATABASE_BACKEND:-postgresql}" in
+  case "${BACKUP_DATABASE_BACKEND:?Set the backup database backend}" in
     postgresql)
       postgres_credentials
       pg_dump --host "${PGHOST}" --username "${POSTGRES_USER}" \

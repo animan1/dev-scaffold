@@ -90,6 +90,7 @@ esac
 
 def _verification_environment(fake_bin: Path, status: Path) -> dict[str, str]:
     return os.environ | {
+        "BACKUP_DATABASE_BACKEND": "postgresql",
         "BACKUP_STATUS_DIR": str(status),
         "PATH": f"{fake_bin}:{os.environ['PATH']}",
         "POSTGRES_DB": "app",
