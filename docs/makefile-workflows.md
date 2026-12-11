@@ -17,15 +17,15 @@ make profiles
 ```
 
 Run `make setup` on hosts that will develop or validate source. Prepare
-configuration with `prepare-<env>` for the intended environment, for example:
+configuration with `prepare-<env>` for the intended environment:
 
 ```sh
-make prepare-prod
+make prepare-<env>
 ```
 
-On a development host, `make prepare-dev` creates `deploy/.env.dev` from the
-template when missing and preserves existing values. Backups stay off unless
-enabled in that file.
+Preparation creates `deploy/.env.<env>` from its template when missing and
+preserves existing values. Development backups stay off unless enabled in
+the dev env file.
 
 After upgrading an existing production checkout, run `make prepare-prod` before
 other release commands to update the private env file for the shared Make and
