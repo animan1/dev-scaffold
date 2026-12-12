@@ -10,6 +10,7 @@ BACKUP_DOCKERFILE := profiles/immutable-backup/Dockerfile
 DEPENDENCY_IMAGE_FILES += $(BACKUP_DOCKERFILE) profiles/immutable-backup/profile.mk
 BACKUP_COMPOSE_FILE := profiles/immutable-backup/compose.yml
 BACKUP_PUBLICATION_FILES = -f $(BACKUP_COMPOSE_FILE) -f profiles/immutable-backup/publication.compose.yml
+BACKUP_PROD_FILES = $(BACKUP_PUBLICATION_FILES) -f profiles/immutable-backup/monitor.compose.yml
 BACKUP_EXERCISE_COMPOSE_FILE := profiles/immutable-backup/exercise.compose.yml
 BACKUP_EXERCISE_ROOT ?= $(CURDIR)/.tmp/immutable-backup-exercise
 BACKUP_EXERCISE_PROJECT ?= $(PROJECT_NAME)-backup-exercise
@@ -23,14 +24,14 @@ BACKUP_SNAPSHOT ?= latest
 BACKUP_RESTORE_CONFIRM_VALUE := restore-production-database
 BACKUP_BUILD ?= $(MAKE) build-backup-image
 
-PROD_COMPOSE_FILES += $(BACKUP_PUBLICATION_FILES) -f profiles/immutable-backup/monitor.compose.yml
+PROD_COMPOSE_FILES += $(BACKUP_PROD_FILES)
 ifeq ($(SCAFFOLD_PROFILE),react-vite)
-EPHEMERAL_COMPOSE_FILES += $(BACKUP_PUBLICATION_FILES) -f profiles/immutable-backup/monitor.compose.yml
-BACKUP_COMPOSE_CONTRACT_FILES = -f deploy/docker-compose.prod.yml $(BACKUP_PUBLICATION_FILES)
+EPHEMERAL_COMPOSE_FILES += $(BACKUP_PROD_FILES)
+BACKUP_COMPOSE_CONTRACT_FILES = -f deploy/docker-compose.prod.yml $(BACKUP_PROD_FILES)
 BACKUP_COMPOSE_CONTRACT_PROJECT_DIRECTORY =
 BACKUP_WRITER_SERVICES ?= backend monitor backup
 else ifeq ($(SCAFFOLD_PROFILE),server-rendered-django)
-BACKUP_COMPOSE_CONTRACT_FILES = -f $(RELEASE_COMPOSE_FILE) $(BACKUP_PUBLICATION_FILES)
+BACKUP_COMPOSE_CONTRACT_FILES = -f $(RELEASE_COMPOSE_FILE) $(BACKUP_PROD_FILES)
 BACKUP_COMPOSE_CONTRACT_PROJECT_DIRECTORY = --project-directory .
 BACKUP_WRITER_SERVICES ?= app monitor backup
 else
