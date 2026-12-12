@@ -19,7 +19,7 @@ def _module() -> SimpleNamespace:
 @pytest.mark.parametrize(
     "database_url", ["", "sqlite:///custom.sqlite3", "postgresql://app:app@db/app", None]
 )
-def test_prepare_database_preserves_explicit_choice(
+def test_validate_database_settings_preserves_explicit_choice(
     tmp_path: Path, database_url: str | None
 ) -> None:
     module = _module()
@@ -31,14 +31,20 @@ def test_prepare_database_preserves_explicit_choice(
     private.write_text(original)
     if database_url in ("", "sqlite:///custom.sqlite3"):
         with pytest.raises(module.ConfigurationError, match="DATABASE_URL was preserved"):
-            module.prepare_database(settings, path=str(private), required=True, fix=True)
+            module.validate_database_settings(
+                settings, path=str(private), require_postgres=True, fix=True
+            )
         assert private.read_text() == original
     elif database_url is None:
-        module.prepare_database(settings, path=str(private), required=True, fix=True)
+        module.validate_database_settings(
+            settings, path=str(private), require_postgres=True, fix=True
+        )
         assert private.read_text().startswith(original)
         assert private.read_text().endswith('DATABASE_URL="postgresql://app:app@db:5432/app"\n')
     else:
-        module.prepare_database(settings, path=str(private), required=True, fix=True)
+        module.validate_database_settings(
+            settings, path=str(private), require_postgres=True, fix=True
+        )
         assert private.read_text() == original
 
 

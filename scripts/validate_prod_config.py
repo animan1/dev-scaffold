@@ -316,8 +316,8 @@ def read_prod_inputs(path, *, without=None):
     )
 
 
-def prepare_database(values, *, path, required, fix):
-    if not required:
+def validate_database_settings(values, *, path, require_postgres, fix):
+    if not require_postgres:
         return
     if "DATABASE_URL" in values:
         database = urlsplit(values["DATABASE_URL"])
@@ -696,9 +696,11 @@ class ConfigurationPreparation:
             f".{self.target}-compose-config", self.env_file_setting, *settings
         )
 
-    def backup_enabled(self):
+    def backup_enabled(self, values):
         selected = make_config("profiles", self.env_file_setting)["selected"]
-        return selected["backup"] != "none"
+        return selected["backup"] != "none" and (
+            not self.dev or "backup" in values.get("DEV_COMPOSE_PROFILES", "").split()
+        )
 
     def validate_ingress_inputs(self, values):
         ingress = values.get("HOST_INGRESS", "0" if self.dev else "1")
@@ -729,7 +731,13 @@ class ConfigurationPreparation:
             path=self.path,
         )
 
-    def validate_settings(self, values, *, publication, ingress, public_host):
+    def validate_settings(self, values, *, backup, publication):
+        validate_database_settings(
+            values, path=self.path, require_postgres=backup or not self.dev, fix=self.fix
+        )
+        ingress, local_tls = self.validate_ingress_inputs(values)
+        values.update(HOST_INGRESS=ingress, LOCAL_TLS=local_tls)
+        public_host = values.get("HOST_INGRESS_HOST", "")
         settings = ()
         if publication:
             prepare_backup_path(values, path=self.path, interactive=self.interactive)
@@ -744,7 +752,10 @@ class ConfigurationPreparation:
             self.validate_model(config, ingress=ingress, public_host=public_host)
         return config
 
-    def prepare_environment(self, config, values, *, publication, ingress, local_tls, public_host):
+    def prepare_environment(self, config, values, *, publication):
+        ingress = values["HOST_INGRESS"]
+        local_tls = values["LOCAL_TLS"]
+        public_host = values.get("HOST_INGRESS_HOST", "")
         if publication and self.fix:
             prepare_backup_group(
                 values, path=self.path, interactive=self.interactive,
@@ -773,20 +784,10 @@ class ConfigurationPreparation:
 
     def run(self):
         values = read_prod_inputs(self.path)
-        backup = self.backup_enabled() and (
-            not self.dev or "backup" in values.get("DEV_COMPOSE_PROFILES", "").split()
-        )
-        prepare_database(values, path=self.path, required=backup or not self.dev, fix=self.fix)
-        ingress, local_tls = self.validate_ingress_inputs(values)
-        public_host = values.get("HOST_INGRESS_HOST", "")
+        backup = self.backup_enabled(values)
         publication = backup and not self.dev
-        config = self.validate_settings(
-            values, publication=publication, ingress=ingress, public_host=public_host
-        )
-        self.prepare_environment(
-            config, values, publication=publication, ingress=ingress,
-            local_tls=local_tls, public_host=public_host,
-        )
+        config = self.validate_settings(values, backup=backup, publication=publication)
+        self.prepare_environment(config, values, publication=publication)
 
 
 def main():
