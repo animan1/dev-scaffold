@@ -668,7 +668,7 @@ def verify_deployment_state(state):
 def render_config(path, dev, *, environment):
     target = "dev" if dev else "prod"
     command = [
-        environment.get("CONFIG_MAKE", "make"),
+        "make",
         "--no-print-directory",
         "-f",
         str(Path(__file__).resolve().parents[1] / "Makefile"),
