@@ -634,17 +634,26 @@ if __name__ == "__main__":
         if sys.argv[1:2] == ["--deployment-state"]:
             prepare_deployment_state(*sys.argv[2:])
             sys.exit(0)
-        if sys.argv[1:2] == ["--prepare-dev-database"]:
-            prepare_dev_database(sys.argv[2])
+        if sys.argv[1:2] == ["--backup-inputs"]:
+            if len(sys.argv) < 3 or not sys.argv[2]:
+                raise ConfigurationError("--backup-inputs requires an env file path")
+            path = sys.argv[2]
+            command = sys.argv[3:]
+            if command:
+                profiles = os.environ.get("DEV_COMPOSE_PROFILES", "").split()
+                if "backup" in profiles and os.environ.get("SCAFFOLD_BACKUP_PROFILE") != "none":
+                    prepare_dev_database(path)
+                try:
+                    config = json.loads(subprocess.check_output(command, text=True))
+                except subprocess.CalledProcessError:
+                    sys.exit("Unable to resolve the development Compose configuration")
+            else:
+                config = json.load(sys.stdin)
+            validate_backup_inputs(config, path=path)
             sys.exit(0)
         config = json.load(sys.stdin)
         if sys.argv[1:2] == ["--host-ingress"]:
             validate_ingress(config, config["services"][sys.argv[2]]["environment"])
-            sys.exit(0)
-        if sys.argv[1:2] == ["--backup-inputs"]:
-            if len(sys.argv) != 3 or not sys.argv[2]:
-                raise ConfigurationError("--backup-inputs requires an env file path")
-            validate_backup_inputs(config, path=sys.argv[2])
             sys.exit(0)
         validate(
             config,

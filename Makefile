@@ -603,17 +603,20 @@ prepare-prod: PREPARE_ENV_FILE = $(PROD_ENV_FILE)
 prepare-prod: PREPARE_TLS_MODE = PROD_ENV_FILE="$(PROD_ENV_FILE)" python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --tls-mode "$(HOST_INGRESS)" "$(LOCAL_TLS)"
 prepare-dev prepare-prod:
 	@bash "$(SCAFFOLD_ROOT)deploy/setup-env.sh" "$(PREPARE_ENV_FILE)" "$(SCAFFOLD_ROOT)deploy/.env.$(@:prepare-%=%).example"
-	@$(PREPARE_DATABASE_CONFIG)
 	@$(PREPARE_TLS_MODE)
 	@$(MAKE) --no-print-directory -f "$(SCAFFOLD_ROOT)Makefile" .$@
 
 .prepare-dev:
-	@set -e -o pipefail; prepare_interactive=0; \
+	@prepare_interactive=0; \
 		if [ -t 0 ]; then prepare_interactive=1; fi; \
-		config="$$( $(COMPOSE_DEV) config --format json )"; \
-		printf '%s\n' "$$config" | \
-		PREPARE_INTERACTIVE=$$prepare_interactive \
-		python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --backup-inputs "$(DEV_ENV_FILE)"
+		PREPARE_INTERACTIVE=$$prepare_interactive DEV_COMPOSE_PROFILES="$(DEV_COMPOSE_PROFILES)" \
+		SCAFFOLD_BACKUP_PROFILE="$(SCAFFOLD_BACKUP_PROFILE)" \
+		python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --backup-inputs "$(DEV_ENV_FILE)" \
+		"$(MAKE_COMMAND)" --no-print-directory -f "$(SCAFFOLD_ROOT)Makefile" .dev-compose-config
+
+.PHONY: .dev-compose-config
+.dev-compose-config:
+	@$(COMPOSE_DEV) config --format json
 
 .prepare-prod:
 	@set -o pipefail; prepare_interactive=0; \

@@ -402,10 +402,43 @@ def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
     assert "preserve-me" not in repeat.stdout
 
 
+def test_prepare_dev_loads_database_setting_before_rendering_backups(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_docker = tmp_path / "docker"
+    fake_docker.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        '  *"config --environment") exit 0 ;;\n'
+        '  *"deploy/docker-compose.dev-postgres.yml"*"config --format json")\n'
+        "    printf '%s\\n' '{\"services\":{}}' ;;\n"
+        "  *) exit 1 ;;\n"
+        "esac\n"
+    )
+    fake_docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    env_file = tmp_path / ".env.dev"
+    env_file.write_text("DEV_COMPOSE_PROFILES=--profile backup\n")
+    result = subprocess.run(
+        ["make", "SCAFFOLD_PROFILE=react-vite", f"DEV_ENV_FILE={env_file}", "prepare-dev"],
+        cwd=_repository_root(),
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Configured DATABASE_URL" in result.stdout
+    assert 'DATABASE_URL="postgresql://app:app@db:5432/app"' in env_file.read_text()
+
+
 def test_react_can_use_postgres_without_backups(tmp_path: Path) -> None:
     env_file = tmp_path / ".env.dev"
     env_file.write_text("DATABASE_URL=postgresql://app:app@db:5432/app\n")
-    common = ("--dry-run", "SCAFFOLD_PROFILE=react-vite", f"DEV_ENV_FILE={env_file}", "prepare-dev")
+    common = (
+        "--dry-run",
+        "SCAFFOLD_PROFILE=react-vite",
+        f"DEV_ENV_FILE={env_file}",
+        ".dev-compose-config",
+    )
     enabled = _make(*common).stdout
     disabled = _make(*common, "DATABASE_URL=").stdout
     assert "-f deploy/docker-compose.dev-postgres.yml" in enabled
