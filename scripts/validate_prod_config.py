@@ -448,7 +448,7 @@ def prepare_local_tls(host, *, generate, fix):
         os.umask(previous_umask)
 
 
-def prepare_backup_path(values, *, path, interactive):
+def prepare_backup_path(values, *, path, interactive, project):
     value = values.get("BACKUP_LOCAL_PATH", "")
     if value.strip():
         validate_backup_path(value)
@@ -460,7 +460,7 @@ def prepare_backup_path(values, *, path, interactive):
             str(Path(value).with_name(Path(value).name + "-publication"))
             if value
             else str(
-                Path.home() / ".local/share" / Path.cwd().name / "backups-publication"
+                Path.home() / ".local/share" / project / "backups-publication"
             )
         )
         publication = prompt_backup_input(
@@ -731,7 +731,7 @@ class ConfigurationPreparation:
             path=self.path,
         )
 
-    def validate_settings(self, values, *, backup, publication):
+    def validate_settings(self, values, *, backup):
         validate_database_settings(
             values, path=self.path, require_postgres=backup or not self.dev, fix=self.fix
         )
@@ -739,8 +739,13 @@ class ConfigurationPreparation:
         values.update(HOST_INGRESS=ingress, LOCAL_TLS=local_tls)
         public_host = values.get("HOST_INGRESS_HOST", "")
         settings = ()
-        if publication:
-            prepare_backup_path(values, path=self.path, interactive=self.interactive)
+        if backup:
+            project = Path.cwd().name
+            if self.dev:
+                project = f"{project}-dev"
+            prepare_backup_path(
+                values, path=self.path, interactive=self.interactive, project=project
+            )
             if self.fix and not values.get("BACKUP_RUNTIME_GID"):
                 # Resolve and validate the service model before provisioning its group.
                 settings = (f"BACKUP_RUNTIME_GID={os.getgid()}",)
@@ -752,11 +757,13 @@ class ConfigurationPreparation:
             self.validate_model(config, ingress=ingress, public_host=public_host)
         return config
 
-    def prepare_environment(self, config, values, *, publication):
+    def prepare_environment(self, config, values, *, backup):
         ingress = values["HOST_INGRESS"]
         local_tls = values["LOCAL_TLS"]
         public_host = values.get("HOST_INGRESS_HOST", "")
-        if publication and self.fix:
+        if backup and self.fix:
+            if self.dev:
+                values = {**values, "COMPOSE_PROJECT_NAME": config["name"]}
             prepare_backup_group(
                 values, path=self.path, interactive=self.interactive,
                 runtime_gid=os.getenv("BACKUP_RUNTIME_GID"),
@@ -785,9 +792,8 @@ class ConfigurationPreparation:
     def run(self):
         values = read_prod_inputs(self.path)
         backup = self.backup_enabled(values)
-        publication = backup and not self.dev
-        config = self.validate_settings(values, backup=backup, publication=publication)
-        self.prepare_environment(config, values, publication=publication)
+        config = self.validate_settings(values, backup=backup)
+        self.prepare_environment(config, values, backup=backup)
 
 
 def main():

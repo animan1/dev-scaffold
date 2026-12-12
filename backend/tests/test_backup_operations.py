@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import grp
 import json
 import os
 import re
@@ -347,7 +348,7 @@ def test_development_backup_uses_shared_worker_and_separate_store(
     assert "profiles/immutable-backup/development.compose.yml" in result
     assert f' --env-file "{env_file}"' in result
     assert "BACKUP_PASSWORD=test-only" not in result
-    assert "profiles/immutable-backup/publication.compose.yml" not in result
+    assert "profiles/immutable-backup/publication.compose.yml" in result
     assert ".build-backup-image-dev" in result
     assert "backup-storage-ready-dev" in result
     assert "backup-database-ready-dev" in result
@@ -372,6 +373,39 @@ def test_setup_builds_and_up_dev_checks_the_configured_backup_image(tmp_path: Pa
     assert "--profile backup" in enabled
     assert "profiles/immutable-backup/development.compose.yml" not in disabled
     assert f' --env-file "{env_file}"' in disabled
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="Needs the Docker Compose client")
+@pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
+def test_development_backup_renders_the_publication_mount(profile: str, tmp_path: Path) -> None:
+    env_file = tmp_path / ".env.dev"
+    publication = tmp_path / "publication"
+    env_file.write_text(
+        "DEV_COMPOSE_PROFILES=--profile backup\n"
+        "DATABASE_URL=postgresql://app:app@db:5432/app\n"
+        "BACKUP_RUNTIME_GID=10001\n"
+        f'BACKUP_PUBLICATION_PATH="{publication}"\n'
+    )
+    model = subprocess.check_output(
+        [
+            "make",
+            "--no-print-directory",
+            f"SCAFFOLD_PROFILE={profile}",
+            "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
+            "PROJECT_NAME=dev-scaffold",
+            f"DEV_ENV_FILE={env_file}",
+            ".dev-compose-config",
+        ],
+        cwd=_repository_root(),
+        text=True,
+    )
+    backup = json.loads(model)["services"]["backup"]
+    assert backup["image"] == "local/dev-scaffold-dev-backup:dev"
+    assert backup["environment"]["BACKUP_PUBLICATION_REPOSITORY"] == "/publication"
+    assert any(
+        mount["source"] == str(publication) and mount["target"] == "/publication"
+        for mount in backup["volumes"]
+    )
 
 
 @pytest.mark.parametrize(
@@ -414,16 +448,21 @@ def test_prepare_dev_loads_database_setting_before_rendering_backups(
     fake_docker.write_text(
         "#!/bin/sh\n"
         'case "$*" in\n'
-        '  *"config --environment") printf \'%s\\n\' "DEV_COMPOSE_PROFILES=--profile backup" ;;\n'
+        '  *"config --environment") cat "$3" ;;\n'
         '  *"deploy/docker-compose.dev-postgres.yml"*"config --format json")\n'
-        '    printf \'%s\\n\' \'{"services":{"backend":{"environment":{}}}}\' ;;\n'
+        '    printf \'%s\\n\' \'{"name":"dev-scaffold-dev","services":{"backend":{"environment":{}}}}\' ;;\n'
         "  *) exit 1 ;;\n"
         "esac\n"
     )
     fake_docker.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     env_file = tmp_path / ".env.dev"
-    env_file.write_text("DEV_COMPOSE_PROFILES=--profile backup\n")
+    env_file.write_text(
+        "DEV_COMPOSE_PROFILES=--profile backup\n"
+        f"BACKUP_PUBLICATION_PATH={tmp_path}/publication\n"
+        f"BACKUP_GROUP={grp.getgrgid(os.getgid()).gr_name}\n"
+        f"BACKUP_RUNTIME_GID={os.getgid()}\n"
+    )
     result = subprocess.run(
         ["make", "SCAFFOLD_PROFILE=react-vite", f"DEV_ENV_FILE={env_file}", "prepare-dev"],
         cwd=_repository_root(),
