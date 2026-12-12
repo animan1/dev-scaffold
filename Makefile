@@ -457,8 +457,8 @@ EPHEMERAL_URL_ROOT = http://127.0.0.1:$(EPHEMERAL_HTTP_PORT)
 EPHEMERAL_CURL_CMD = curl -fsS -H 'Host: $(HOST_INGRESS_HOST)' -H 'X-Forwarded-Proto: https'
 verify-ephemeral:
 	@set -o pipefail; $(COMPOSE_EPHEMERAL) config --format json | \
-		HOST_INGRESS_HOST="$(HOST_INGRESS_HOST)" PYTHONPATH="$(SCAFFOLD_ROOT)scripts" \
-		python3 -c 'import json, sys; from validate_prod_config import validate_ingress; config = json.load(sys.stdin); validate_ingress(config, config["services"][sys.argv[1]]["environment"])' "$(APPLICATION_SERVICE)"
+		PYTHONPATH="$(SCAFFOLD_ROOT)scripts" \
+		python3 -c 'import json, sys; from validate_prod_config import validate_ingress; config = json.load(sys.stdin); validate_ingress(config, config["services"][sys.argv[1]]["environment"], public_host=sys.argv[2])' "$(APPLICATION_SERVICE)" "$(HOST_INGRESS_HOST)"
 	@location="$$(curl -fsS -D - -o /dev/null \
 		-H 'Host: $(HOST_INGRESS_HOST)' -H 'X-Forwarded-Proto: https' \
 		'$(URL_ROOT)/admin' \

@@ -36,7 +36,7 @@ def valid_host(host):
     )
 
 
-def validate_ingress(config, application):
+def validate_ingress(config, application, *, public_host=""):
     try:
         services = config["services"]
         origin = services.get("nginx", services.get("web", {}))
@@ -56,7 +56,7 @@ def validate_ingress(config, application):
         ]
         if not all(valid_host(host) for host in hosts):
             raise ConfigurationError("Invalid DJANGO_ALLOWED_HOSTS for host ingress")
-        public = os.environ.get("HOST_INGRESS_HOST", "")
+        public = public_host
         if public:
             address = urlsplit("//" + public)
             domain = address.hostname or ""
@@ -112,17 +112,15 @@ def validate_backup_path(value, name="BACKUP_LOCAL_PATH"):
         raise ConfigurationError(f"{name} must be an absolute host directory")
 
 
-def run_host_command(command, privileged=False):
+def run_host_command(command, privileged=False, *, interactive=False):
     if privileged and os.geteuid() != 0:
-        sudo = (
-            ["sudo"] if os.environ.get("PREPARE_INTERACTIVE") == "1" else ["sudo", "-n"]
-        )
+        sudo = ["sudo"] if interactive else ["sudo", "-n"]
         command = [*sudo, "--", *command]
     print("+ " + shlex.join(command), file=sys.stderr, flush=True)
     subprocess.run(command, check=True, stdin=subprocess.DEVNULL)
 
 
-def prepare_backup_group(values, *, path):
+def prepare_backup_group(values, *, path, interactive=False, runtime_gid=None):
     project = values.get("COMPOSE_PROJECT_NAME") or Path.cwd().name
     name = values.get("BACKUP_GROUP") or f"{project}-backup"
     if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", name):
@@ -137,7 +135,7 @@ def prepare_backup_group(values, *, path):
             if sys.platform == "darwin"
             else ["groupadd", name]
         )
-        run_host_command(command, privileged=True)
+        run_host_command(command, privileged=True, interactive=interactive)
         group = grp.getgrnam(name)
     if os.geteuid() != 0:
         operator = pwd.getpwuid(os.getuid())
@@ -160,14 +158,14 @@ def prepare_backup_group(values, *, path):
                 if sys.platform == "darwin"
                 else ["usermod", "-a", "-G", name, operator.pw_name]
             )
-            run_host_command(command, privileged=True)
+            run_host_command(command, privileged=True, interactive=interactive)
         if group.gr_gid not in {os.getgid(), *os.getgroups()}:
             print(
                 f"Open a new login session to activate membership in {name}.",
                 file=sys.stderr,
             )
     gid = str(group.gr_gid)
-    if os.environ.get("BACKUP_RUNTIME_GID", gid) != gid:
+    if runtime_gid is not None and runtime_gid != gid:
         raise ConfigurationError(
             "BACKUP_RUNTIME_GID must match the selected BACKUP_GROUP"
         )
@@ -244,7 +242,7 @@ def new_backup_password(config):
 
 
 def prompt_backup_input(name, secret=True, default=None, config=None, *, path):
-    if not path or os.environ.get("PREPARE_INTERACTIVE") != "1":
+    if not path:
         raise ConfigurationError(
             f"Missing required backup input: {name}; supply it for non-interactive use"
         )
@@ -370,7 +368,7 @@ def normalize_prod_make_inputs(path):
     return saved
 
 
-def prepare_tls_mode(default_ingress, default_local, *, path):
+def prepare_tls_mode(default_ingress, default_local, *, path, interactive=False):
     saved = normalize_prod_make_inputs(path)
     ingress = saved.get("HOST_INGRESS", default_ingress)
     missing = []
@@ -383,7 +381,7 @@ def prepare_tls_mode(default_ingress, default_local, *, path):
                 raise ConfigurationError(f"{name} must be 0 or 1")
             continue
         value = default
-        if os.environ.get("PREPARE_INTERACTIVE") == "1" and (name == "HOST_INGRESS" or ingress == "0"):
+        if interactive and (name == "HOST_INGRESS" or ingress == "0"):
             description = (
                 "Use a host proxy for HTTPS" if name == "HOST_INGRESS"
                 else "Generate a self-signed certificate for local HTTPS"
@@ -403,11 +401,11 @@ def prepare_tls_mode(default_ingress, default_local, *, path):
     return saved | dict(missing)
 
 
-def prepare_ingress_port(*, path, fix=True):
+def prepare_ingress_port(*, path, override="", fix=True, interactive=False):
     name = "HOST_INGRESS_PORT"
     configured = read_prod_inputs(path, without=name).get(name, "")
-    port = os.environ.get(name) or configured
-    if fix and not port and os.environ.get("PREPARE_INTERACTIVE") == "1":
+    port = override or configured
+    if fix and not port and interactive:
         try:
             port = input("Host ingress origin port (HOST_INGRESS_PORT) [18080]: ").strip() or "18080"
         except (EOFError, OSError, KeyboardInterrupt):
@@ -447,13 +445,13 @@ def prepare_local_tls(host, *, generate, fix):
         os.umask(previous_umask)
 
 
-def prepare_backup_path(values, *, path, fix):
+def prepare_backup_path(values, *, path, fix, interactive, runtime_gid=None):
     value = values.get("BACKUP_LOCAL_PATH", "")
     if value.strip():
         validate_backup_path(value)
     publication = values.get("BACKUP_PUBLICATION_PATH", "")
     if not publication.strip():
-        if not fix or os.environ.get("PREPARE_INTERACTIVE") != "1":
+        if not interactive:
             raise ConfigurationError("Missing required backup input: BACKUP_PUBLICATION_PATH")
         default = (
             str(Path(value).with_name(Path(value).name + "-publication"))
@@ -479,10 +477,21 @@ def prepare_backup_path(values, *, path, fix):
                 "Source and publication repositories must be separate, non-nested directories"
             )
     if fix:
-        prepare_backup_group(values, path=path)
+        prepare_backup_group(
+            values, path=path, interactive=interactive, runtime_gid=runtime_gid
+        )
 
 
-def validate(config, application_service="backend", *, interactive=True, path=None, dev=False):
+def validate(
+    config,
+    application_service="backend",
+    *,
+    interactive=True,
+    path=None,
+    dev=False,
+    host_ingress=False,
+    public_host="",
+):
     services = config["services"]
     application = services[application_service]["environment"]
     if dev and urlsplit(application.get("DATABASE_URL") or "").scheme in ("", "sqlite", "sqlite3"):
@@ -513,8 +522,8 @@ def validate(config, application_service="backend", *, interactive=True, path=No
         or unquote(url.path[1:]) != database["POSTGRES_DB"]
     ):
         raise ConfigurationError("DATABASE_URL does not match the database credentials")
-    if not dev and os.environ.get("HOST_INGRESS") == "1":
-        validate_ingress(config, application)
+    if not dev and host_ingress:
+        validate_ingress(config, application, public_host=public_host)
     validate_backup_inputs(config, interactive=interactive, path=path)
 
 
@@ -540,7 +549,7 @@ def validate_backup_inputs(config, *, interactive=True, path):
                     raise ConfigurationError(f"Missing required backup input: {source}")
 
 
-def prepare_backup_paths(config, *, fix=True):
+def prepare_backup_paths(config, *, fix=True, interactive=False):
     services = config["services"]
     if "backup" not in services:
         return
@@ -600,7 +609,7 @@ def prepare_backup_paths(config, *, fix=True):
                 owner += ["-o", str(existing.st_uid if existing else os.getuid())]
             changes.append(["install", "-d", *owner, "-m", f"{mode:o}", str(path)])
         for command in changes:
-            run_host_command(command, privileged="-o" in command)
+            run_host_command(command, privileged="-o" in command, interactive=interactive)
     except (KeyError, TypeError, ValueError):
         raise ConfigurationError(
             "Backup path consumers must declare numeric UID:GID ownership"
@@ -656,69 +665,105 @@ def verify_deployment_state(state):
         )
 
 
-def render_config(path, dev):
-    environment = "dev" if dev else "prod"
+def render_config(path, dev, *, environment):
+    target = "dev" if dev else "prod"
     command = [
-        os.environ.get("CONFIG_MAKE", "make"),
+        environment.get("CONFIG_MAKE", "make"),
         "--no-print-directory",
         "-f",
         str(Path(__file__).resolve().parents[1] / "Makefile"),
-        f".{environment}-compose-config",
-        f"{environment.upper()}_ENV_FILE={path}",
+        f".{target}-compose-config",
+        f"{target.upper()}_ENV_FILE={path}",
     ]
     try:
-        return json.loads(subprocess.check_output(command, text=True))
+        return json.loads(subprocess.check_output(command, text=True, env=environment))
     except (OSError, subprocess.CalledProcessError, json.JSONDecodeError):
         raise ConfigurationError("Unable to resolve the Compose configuration") from None
 
 
-def configure(path, *, dev, mode):
-    fix = mode != "check"
-    interactive = mode == "interactive"
-    os.environ["PREPARE_INTERACTIVE"] = "1" if interactive else "0"
-    values = read_prod_inputs(path)
-    if dev:
-        profiles = values.get("DEV_COMPOSE_PROFILES", os.environ.get("DEV_COMPOSE_PROFILES", "")).split()
-        if fix and "backup" in profiles and os.environ.get("SCAFFOLD_BACKUP_PROFILE") != "none":
-            prepare_dev_database(path)
-    else:
+class ConfigurationPreparation:
+    def __init__(self, path, *, dev, mode, environment):
+        self.path = path
+        self.dev = dev
+        self.fix = mode != "check"
+        self.interactive = mode == "interactive"
+        self.environment = environment
+        self.public_host = environment.get("HOST_INGRESS_HOST", "")
+
+    def prepare_prod_inputs(self, values):
         ingress = values.get("HOST_INGRESS", "1")
         local_tls = values.get("LOCAL_TLS", "0")
         if ingress not in ("0", "1") or local_tls not in ("0", "1"):
             raise ConfigurationError("HOST_INGRESS and LOCAL_TLS must be 0 or 1")
-        if fix:
-            values.update(prepare_tls_mode(ingress, local_tls, path=path))
-        os.environ["HOST_INGRESS"] = values.get("HOST_INGRESS", ingress)
-        if os.environ["HOST_INGRESS"] == "1":
-            prepare_ingress_port(path=path, fix=fix)
-        if values.get("SCAFFOLD_BACKUP_PROFILE") != "none":
-            prepare_backup_path(values, path=path, fix=fix)
-
-    config = render_config(path, dev)
-    backup = config["services"].get("backup")
-    application = os.environ.get("APPLICATION_SERVICE") or (
-        "app" if "app" in config["services"] else "backend"
-    )
-    validate(config, application, interactive=interactive, path=path, dev=dev)
-    if interactive and backup and any(
-        not str(backup["environment"].get(name) or "").strip()
-        for name in ("RESTIC_PASSWORD", "RESTIC_REPOSITORY")
-    ):
-        config = render_config(path, dev)
-        validate(config, application, interactive=False, dev=dev)
-    prepare_backup_paths(config, fix=fix)
-    if not dev:
-        if os.environ["HOST_INGRESS"] == "0":
-            prepare_local_tls(
-                os.environ.get("HOST_INGRESS_HOST") or "127.0.0.1",
-                generate=values.get("LOCAL_TLS", local_tls) == "1",
-                fix=fix,
+        if self.fix:
+            values.update(
+                prepare_tls_mode(ingress, local_tls, path=self.path, interactive=self.interactive)
             )
-        directory = os.environ.get("DEPLOYMENT_STATE_DIR") or str(
-            Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "dev-scaffold"
+        if values.get("HOST_INGRESS", ingress) == "1":
+            prepare_ingress_port(
+                path=self.path,
+                override=self.environment.get("HOST_INGRESS_PORT", ""),
+                fix=self.fix,
+                interactive=self.interactive,
+            )
+        if values.get("SCAFFOLD_BACKUP_PROFILE") != "none":
+            prepare_backup_path(
+                values,
+                path=self.path,
+                fix=self.fix,
+                interactive=self.interactive,
+                runtime_gid=self.environment.get("BACKUP_RUNTIME_GID"),
+            )
+        return values.get("HOST_INGRESS", ingress), values.get("LOCAL_TLS", local_tls)
+
+    def run(self):
+        values = read_prod_inputs(self.path)
+        environment = self.environment
+        ingress, local_tls = "0", "0"
+        if self.dev:
+            profiles = values.get(
+                "DEV_COMPOSE_PROFILES", environment.get("DEV_COMPOSE_PROFILES", "")
+            ).split()
+            if (
+                self.fix
+                and "backup" in profiles
+                and environment.get("SCAFFOLD_BACKUP_PROFILE") != "none"
+            ):
+                prepare_dev_database(self.path)
+        else:
+            ingress, local_tls = self.prepare_prod_inputs(values)
+            environment = {**environment, "HOST_INGRESS": ingress}
+
+        config = render_config(self.path, self.dev, environment=environment)
+        backup = config["services"].get("backup")
+        application = environment.get("APPLICATION_SERVICE") or (
+            "app" if "app" in config["services"] else "backend"
         )
-        project = os.environ.get("PROJECT_NAME") or config["name"].removesuffix("-prod")
-        if fix:
+        validation = dict(
+            dev=self.dev, host_ingress=ingress == "1", public_host=self.public_host
+        )
+        validate(config, application, interactive=self.interactive, path=self.path, **validation)
+        if self.interactive and backup and any(
+            not str(backup["environment"].get(name) or "").strip()
+            for name in ("RESTIC_PASSWORD", "RESTIC_REPOSITORY")
+        ):
+            config = render_config(self.path, self.dev, environment=environment)
+            validate(config, application, interactive=False, **validation)
+        prepare_backup_paths(config, fix=self.fix, interactive=self.interactive)
+        if not self.dev:
+            self.prepare_prod_host(config, ingress, local_tls)
+
+    def prepare_prod_host(self, config, ingress, local_tls):
+        if ingress == "0":
+            prepare_local_tls(
+                self.public_host or "127.0.0.1", generate=local_tls == "1", fix=self.fix
+            )
+        directory = self.environment.get("DEPLOYMENT_STATE_DIR") or str(
+            Path(self.environment.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+            / "dev-scaffold"
+        )
+        project = self.environment.get("PROJECT_NAME") or config["name"].removesuffix("-prod")
+        if self.fix:
             prepare_deployment_state(directory, project)
         else:
             verify_deployment_state(deployment_state_path(directory, project))
@@ -731,7 +776,9 @@ def main():
     parser.add_argument("-m", "--mode", choices=("check", "fix", "interactive"), default="check")
     options = parser.parse_args()
     try:
-        configure(options.env_file, dev=options.dev, mode=options.mode)
+        ConfigurationPreparation(
+            options.env_file, dev=options.dev, mode=options.mode, environment=os.environ.copy()
+        ).run()
     except ConfigurationError as error:
         parser.exit(1, f"{error}\n")
     except (OSError, subprocess.CalledProcessError, KeyboardInterrupt):
