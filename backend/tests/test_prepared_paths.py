@@ -166,13 +166,13 @@ def test_backup_groups_are_namespaced_and_reused(
     assert private_env.read_bytes() == original
 
 
-def _configuration(directory: Path, sharing: str) -> dict[str, object]:
+def _configuration(directory: Path, sharing: str, target: str = "/backups") -> dict[str, object]:
     return {
         "services": {
             "backup": {
                 "user": "10001:10001",
                 "volumes": [
-                    {"type": "bind", "source": str(directory / "repository"), "target": "/backups"},
+                    {"type": "bind", "source": str(directory / "repository"), "target": target},
                     {
                         "type": "bind",
                         "source": str(directory / "rclone"),
@@ -263,17 +263,27 @@ def test_prepared_paths_preserve_host_owner_and_share_with_fixed_service_uid(
     assert (sentinel.stat().st_uid, sentinel.stat().st_gid) == ownership
 
 
-def test_nonempty_paths_are_not_silently_reowned(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "target,setting",
+    [("/backups", "BACKUP_LOCAL_PATH"), ("/publication", "BACKUP_PUBLICATION_PATH")],
+)
+def test_nonempty_paths_are_not_silently_reowned(tmp_path: Path, target: str, setting: str) -> None:
     module = _module()
     repository = tmp_path / "repository"
     repository.mkdir()
     sentinel = repository / "existing-data"
     sentinel.write_text("preserve")
     owner = repository.stat().st_uid
-    if owner == 10001:
-        pytest.skip("Fixture already belongs to the service")
-    with pytest.raises(module.ConfigurationError, match="explicit ownership migration"):
-        module.prepare_backup_paths(_configuration(tmp_path, ""))
+    gid = repository.stat().st_gid
+    if gid == 10001:
+        pytest.skip("Fixture already belongs to the service group")
+    config = _configuration(tmp_path, "", target)
+    with pytest.raises(module.ConfigurationError, match="explicit ownership migration") as error:
+        module.prepare_backup_paths(config)
+    assert setting in str(error.value)
+    assert str(repository) in str(error.value)
+    assert f"GID {gid}" in str(error.value)
+    assert "BACKUP_RUNTIME_GID requires GID 10001" in str(error.value)
     assert repository.stat().st_uid == owner
     assert sentinel.read_text() == "preserve"
     assert not (tmp_path / "rclone").exists()

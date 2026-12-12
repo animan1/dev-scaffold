@@ -568,8 +568,15 @@ def prepare_backup_paths(config):
                 if not stat.S_ISDIR(existing.st_mode):
                     raise ConfigurationError("Backup preparation requires directories")
                 if existing.st_gid != gid and any(path.iterdir()):
+                    setting = (
+                        "BACKUP_PUBLICATION_PATH"
+                        if mount["target"] == "/publication"
+                        else "BACKUP_LOCAL_PATH"
+                    )
                     raise ConfigurationError(
-                        "Nonempty backup paths need an explicit ownership migration"
+                        f"{setting} points to {path}, a nonempty directory with GID "
+                        f"{existing.st_gid}. BACKUP_RUNTIME_GID requires GID {gid}. "
+                        "An explicit ownership migration is required."
                     )
                 actual = (
                     existing.st_uid,
