@@ -123,3 +123,13 @@ def test_confirmed_rm_dev_removes_development_volumes_and_cache() -> None:
     )
     assert output.index("down -v --remove-orphans") < output.index("frontend/node_modules")
     assert output.index("down -v --remove-orphans") < output.index("frontend/coverage")
+
+
+def test_rm_dev_clears_checkout_state_and_preserves_custom_config() -> None:
+    default = _make("--dry-run", "rm-dev", "CONFIRM=rm-dev", "DEV_COMPOSE_PROFILES=").stdout
+    custom = _make("--dry-run", "rm-dev", "CONFIRM=rm-dev", "DEV_ENV_FILE=/custom/dev.env").stdout
+    assert "rm -f -- deploy/.env.dev" in default
+    assert "rm -f -- /custom/dev.env" not in custom
+    assert "rm -f -- deploy/.env.dev" not in custom
+    for path in ("backend/src/app/db.sqlite3", ".local/backups-dev", ".local/recovery-dev.env"):
+        assert default.index("down -v --remove-orphans") < default.index(path)
