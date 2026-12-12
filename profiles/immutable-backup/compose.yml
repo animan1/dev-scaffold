@@ -46,13 +46,6 @@ services:
       - "${BACKUP_LOCAL_PATH:-backup_working}:/backups"
       - "backup_status:${BACKUP_STATUS_DIR:-/backup-status}"
 
-  monitor:
-    profiles: ["monitoring"]
-    environment:
-      BACKUP_STATUS_DIR: /backup-status
-    volumes:
-      - "backup_status:/backup-status:ro"
-
 volumes:
   backup_status:
   backup_working:
