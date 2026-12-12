@@ -150,8 +150,10 @@ def check_deployment(options):
     if services[backend].get("environment", {}).get("RELEASE_REVISION") != revision:
         raise ValueError(f"{backend} must report the recorded release revision")
     if options.validate_prod_config:
-        os.environ["HOST_INGRESS"], os.environ["HOST_INGRESS_HOST"] = options.validate_prod_config
-        validate(config, backend, interactive=False)
+        ingress, public_host = options.validate_prod_config
+        validate(
+            config, backend, interactive=False, host_ingress=ingress == "1", public_host=public_host
+        )
     if options.only_service:
         if options.only_service not in services:
             raise ValueError(f"release does not configure service {options.only_service}")

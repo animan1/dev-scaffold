@@ -162,12 +162,11 @@ backup-image-versions: build-backup-image ## Print the exact tools installed in 
 backup-database-ready-prod backup-storage-ready-prod backup-prod snapshots-prod backup-test-prod inspect-backup-prod: BACKUP_COMPOSE = $(COMPOSE_PROD)
 
 ifneq ($(filter backup,$(DEV_COMPOSE_PROFILES)),)
-DEV_COMPOSE_FILES += -f $(BACKUP_COMPOSE_FILE) -f profiles/immutable-backup/development.compose.yml
+DEV_COMPOSE_FILES += $(BACKUP_PUBLICATION_FILES) -f profiles/immutable-backup/development.compose.yml
 setup: .build-backup-image-dev
 DEV_RUNTIME_IMAGES = docker image inspect local/$(DEV_COMPOSE_PROJECT)-backup:dev >/dev/null 2>&1 || \
 	{ echo 'Development backup image missing. Run make setup before make up-dev.' >&2; exit 1; }; \
-		set -o pipefail; $(COMPOSE_DEV) config --format json | \
-		PREPARE_INTERACTIVE=0 python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --backup-inputs "$(DEV_ENV_FILE)"
+		python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --dev --env-file "$(DEV_ENV_FILE)"
 endif
 .PHONY: .build-backup-image-dev
 .build-backup-image-dev: RELEASE_BACKUP_IMAGE = local/$(DEV_COMPOSE_PROJECT)-backup:dev

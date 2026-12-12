@@ -187,8 +187,9 @@ and `make setup` before `make up-dev`. React/Vite can use the Compose PostgreSQL
 service independently by setting `DATABASE_URL` to its PostgreSQL URL.
 Backup preparation sets `DATABASE_URL` only when missing. Django reads the
 same setting. Run `make migrate` before backing up a fresh database. Any
-existing SQLite file is preserved. Development ignores
-`BACKUP_PUBLICATION_PATH`.
+existing SQLite file is preserved. Set `BACKUP_PUBLICATION_PATH` in
+`deploy/.env.dev` to a directory separate from production. Both environments
+copy snapshots from their working repositories to their configured host paths.
 
 ```sh
 make backup-<env>
@@ -201,7 +202,8 @@ development app reloads source changes after `make up-dev`. The checkout can
 have uncommitted changes, so the recorded commit may describe only part of the
 source the app was running.
 With backups enabled, `make rm-dev CONFIRM=rm-dev` removes the development
-repository and preserves `deploy/.env.dev`. Keep that file with any dev
+working repository and preserves the host publication repository and
+`deploy/.env.dev`. Keep that file with any dev
 repository you save for recovery.
 
 The configured backup worker periodically creates a backup and runs the same

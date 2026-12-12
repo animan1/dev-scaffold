@@ -351,6 +351,8 @@ def test_preparation_prompts_for_missing_backup_key_and_preserves_it_on_repeat(
     assert missing.returncode != 0
     assert "Missing required backup input: BACKUP_PASSWORD" in missing.stderr
     assert "Traceback" not in missing.stderr
+    assert not (tmp_path / "publication").exists()
+    assert not (tmp_path / "repository").exists()
     private_env = tmp_path / "deploy/.env.prod"
     original = private_env.read_bytes()
     redirected_status, redirected_output = _prompted_prepare(
@@ -638,6 +640,8 @@ def test_production_input_validation_checks_resolved_credentials_without_leaking
     result = subprocess.run(
         [
             sys.executable,
+            "-c",
+            "import json,runpy,sys; runpy.run_path(sys.argv[1])['validate'](json.load(sys.stdin),sys.argv[2],interactive=False)",
             str(_repo_root() / "scripts/validate_prod_config.py"),
             application_service,
         ],
@@ -659,9 +663,8 @@ def test_production_input_validation_checks_resolved_credentials_without_leaking
 @pytest.mark.parametrize(("address", "valid"), [("127.0.0.1", True), ("0.0.0.0", False)])
 @pytest.mark.parametrize(("application", "origin"), [("backend", "nginx"), ("app", "web")])
 def test_host_ingress_only_validation_checks_all_origin_bindings(
-    address: str, valid: bool, application: str, origin: str, monkeypatch: pytest.MonkeyPatch
+    address: str, valid: bool, application: str, origin: str
 ) -> None:
-    monkeypatch.setenv("HOST_INGRESS_HOST", "127.0.0.1")
     config = {
         "services": {
             application: {"environment": {"DJANGO_ALLOWED_HOSTS": "127.0.0.1"}},
@@ -676,9 +679,9 @@ def test_host_ingress_only_validation_checks_all_origin_bindings(
     result = subprocess.run(
         [
             sys.executable,
-            str(_repo_root() / "scripts/validate_prod_config.py"),
-            "--host-ingress",
+            str(_repo_root() / "scripts/validate_ingress.py"),
             application,
+            "127.0.0.1",
         ],
         input=json.dumps(config),
         capture_output=True,

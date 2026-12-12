@@ -19,8 +19,8 @@ def _module() -> SimpleNamespace:
 @pytest.mark.parametrize(
     "database_url", ["", "sqlite:///custom.sqlite3", "postgresql://app:app@db/app", None]
 )
-def test_prepare_dev_database_preserves_explicit_choice(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, database_url: str | None
+def test_validate_database_settings_preserves_explicit_choice(
+    tmp_path: Path, database_url: str | None
 ) -> None:
     module = _module()
     private = tmp_path / ".env.dev"
@@ -29,19 +29,22 @@ def test_prepare_dev_database_preserves_explicit_choice(
         settings["DATABASE_URL"] = database_url
     original = "".join(f"{key}={value}\n" for key, value in settings.items())
     private.write_text(original)
-    monkeypatch.setitem(
-        module.prepare_dev_database.__globals__, "read_prod_inputs", lambda **_: settings
-    )
     if database_url in ("", "sqlite:///custom.sqlite3"):
         with pytest.raises(module.ConfigurationError, match="DATABASE_URL was preserved"):
-            module.prepare_dev_database(str(private))
+            module.validate_database_settings(
+                settings, path=str(private), require_postgres=True, fix=True
+            )
         assert private.read_text() == original
     elif database_url is None:
-        assert module.prepare_dev_database(str(private)) is None
+        module.validate_database_settings(
+            settings, path=str(private), require_postgres=True, fix=True
+        )
         assert private.read_text().startswith(original)
         assert private.read_text().endswith('DATABASE_URL="postgresql://app:app@db:5432/app"\n')
     else:
-        module.prepare_dev_database(str(private))
+        module.validate_database_settings(
+            settings, path=str(private), require_postgres=True, fix=True
+        )
         assert private.read_text() == original
 
 
@@ -97,7 +100,6 @@ def test_generated_backup_password_requires_proven_new_storage(
     production = tmp_path / ".env.prod"
     production.write_text("BACKUP_PASSWORD=production-password\n")
     monkeypatch.setenv("PROD_ENV_FILE", str(production))
-    monkeypatch.setenv("PREPARE_INTERACTIVE", "1")
     if storage == "new":
         key = module.prompt_backup_input("BACKUP_PASSWORD", config=config, path=str(private))
         assert len(key) >= 64
@@ -140,7 +142,7 @@ def test_backup_groups_are_namespaced_and_reused(
     def lookup(group: str) -> grp.struct_group:
         return groups[group]
 
-    def run(command: list[str], privileged: bool = False) -> None:
+    def run(command: list[str], privileged: bool = False, *, interactive: bool = False) -> None:
         assert privileged
         assert name in command
         commands.append(command)
@@ -148,7 +150,7 @@ def test_backup_groups_are_namespaced_and_reused(
 
     monkeypatch.setattr(module.grp, "getgrnam", lookup)
     monkeypatch.setitem(module.prepare_backup_group.__globals__, "run_host_command", run)
-    module.prepare_backup_group({"COMPOSE_PROJECT_NAME": project})
+    module.prepare_backup_group({"COMPOSE_PROJECT_NAME": project}, path=private_env)
     assert len(commands) == 2
     assert commands[0][0] == ("dseditgroup" if platform == "darwin" else "groupadd")
     assert "operator" in commands[1]
@@ -156,7 +158,8 @@ def test_backup_groups_are_namespaced_and_reused(
     assert f'BACKUP_RUNTIME_GID="{gid}"' in private_env.read_text()
     original = private_env.read_bytes()
     module.prepare_backup_group(
-        {"COMPOSE_PROJECT_NAME": project, "BACKUP_GROUP": name, "BACKUP_RUNTIME_GID": str(gid)}
+        {"COMPOSE_PROJECT_NAME": project, "BACKUP_GROUP": name, "BACKUP_RUNTIME_GID": str(gid)},
+        path=private_env,
     )
     assert len(commands) == 2
     assert private_env.read_bytes() == original
@@ -291,7 +294,6 @@ def test_privileged_commands_are_displayed_before_execution(
     interactive: str,
 ) -> None:
     module = _module()
-    monkeypatch.setenv("PREPARE_INTERACTIVE", interactive)
     monkeypatch.setattr(module.os, "geteuid", lambda: 99999)
     commands: list[list[str]] = []
 
@@ -305,7 +307,9 @@ def test_privileged_commands_are_displayed_before_execution(
 
     monkeypatch.setattr(module.subprocess, "run", run)
     (tmp_path / "with spaces/repository").mkdir(parents=True)
-    module.prepare_backup_paths(_configuration(tmp_path / "with spaces", ""))
+    module.prepare_backup_paths(
+        _configuration(tmp_path / "with spaces", ""), interactive=interactive == "1"
+    )
     assert len(commands) == 1
     assert commands[0][-1] == str(tmp_path / "with spaces/repository")
     assert (tmp_path / "with spaces/repository").stat().st_uid == os.getuid()

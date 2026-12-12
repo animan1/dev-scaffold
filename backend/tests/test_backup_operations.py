@@ -347,7 +347,7 @@ def test_development_backup_uses_shared_worker_and_separate_store(
     assert "profiles/immutable-backup/development.compose.yml" in result
     assert f' --env-file "{env_file}"' in result
     assert "BACKUP_PASSWORD=test-only" not in result
-    assert "profiles/immutable-backup/publication.compose.yml" not in result
+    assert "profiles/immutable-backup/publication.compose.yml" in result
     assert ".build-backup-image-dev" in result
     assert "backup-storage-ready-dev" in result
     assert "backup-database-ready-dev" in result
@@ -374,27 +374,65 @@ def test_setup_builds_and_up_dev_checks_the_configured_backup_image(tmp_path: Pa
     assert f' --env-file "{env_file}"' in disabled
 
 
+@pytest.mark.skipif(shutil.which("docker") is None, reason="Needs the Docker Compose client")
+@pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
+def test_development_backup_renders_the_publication_mount(profile: str, tmp_path: Path) -> None:
+    env_file = tmp_path / ".env.dev"
+    publication = tmp_path / "publication"
+    env_file.write_text(
+        "DEV_COMPOSE_PROFILES=--profile backup\n"
+        "DATABASE_URL=postgresql://app:app@db:5432/app\n"
+        "BACKUP_RUNTIME_GID=10001\n"
+        f'BACKUP_PUBLICATION_PATH="{publication}"\n'
+    )
+    model = subprocess.check_output(
+        [
+            "make",
+            "--no-print-directory",
+            f"SCAFFOLD_PROFILE={profile}",
+            "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
+            "PROJECT_NAME=dev-scaffold",
+            f"DEV_ENV_FILE={env_file}",
+            ".dev-compose-config",
+        ],
+        cwd=_repository_root(),
+        text=True,
+    )
+    backup = json.loads(model)["services"]["backup"]
+    assert backup["image"] == "local/dev-scaffold-dev-backup:dev"
+    assert backup["environment"]["BACKUP_PUBLICATION_REPOSITORY"] == "/publication"
+    assert any(
+        mount["source"] == str(publication) and mount["target"] == "/publication"
+        for mount in backup["volumes"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("profile", "service"), [("react-vite", "backend"), ("server-rendered-django", "app")]
+)
 def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    profile: str, service: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake_docker = tmp_path / "docker"
     fake_docker.write_text(
         "#!/bin/sh\n"
         'case "$*" in\n'
-        "  *\"config --format json\") printf '%s\\n' '{\"services\":{}}' ;;\n"
+        '  *"config --environment") cat "$3" ;;\n'
+        "  *\"config --format json\") printf '%s\\n' "
+        f"'{json.dumps({'services': {service: {'environment': {}}}})}' ;;\n"
         "  *) exit 1 ;;\n"
         "esac\n"
     )
     fake_docker.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     env_file = tmp_path / ".env.dev"
-    command = ["make", f"DEV_ENV_FILE={env_file}", "prepare-dev"]
+    command = ["make", f"SCAFFOLD_PROFILE={profile}", f"DEV_ENV_FILE={env_file}", "prepare-dev"]
     run = subprocess.run(command, cwd=_repository_root(), capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
     assert "DEV_COMPOSE_PROFILES=\n" in env_file.read_text()
     assert env_file.stat().st_mode & 0o777 == 0o600
 
-    existing = "DEV_COMPOSE_PROFILES=\nBACKUP_PASSWORD=preserve-me\n"
+    existing = "DEV_COMPOSE_PROFILES=\nHOST_INGRESS=0\nLOCAL_TLS=0\nBACKUP_PASSWORD=preserve-me\n"
     env_file.write_text(existing)
     repeat = subprocess.run(command, cwd=_repository_root(), capture_output=True, text=True)
     assert repeat.returncode == 0, repeat.stderr
@@ -409,23 +447,26 @@ def test_prepare_dev_loads_database_setting_before_rendering_backups(
     fake_docker.write_text(
         "#!/bin/sh\n"
         'case "$*" in\n'
-        '  *"config --environment") exit 0 ;;\n'
+        '  *"config --environment") cat "$3" ;;\n'
         '  *"deploy/docker-compose.dev-postgres.yml"*"config --format json")\n'
-        "    printf '%s\\n' '{\"services\":{}}' ;;\n"
+        '    printf \'%s\\n\' \'{"services":{"backend":{"environment":{"DATABASE_URL":"postgresql://app:app@db/app"}},"db":{"environment":{}}}}\' ;;\n'
         "  *) exit 1 ;;\n"
         "esac\n"
     )
     fake_docker.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     env_file = tmp_path / ".env.dev"
-    env_file.write_text("DEV_COMPOSE_PROFILES=--profile backup\n")
+    env_file.write_text(
+        f"DEV_COMPOSE_PROFILES=--profile backup\nBACKUP_PUBLICATION_PATH={tmp_path}/publication\n"
+    )
     result = subprocess.run(
         ["make", "SCAFFOLD_PROFILE=react-vite", f"DEV_ENV_FILE={env_file}", "prepare-dev"],
         cwd=_repository_root(),
         capture_output=True,
         text=True,
     )
-    assert result.returncode == 0, result.stderr
+    assert result.returncode != 0
+    assert "Missing required production input: POSTGRES_USER" in result.stderr
     assert "Configured DATABASE_URL" in result.stdout
     assert 'DATABASE_URL="postgresql://app:app@db:5432/app"' in env_file.read_text()
 

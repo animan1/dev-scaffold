@@ -17,8 +17,13 @@ def test_saved_tls_mode_selects_the_production_verification_url(tmp_path: Path) 
         'RELEASE_REVISION=local\nRELEASE_IMAGE_PREFIX=local/app\nOTHER_SETTING="keep this"\n'
     )
     subprocess.run(
-        [sys.executable, str(root / "scripts/validate_prod_config.py"), "--tls-mode", "1", "0"],
-        env={**os.environ, "PROD_ENV_FILE": str(private)},
+        [
+            sys.executable,
+            "-c",
+            "import runpy,sys; runpy.run_path(sys.argv[1])['prepare_tls_mode']('1','0',path=sys.argv[2])",
+            str(root / "scripts/validate_prod_config.py"),
+            str(private),
+        ],
         check=True,
     )
     assert private.read_text() == (
@@ -32,39 +37,37 @@ def test_saved_tls_mode_selects_the_production_verification_url(tmp_path: Path) 
 
 
 @pytest.mark.parametrize(
-    ("existing", "override", "answer", "port"),
+    ("existing", "answer", "port"),
     [
-        ("", "", "19080", "19080"),
-        ("", "", "", "18080"),
-        ("", "19081", None, "19081"),
-        ("19082", "", None, "19082"),
-        ("19082", "19081", None, "19082"),
-        ("", "", None, ""),
-        ("", "", "65536", ""),
+        ("", "19080", "19080"),
+        ("", "", "18080"),
+        ("19082", None, "19082"),
+        ("", None, ""),
+        ("", "65536", ""),
     ],
 )
 def test_prepare_ingress_port_saves_only_missing_configuration(
-    tmp_path: Path, existing: str, override: str, answer: str | None, port: str
+    tmp_path: Path, existing: str, answer: str | None, port: str
 ) -> None:
     root = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
     private = tmp_path / "prod.env"
     initial = f"HOST_INGRESS_PORT={existing}\n" if existing else "OTHER_SETTING=keep\n"
     private.write_text(initial)
-    docker = tmp_path / "docker"
-    docker.write_text('#!/bin/sh\ncat "$PROD_ENV_FILE"\n')
-    docker.chmod(0o755)
     result = subprocess.run(
-        [sys.executable, str(root / "scripts/validate_prod_config.py"), "--ingress-port"],
+        [
+            sys.executable,
+            "-c",
+            "import runpy,sys; tools=runpy.run_path(sys.argv[1]); "
+            "saved=tools['normalize_prod_make_inputs'](sys.argv[2]); "
+            "tools['prepare_ingress_port'](path=sys.argv[2],port=saved.get('HOST_INGRESS_PORT',''),"
+            "interactive=sys.argv[3]=='1')",
+            str(root / "scripts/validate_prod_config.py"),
+            str(private),
+            "1" if answer is not None else "0",
+        ],
         input=f"{answer}\n" if answer is not None else "",
         text=True,
         capture_output=True,
-        env={
-            **os.environ,
-            "PATH": f"{tmp_path}:{os.environ['PATH']}",
-            "PROD_ENV_FILE": str(private),
-            "PREPARE_INTERACTIVE": "1" if answer is not None else "0",
-            "HOST_INGRESS_PORT": override,
-        },
     )
     assert (result.returncode == 0) == (answer != "65536"), result.stderr
     assert ("[18080]" in result.stdout) == (answer is not None)
@@ -113,13 +116,14 @@ def test_ingress_contract_for_both_origin_services(
         [
             sys.executable,
             "-c",
-            "import json,runpy,sys; runpy.run_path(sys.argv[1])['validate_ingress'](*json.load(sys.stdin))",
+            "import json,runpy,sys; runpy.run_path(sys.argv[1])['validate_ingress']"
+            "(*json.load(sys.stdin),public_host=sys.argv[2])",
             str(root / "scripts/validate_prod_config.py"),
+            public,
         ],
         input=json.dumps([config, application]),
         text=True,
         capture_output=True,
-        env={**os.environ, "HOST_INGRESS_HOST": public},
     )
     assert (result.returncode == 0) is accepted
     assert "private" not in result.stdout + result.stderr
