@@ -381,6 +381,7 @@ def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
     fake_docker.write_text(
         "#!/bin/sh\n"
         'case "$*" in\n'
+        '  *"config --environment") printf "%s\\n" "BACKUP_PUBLICATION_PATH=${FIXTURE_PUBLICATION_PATH:-}" ;;\n'
         "  *\"config --format json\") printf '%s\\n' '{\"services\":{}}' ;;\n"
         "  *) exit 1 ;;\n"
         "esac\n"
@@ -388,13 +389,18 @@ def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
     fake_docker.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     env_file = tmp_path / ".env.dev"
-    command = ["make", f"DEV_ENV_FILE={env_file}", "prepare-dev"]
+    command = ["make", "PROJECT_NAME=dev-scaffold", f"DEV_ENV_FILE={env_file}", "prepare-dev"]
     run = subprocess.run(command, cwd=_repository_root(), capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
     assert "DEV_COMPOSE_PROFILES=\n" in env_file.read_text()
+    assert "/dev-scaffold-dev/backups-publication" in env_file.read_text()
+    assert env_file.read_text().count("BACKUP_PUBLICATION_PATH=") == 1
     assert env_file.stat().st_mode & 0o777 == 0o600
 
-    existing = "DEV_COMPOSE_PROFILES=\nBACKUP_PASSWORD=preserve-me\n"
+    existing = (
+        "DEV_COMPOSE_PROFILES=\nBACKUP_PASSWORD=preserve-me\nBACKUP_PUBLICATION_PATH=/configured\n"
+    )
+    monkeypatch.setenv("FIXTURE_PUBLICATION_PATH", "/configured")
     env_file.write_text(existing)
     repeat = subprocess.run(command, cwd=_repository_root(), capture_output=True, text=True)
     assert repeat.returncode == 0, repeat.stderr

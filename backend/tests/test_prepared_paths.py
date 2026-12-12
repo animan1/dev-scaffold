@@ -20,7 +20,7 @@ def _module() -> SimpleNamespace:
     "database_url", ["", "sqlite:///custom.sqlite3", "postgresql://app:app@db/app", None]
 )
 def test_prepare_dev_database_preserves_explicit_choice(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, database_url: str | None
+    tmp_path: Path, database_url: str | None
 ) -> None:
     module = _module()
     private = tmp_path / ".env.dev"
@@ -29,19 +29,16 @@ def test_prepare_dev_database_preserves_explicit_choice(
         settings["DATABASE_URL"] = database_url
     original = "".join(f"{key}={value}\n" for key, value in settings.items())
     private.write_text(original)
-    monkeypatch.setitem(
-        module.prepare_dev_database.__globals__, "read_prod_inputs", lambda **_: settings
-    )
     if database_url in ("", "sqlite:///custom.sqlite3"):
         with pytest.raises(module.ConfigurationError, match="DATABASE_URL was preserved"):
-            module.prepare_dev_database(str(private))
+            module.prepare_dev_database(str(private), settings)
         assert private.read_text() == original
     elif database_url is None:
-        assert module.prepare_dev_database(str(private)) is None
+        assert module.prepare_dev_database(str(private), settings) is None
         assert private.read_text().startswith(original)
         assert private.read_text().endswith('DATABASE_URL="postgresql://app:app@db:5432/app"\n')
     else:
-        module.prepare_dev_database(str(private))
+        module.prepare_dev_database(str(private), settings)
         assert private.read_text() == original
 
 
@@ -56,7 +53,7 @@ def test_generated_backup_password_requires_proven_new_storage(
 ) -> None:
     module = _module()
     private = tmp_path / "private.env"
-    private.write_text("preserve=original\n")
+    private.write_text("preserve=original\nBACKUP_PASSWORD=\n")
     private.chmod(0o600)
     original = private.read_bytes()
     publication = tmp_path / "publication"
@@ -102,6 +99,7 @@ def test_generated_backup_password_requires_proven_new_storage(
         key = module.prompt_backup_input("BACKUP_PASSWORD", config=config, path=str(private))
         assert len(key) >= 64
         assert key in private.read_text()
+        assert private.read_text().count("BACKUP_PASSWORD=") == 1
         assert key not in capsys.readouterr().out
         assert private.stat().st_mode & 0o777 == 0o600
     else:
@@ -136,8 +134,11 @@ def test_backup_groups_are_namespaced_and_reused(
     name = f"{project}-backup"
     groups: dict[str, grp.struct_group] = {}
     commands: list[list[str]] = []
+    retry_delays: list[float] = []
 
     def lookup(group: str) -> grp.struct_group:
+        if platform == "darwin" and commands and not retry_delays:
+            raise KeyError(group)
         return groups[group]
 
     def run(command: list[str], privileged: bool = False) -> None:
@@ -147,28 +148,31 @@ def test_backup_groups_are_namespaced_and_reused(
         groups[name] = grp.struct_group((name, "x", gid, ["operator"] if len(commands) > 1 else []))
 
     monkeypatch.setattr(module.grp, "getgrnam", lookup)
+    monkeypatch.setattr(module.time, "sleep", retry_delays.append)
     monkeypatch.setitem(module.prepare_backup_group.__globals__, "run_host_command", run)
-    module.prepare_backup_group({"COMPOSE_PROJECT_NAME": project})
+    module.prepare_backup_group({"COMPOSE_PROJECT_NAME": project}, path=private_env)
     assert len(commands) == 2
+    assert retry_delays == ([1] if platform == "darwin" else [])
     assert commands[0][0] == ("dseditgroup" if platform == "darwin" else "groupadd")
     assert "operator" in commands[1]
     assert f'BACKUP_GROUP="{name}"' in private_env.read_text()
     assert f'BACKUP_RUNTIME_GID="{gid}"' in private_env.read_text()
     original = private_env.read_bytes()
     module.prepare_backup_group(
-        {"COMPOSE_PROJECT_NAME": project, "BACKUP_GROUP": name, "BACKUP_RUNTIME_GID": str(gid)}
+        {"COMPOSE_PROJECT_NAME": project, "BACKUP_GROUP": name, "BACKUP_RUNTIME_GID": str(gid)},
+        path=private_env,
     )
     assert len(commands) == 2
     assert private_env.read_bytes() == original
 
 
-def _configuration(directory: Path, sharing: str) -> dict[str, object]:
+def _configuration(directory: Path, sharing: str, target: str = "/backups") -> dict[str, object]:
     return {
         "services": {
             "backup": {
                 "user": "10001:10001",
                 "volumes": [
-                    {"type": "bind", "source": str(directory / "repository"), "target": "/backups"},
+                    {"type": "bind", "source": str(directory / "repository"), "target": target},
                     {
                         "type": "bind",
                         "source": str(directory / "rclone"),
@@ -259,17 +263,27 @@ def test_prepared_paths_preserve_host_owner_and_share_with_fixed_service_uid(
     assert (sentinel.stat().st_uid, sentinel.stat().st_gid) == ownership
 
 
-def test_nonempty_paths_are_not_silently_reowned(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "target,setting",
+    [("/backups", "BACKUP_LOCAL_PATH"), ("/publication", "BACKUP_PUBLICATION_PATH")],
+)
+def test_nonempty_paths_are_not_silently_reowned(tmp_path: Path, target: str, setting: str) -> None:
     module = _module()
     repository = tmp_path / "repository"
     repository.mkdir()
     sentinel = repository / "existing-data"
     sentinel.write_text("preserve")
     owner = repository.stat().st_uid
-    if owner == 10001:
-        pytest.skip("Fixture already belongs to the service")
-    with pytest.raises(module.ConfigurationError, match="explicit ownership migration"):
-        module.prepare_backup_paths(_configuration(tmp_path, ""))
+    gid = repository.stat().st_gid
+    if gid == 10001:
+        pytest.skip("Fixture already belongs to the service group")
+    config = _configuration(tmp_path, "", target)
+    with pytest.raises(module.ConfigurationError, match="explicit ownership migration") as error:
+        module.prepare_backup_paths(config)
+    assert setting in str(error.value)
+    assert str(repository) in str(error.value)
+    assert f"GID {gid}" in str(error.value)
+    assert "BACKUP_RUNTIME_GID requires GID 10001" in str(error.value)
     assert repository.stat().st_uid == owner
     assert sentinel.read_text() == "preserve"
     assert not (tmp_path / "rclone").exists()

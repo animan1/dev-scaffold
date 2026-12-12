@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from ipaddress import IPv6Address, ip_address
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
@@ -121,7 +122,7 @@ def run_host_command(command, privileged=False):
     subprocess.run(command, check=True, stdin=subprocess.DEVNULL)
 
 
-def prepare_backup_group(values):
+def prepare_backup_group(values, *, path):
     project = values.get("COMPOSE_PROJECT_NAME") or Path.cwd().name
     name = values.get("BACKUP_GROUP") or f"{project}-backup"
     if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", name):
@@ -137,7 +138,17 @@ def prepare_backup_group(values):
             else ["groupadd", name]
         )
         run_host_command(command, privileged=True)
-        group = grp.getgrnam(name)
+        for attempt in range(3):
+            try:
+                group = grp.getgrnam(name)
+                break
+            except KeyError:
+                if attempt == 2:
+                    raise ConfigurationError(
+                        f"Host group {name} was created but is not visible yet. "
+                        "Rerun the prepare command."
+                    ) from None
+                time.sleep(1)
     if os.geteuid() != 0:
         operator = pwd.getpwuid(os.getuid())
         if (
@@ -171,9 +182,10 @@ def prepare_backup_group(values):
             "BACKUP_RUNTIME_GID must match the selected BACKUP_GROUP"
         )
     if values.get("BACKUP_GROUP") != name:
-        save_prod_input("BACKUP_GROUP", name, path=os.environ["PROD_ENV_FILE"])
+        save_prod_input("BACKUP_GROUP", name, path=path)
     if values.get("BACKUP_RUNTIME_GID") != gid:
-        save_prod_input("BACKUP_RUNTIME_GID", gid, path=os.environ["PROD_ENV_FILE"])
+        save_prod_input("BACKUP_RUNTIME_GID", gid, path=path)
+    return gid
 
 
 def read_backup_path(name, default=None):
@@ -277,9 +289,18 @@ def save_prod_input(name, value, *, path):
     else:
         encoded = json.dumps(value.replace("$", "$$"), ensure_ascii=False)
     try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW)
-        with os.fdopen(descriptor, "a", encoding="utf-8") as private:
-            private.write(f"\n{name}={encoded}\n")
+        descriptor = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
+        with os.fdopen(descriptor, "r+", encoding="utf-8", newline="") as private:
+            original = private.read()
+            assignment = f"{name}={encoded}"
+            blank = rf'(?m)^{re.escape(name)}=[ \t]*(?:""|\'\')?[ \t]*(?=\r?$)'
+            updated, replacements = re.subn(blank, lambda _: assignment, original, count=1)
+            if replacements:
+                private.seek(0)
+                private.write(updated)
+                private.truncate()
+            else:
+                private.write(f"\n{assignment}\n")
     except OSError:
         raise ConfigurationError(
             f"Unable to save {name} in the private configuration"
@@ -317,8 +338,7 @@ def read_prod_inputs(*, without=None, path=None):
     )
 
 
-def prepare_dev_database(path):
-    values = read_prod_inputs(path=path)
+def prepare_dev_database(path, values):
     if "DATABASE_URL" in values:
         database = urlsplit(values["DATABASE_URL"])
         if database.scheme not in ("postgres", "postgresql") or database.hostname != "db":
@@ -333,6 +353,10 @@ def prepare_dev_database(path):
     )
     save_prod_input("DATABASE_URL", f"postgresql://{user}:{password}@db:5432/{database}", path=path)
     print("Configured DATABASE_URL for development PostgreSQL.")
+
+
+def default_backup_publication_path(project):
+    return str(Path.home() / ".local/share" / project / "backups-publication")
 
 
 def normalize_prod_make_inputs():
@@ -426,9 +450,7 @@ def prepare_backup_path():
         default = (
             str(Path(value).with_name(Path(value).name + "-publication"))
             if value
-            else str(
-                Path.home() / ".local/share" / Path.cwd().name / "backups-publication"
-            )
+            else default_backup_publication_path(Path.cwd().name)
         )
         publication = prompt_backup_input(
             "BACKUP_PUBLICATION_PATH",
@@ -449,7 +471,7 @@ def prepare_backup_path():
             raise ConfigurationError(
                 "Source and publication repositories must be separate, non-nested directories"
             )
-    prepare_backup_group(values)
+    prepare_backup_group(values, path=os.environ["PROD_ENV_FILE"])
 
 
 def validate(config, application_service="backend", *, interactive=True, path=None):
@@ -546,8 +568,15 @@ def prepare_backup_paths(config):
                 if not stat.S_ISDIR(existing.st_mode):
                     raise ConfigurationError("Backup preparation requires directories")
                 if existing.st_gid != gid and any(path.iterdir()):
+                    setting = (
+                        "BACKUP_PUBLICATION_PATH"
+                        if mount["target"] == "/publication"
+                        else "BACKUP_LOCAL_PATH"
+                    )
                     raise ConfigurationError(
-                        "Nonempty backup paths need an explicit ownership migration"
+                        f"{setting} points to {path}, a nonempty directory with GID "
+                        f"{existing.st_gid}. BACKUP_RUNTIME_GID requires GID {gid}. "
+                        "An explicit ownership migration is required."
                     )
                 actual = (
                     existing.st_uid,
@@ -640,9 +669,13 @@ if __name__ == "__main__":
             path = sys.argv[2]
             command = sys.argv[3:]
             if command:
+                values = read_prod_inputs(path=path)
                 profiles = os.environ.get("DEV_COMPOSE_PROFILES", "").split()
                 if "backup" in profiles and os.environ.get("SCAFFOLD_BACKUP_PROFILE") != "none":
-                    prepare_dev_database(path)
+                    prepare_dev_database(path, values)
+                if not values.get("BACKUP_PUBLICATION_PATH", "").strip():
+                    publication = default_backup_publication_path(os.environ["DEV_COMPOSE_PROJECT"])
+                    save_prod_input("BACKUP_PUBLICATION_PATH", publication, path=path)
                 try:
                     config = json.loads(subprocess.check_output(command, text=True))
                 except subprocess.CalledProcessError:
@@ -650,6 +683,13 @@ if __name__ == "__main__":
             else:
                 config = json.load(sys.stdin)
             validate_backup_inputs(config, path=path)
+            if command and "backup" in config["services"]:
+                values["COMPOSE_PROJECT_NAME"] = os.environ["DEV_COMPOSE_PROJECT"]
+                gid = prepare_backup_group(values, path=path)
+                backup = config["services"]["backup"]
+                uid = backup["user"].split(":")[0]
+                backup["user"] = f"{uid}:{gid}"
+                prepare_backup_paths(config)
             sys.exit(0)
         config = json.load(sys.stdin)
         if sys.argv[1:2] == ["--host-ingress"]:

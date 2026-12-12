@@ -406,8 +406,11 @@ down-prod: ## Stop production services while preserving volumes
 .PHONY: rm-dev rm-prod rm-ephemeral check-project
 rm-dev: CHECKED_ENV = DEV
 rm-dev: COMPOSE = $(COMPOSE_DEV)
-rm-dev: RM_PRECHECK = test "$(CONFIRM)" = rm-dev || { echo 'Run make rm-dev CONFIRM=rm-dev to remove development data and dependency caches.' >&2; exit 1; };
-rm-dev: ## Remove development data, backups, and dependency caches; requires CONFIRM=rm-dev
+rm-dev: RM_PRECHECK = test "$(CONFIRM)" = rm-dev || { echo 'Run make rm-dev CONFIRM=rm-dev to remove development data, local configuration, and dependency caches.' >&2; exit 1; };
+rm-dev: RM_CHECKOUT_STATE = rm -f -- $(if $(filter $(abspath deploy/.env.dev),$(abspath $(DEV_ENV_FILE))),deploy/.env.dev) \
+	backend/src/app/db.sqlite3 backend/src/app/db.sqlite3-journal backend/src/app/db.sqlite3-wal backend/src/app/db.sqlite3-shm && \
+	if [ ! -L .local ]; then rm -rf -- .local/backups-dev .local/backups-dev.password .local/recovery-dev.env; fi
+rm-dev: ## Remove development data, backups, local configuration, and dependency caches; requires CONFIRM=rm-dev
 
 rm-prod rm-ephemeral: RM_STATE_WRAPPER = python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --environment "$(@:rm-%=%)" --remove env
 rm-prod: CHECKED_ENV = PROD
@@ -432,6 +435,7 @@ rm-dev rm-prod rm-ephemeral:
 	@$(MAKE) check-project CHECKED_ENV="$(CHECKED_ENV)"
 	@$(RM_PRECHECK) $(RM_STATE_WRAPPER) $(COMPOSE) --profile '*' down -v --remove-orphans
 	@$(RM_DEPENDENCY_CACHE)
+	@$(RM_CHECKOUT_STATE)
 
 logs-prod: ## Follow recent production logs
 
@@ -607,6 +611,7 @@ prepare-dev prepare-prod:
 	@prepare_interactive=0; \
 		if [ -t 0 ]; then prepare_interactive=1; fi; \
 		PREPARE_INTERACTIVE=$$prepare_interactive DEV_COMPOSE_PROFILES="$(DEV_COMPOSE_PROFILES)" \
+		DEV_COMPOSE_PROJECT="$(DEV_COMPOSE_PROJECT)" \
 		SCAFFOLD_BACKUP_PROFILE="$(SCAFFOLD_BACKUP_PROFILE)" \
 		python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --backup-inputs "$(DEV_ENV_FILE)" \
 		"$(MAKE_COMMAND)" --no-print-directory -f "$(SCAFFOLD_ROOT)Makefile" .dev-compose-config
