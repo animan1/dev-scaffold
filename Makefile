@@ -457,7 +457,8 @@ EPHEMERAL_URL_ROOT = http://127.0.0.1:$(EPHEMERAL_HTTP_PORT)
 EPHEMERAL_CURL_CMD = curl -fsS -H 'Host: $(HOST_INGRESS_HOST)' -H 'X-Forwarded-Proto: https'
 verify-ephemeral:
 	@set -o pipefail; $(COMPOSE_EPHEMERAL) config --format json | \
-		HOST_INGRESS_HOST="$(HOST_INGRESS_HOST)" python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --host-ingress $(APPLICATION_SERVICE)
+		PYTHONPATH="$(SCAFFOLD_ROOT)scripts" \
+		python3 -c 'import json, sys; from validate_prod_config import validate_ingress; config = json.load(sys.stdin); validate_ingress(config, config["services"][sys.argv[1]]["environment"], public_host=sys.argv[2])' "$(APPLICATION_SERVICE)" "$(HOST_INGRESS_HOST)"
 	@location="$$(curl -fsS -D - -o /dev/null \
 		-H 'Host: $(HOST_INGRESS_HOST)' -H 'X-Forwarded-Proto: https' \
 		'$(URL_ROOT)/admin' \
@@ -590,63 +591,30 @@ up-prod-db: ## Start only the prepared production database and wait for readines
 history-prod: ## List recorded production deployments
 	@python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)"
 
-.PHONY: prepare-dev .prepare-dev prepare-prod .prepare-prod
+.PHONY: prepare-dev prepare-prod
 prepare-dev: ## Prepare and validate private development inputs without starting services
 prepare-dev: CHECKED_ENV = DEV
 prepare-dev: check-project
 prepare-dev: PREPARE_ENV_FILE = $(DEV_ENV_FILE)
+prepare-dev: PREPARE_OPTIONS = --dev
 prepare-prod: ## Prepare and validate private production inputs without starting services
 prepare-prod: PREPARE_ENV_FILE = $(PROD_ENV_FILE)
-prepare-prod: PREPARE_TLS_MODE = PROD_ENV_FILE="$(PROD_ENV_FILE)" python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --tls-mode "$(HOST_INGRESS)" "$(LOCAL_TLS)"
 prepare-dev prepare-prod:
 	@bash "$(SCAFFOLD_ROOT)deploy/setup-env.sh" "$(PREPARE_ENV_FILE)" "$(SCAFFOLD_ROOT)deploy/.env.$(@:prepare-%=%).example"
-	@$(PREPARE_TLS_MODE)
-	@$(MAKE) --no-print-directory -f "$(SCAFFOLD_ROOT)Makefile" .$@
+	@mode=fix; if [ -t 0 ]; then mode=interactive; fi; \
+		$(CONFIG_CONTEXT) \
+		python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --env-file "$(PREPARE_ENV_FILE)" $(PREPARE_OPTIONS) --mode "$$mode"
 
-.prepare-dev:
-	@prepare_interactive=0; \
-		if [ -t 0 ]; then prepare_interactive=1; fi; \
-		PREPARE_INTERACTIVE=$$prepare_interactive DEV_COMPOSE_PROFILES="$(DEV_COMPOSE_PROFILES)" \
-		SCAFFOLD_BACKUP_PROFILE="$(SCAFFOLD_BACKUP_PROFILE)" \
-		python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --backup-inputs "$(DEV_ENV_FILE)" \
-		"$(MAKE_COMMAND)" --no-print-directory -f "$(SCAFFOLD_ROOT)Makefile" .dev-compose-config
+CONFIG_CONTEXT = CONFIG_MAKE="$(MAKE_COMMAND)" APPLICATION_SERVICE="$(APPLICATION_SERVICE)" \
+	DEV_COMPOSE_PROFILES="$(DEV_COMPOSE_PROFILES)" SCAFFOLD_BACKUP_PROFILE="$(SCAFFOLD_BACKUP_PROFILE)" \
+	HOST_INGRESS="$(HOST_INGRESS)" LOCAL_TLS="$(LOCAL_TLS)" HOST_INGRESS_PORT="$(HOST_INGRESS_PORT)" \
+	HOST_INGRESS_HOST="$(PREPARE_PUBLIC_HOST)" DEPLOYMENT_STATE_DIR="$(DEPLOYMENT_STATE_DIR)" PROJECT_NAME="$(PROJECT_NAME)"
 
-.PHONY: .dev-compose-config
-.dev-compose-config:
-	@$(COMPOSE_DEV) config --format json
-
-.prepare-prod:
-	@set -o pipefail; prepare_interactive=0; \
-		if [ -t 0 ]; then prepare_interactive=1; fi; \
-		if [ "$(HOST_INGRESS)" = "1" ]; then \
-			PREPARE_INTERACTIVE=$$prepare_interactive PROD_ENV_FILE="$(PROD_ENV_FILE)" HOST_INGRESS_PORT="$(HOST_INGRESS_PORT)" \
-			python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --ingress-port || exit 1; \
-		fi; \
-		if [ "$(SCAFFOLD_BACKUP_PROFILE)" != "none" ]; then \
-			PREPARE_INTERACTIVE=$$prepare_interactive PROD_ENV_FILE="$(PROD_ENV_FILE)" \
-			python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --backup-path || exit 1; \
-		fi; \
-		$(COMPOSE_PROD_WITHOUT_MANIFEST) config --format json 2>/dev/null | \
-		PREPARE_INTERACTIVE=$$prepare_interactive PROD_ENV_FILE="$(PROD_ENV_FILE)" HOST_INGRESS="$(HOST_INGRESS)" HOST_INGRESS_HOST="$(PREPARE_PUBLIC_HOST)" \
-		python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" "$(APPLICATION_SERVICE)"
-	# Self-signed certificate renewal is explicitly local-only.
-	@if [ "$(HOST_INGRESS)" = "1" ]; then \
-		echo "Host ingress owns TLS; skipping application certificate generation"; \
-	elif [ "$(LOCAL_TLS)" = "1" ]; then \
-		if [ ! -f deploy/nginx/certs/server.key ] || \
-			! openssl x509 -in deploy/nginx/certs/server.crt -noout -checkend 86400 >/dev/null 2>&1; then \
-			umask 077; mkdir -p deploy/nginx/certs; \
-			openssl req -x509 -nodes -newkey rsa:2048 \
-				-keyout deploy/nginx/certs/server.key -out deploy/nginx/certs/server.crt \
-				-days 365 -subj '/CN=$(HOST_INGRESS_HOST)' \
-				-addext 'subjectAltName=DNS:$(HOST_INGRESS_HOST),IP:127.0.0.1,DNS:localhost' || exit 1; \
-		fi; \
-		echo 'Local TLS certificate ready for $(HOST_INGRESS_HOST), localhost and 127.0.0.1'; \
-	else \
-		$(CHECK_PROD_TLS); \
-	fi
-	@umask 077; python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" \
-		--deployment-state "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)"
+.PHONY: .dev-compose-config .prod-compose-config
+.dev-compose-config: COMPOSE = $(COMPOSE_DEV)
+.prod-compose-config: COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
+.dev-compose-config .prod-compose-config:
+	@$(COMPOSE) config --format json
 
 .PHONY: migrations migrations-check migrate superuser shell
 migrations: ## Create migrations for intentional model changes

@@ -638,6 +638,8 @@ def test_production_input_validation_checks_resolved_credentials_without_leaking
     result = subprocess.run(
         [
             sys.executable,
+            "-c",
+            "import json,runpy,sys; runpy.run_path(sys.argv[1])['validate'](json.load(sys.stdin),sys.argv[2],interactive=False)",
             str(_repo_root() / "scripts/validate_prod_config.py"),
             application_service,
         ],
@@ -659,9 +661,8 @@ def test_production_input_validation_checks_resolved_credentials_without_leaking
 @pytest.mark.parametrize(("address", "valid"), [("127.0.0.1", True), ("0.0.0.0", False)])
 @pytest.mark.parametrize(("application", "origin"), [("backend", "nginx"), ("app", "web")])
 def test_host_ingress_only_validation_checks_all_origin_bindings(
-    address: str, valid: bool, application: str, origin: str, monkeypatch: pytest.MonkeyPatch
+    address: str, valid: bool, application: str, origin: str
 ) -> None:
-    monkeypatch.setenv("HOST_INGRESS_HOST", "127.0.0.1")
     config = {
         "services": {
             application: {"environment": {"DJANGO_ALLOWED_HOSTS": "127.0.0.1"}},
@@ -676,8 +677,10 @@ def test_host_ingress_only_validation_checks_all_origin_bindings(
     result = subprocess.run(
         [
             sys.executable,
+            "-c",
+            "import json,runpy,sys; config=json.load(sys.stdin); runpy.run_path(sys.argv[1])['validate_ingress']"
+            "(config,config['services'][sys.argv[2]]['environment'],public_host='127.0.0.1')",
             str(_repo_root() / "scripts/validate_prod_config.py"),
-            "--host-ingress",
             application,
         ],
         input=json.dumps(config),

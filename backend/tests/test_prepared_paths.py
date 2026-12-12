@@ -97,7 +97,6 @@ def test_generated_backup_password_requires_proven_new_storage(
     production = tmp_path / ".env.prod"
     production.write_text("BACKUP_PASSWORD=production-password\n")
     monkeypatch.setenv("PROD_ENV_FILE", str(production))
-    monkeypatch.setenv("PREPARE_INTERACTIVE", "1")
     if storage == "new":
         key = module.prompt_backup_input("BACKUP_PASSWORD", config=config, path=str(private))
         assert len(key) >= 64
@@ -140,7 +139,7 @@ def test_backup_groups_are_namespaced_and_reused(
     def lookup(group: str) -> grp.struct_group:
         return groups[group]
 
-    def run(command: list[str], privileged: bool = False) -> None:
+    def run(command: list[str], privileged: bool = False, *, interactive: bool = False) -> None:
         assert privileged
         assert name in command
         commands.append(command)
@@ -148,7 +147,7 @@ def test_backup_groups_are_namespaced_and_reused(
 
     monkeypatch.setattr(module.grp, "getgrnam", lookup)
     monkeypatch.setitem(module.prepare_backup_group.__globals__, "run_host_command", run)
-    module.prepare_backup_group({"COMPOSE_PROJECT_NAME": project})
+    module.prepare_backup_group({"COMPOSE_PROJECT_NAME": project}, path=private_env)
     assert len(commands) == 2
     assert commands[0][0] == ("dseditgroup" if platform == "darwin" else "groupadd")
     assert "operator" in commands[1]
@@ -156,7 +155,8 @@ def test_backup_groups_are_namespaced_and_reused(
     assert f'BACKUP_RUNTIME_GID="{gid}"' in private_env.read_text()
     original = private_env.read_bytes()
     module.prepare_backup_group(
-        {"COMPOSE_PROJECT_NAME": project, "BACKUP_GROUP": name, "BACKUP_RUNTIME_GID": str(gid)}
+        {"COMPOSE_PROJECT_NAME": project, "BACKUP_GROUP": name, "BACKUP_RUNTIME_GID": str(gid)},
+        path=private_env,
     )
     assert len(commands) == 2
     assert private_env.read_bytes() == original
@@ -291,7 +291,6 @@ def test_privileged_commands_are_displayed_before_execution(
     interactive: str,
 ) -> None:
     module = _module()
-    monkeypatch.setenv("PREPARE_INTERACTIVE", interactive)
     monkeypatch.setattr(module.os, "geteuid", lambda: 99999)
     commands: list[list[str]] = []
 
@@ -305,7 +304,9 @@ def test_privileged_commands_are_displayed_before_execution(
 
     monkeypatch.setattr(module.subprocess, "run", run)
     (tmp_path / "with spaces/repository").mkdir(parents=True)
-    module.prepare_backup_paths(_configuration(tmp_path / "with spaces", ""))
+    module.prepare_backup_paths(
+        _configuration(tmp_path / "with spaces", ""), interactive=interactive == "1"
+    )
     assert len(commands) == 1
     assert commands[0][-1] == str(tmp_path / "with spaces/repository")
     assert (tmp_path / "with spaces/repository").stat().st_uid == os.getuid()

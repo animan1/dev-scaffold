@@ -374,21 +374,26 @@ def test_setup_builds_and_up_dev_checks_the_configured_backup_image(tmp_path: Pa
     assert f' --env-file "{env_file}"' in disabled
 
 
+@pytest.mark.parametrize(
+    ("profile", "service"), [("react-vite", "backend"), ("server-rendered-django", "app")]
+)
 def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    profile: str, service: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake_docker = tmp_path / "docker"
     fake_docker.write_text(
         "#!/bin/sh\n"
         'case "$*" in\n'
-        "  *\"config --format json\") printf '%s\\n' '{\"services\":{}}' ;;\n"
+        '  *"config --environment") exit 0 ;;\n'
+        "  *\"config --format json\") printf '%s\\n' "
+        f"'{json.dumps({'services': {service: {'environment': {}}}})}' ;;\n"
         "  *) exit 1 ;;\n"
         "esac\n"
     )
     fake_docker.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     env_file = tmp_path / ".env.dev"
-    command = ["make", f"DEV_ENV_FILE={env_file}", "prepare-dev"]
+    command = ["make", f"SCAFFOLD_PROFILE={profile}", f"DEV_ENV_FILE={env_file}", "prepare-dev"]
     run = subprocess.run(command, cwd=_repository_root(), capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
     assert "DEV_COMPOSE_PROFILES=\n" in env_file.read_text()
@@ -411,7 +416,7 @@ def test_prepare_dev_loads_database_setting_before_rendering_backups(
         'case "$*" in\n'
         '  *"config --environment") exit 0 ;;\n'
         '  *"deploy/docker-compose.dev-postgres.yml"*"config --format json")\n'
-        "    printf '%s\\n' '{\"services\":{}}' ;;\n"
+        '    printf \'%s\\n\' \'{"services":{"backend":{"environment":{}}}}\' ;;\n'
         "  *) exit 1 ;;\n"
         "esac\n"
     )
