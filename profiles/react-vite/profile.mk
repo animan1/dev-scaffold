@@ -1,9 +1,4 @@
 DEV_COMPOSE_FILE := deploy/docker-compose.dev.yml
-ifneq ($(SCAFFOLD_BACKUP_PROFILE),none)
-ifneq ($(filter backup,$(DEV_COMPOSE_PROFILES)),)
-DEV_COMPOSE_FILES += -f deploy/docker-compose.dev-postgres.yml
-endif
-endif
 COMPOSE_PROJECT_DIR := deploy
 APPLICATION_SERVICE := backend
 CONTAINER_PYTHON_PROJECT_DIR := /app
