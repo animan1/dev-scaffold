@@ -1,4 +1,7 @@
 DEV_COMPOSE_FILE := deploy/docker-compose.dev.yml
+ifneq ($(or $(findstring postgres://,$(DEV_DATABASE_URL)),$(findstring postgresql://,$(DEV_DATABASE_URL))),)
+DEV_COMPOSE_FILES += -f deploy/docker-compose.dev-postgres.yml
+endif
 COMPOSE_PROJECT_DIR := deploy
 APPLICATION_SERVICE := backend
 CONTAINER_PYTHON_PROJECT_DIR := /app

@@ -18,10 +18,13 @@ export PROD_HTTPS_PORT
 UV_IMAGE ?= ghcr.io/astral-sh/uv:0.8.17-python3.12-bookworm-slim@sha256:c6fad5e08092142ea53fc03cbebb6304c5d06a25dd53ab450114f6c5f03376a7
 SCAFFOLD_BACKUP_PROFILE ?= immutable-backup
 CI_BACKUP_PROFILES ?= immutable-backup
-PROD_ENV_FILE ?= deploy/.env.prod
--include $(PROD_ENV_FILE)
 DEV_ENV_FILE ?= deploy/.env.dev
 -include $(DEV_ENV_FILE)
+# Save the dev URL before loading production settings.
+DEV_DATABASE_URL := $(DATABASE_URL)
+DEV_COMPOSE_FILES = -f $(DEV_COMPOSE_FILE)
+PROD_ENV_FILE ?= deploy/.env.prod
+-include $(PROD_ENV_FILE)
 DEPLOYMENT_STATE_DIR ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/dev-scaffold
 COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) \
 	$(if $(HOST_INGRESS_PORT),HOST_INGRESS_PORT="$(HOST_INGRESS_PORT)") \
@@ -79,7 +82,6 @@ PRECOMMIT_CONFIG := .pre-commit-config.yaml
 GIT_COMMON_DIR ?= $(shell git rev-parse --path-format=absolute --git-common-dir)
 HOST_UID ?= $(shell id -u)
 HOST_GID ?= $(shell id -g)
-DEV_COMPOSE_FILES = -f $(DEV_COMPOSE_FILE)
 COMPOSE_DEV = COMPOSE_PROJECT_NAME=$(DEV_COMPOSE_PROJECT) APP_HOST=$(APP_HOST) DEV_HTTP_PORT=$(DEV_HTTP_PORT) \
 	GIT_COMMON_DIR="$(GIT_COMMON_DIR)" HOST_UID=$(HOST_UID) HOST_GID=$(HOST_GID) \
 	docker compose --project-directory $(COMPOSE_PROJECT_DIR) \
@@ -602,11 +604,16 @@ prepare-dev prepare-prod:
 	@$(MAKE) --no-print-directory -f "$(SCAFFOLD_ROOT)Makefile" .$@
 
 .prepare-dev:
-	@set -o pipefail; prepare_interactive=0; \
+	@prepare_interactive=0; \
 		if [ -t 0 ]; then prepare_interactive=1; fi; \
-		$(COMPOSE_DEV) config --format json | \
-		PREPARE_INTERACTIVE=$$prepare_interactive \
-		python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --backup-inputs "$(DEV_ENV_FILE)"
+		PREPARE_INTERACTIVE=$$prepare_interactive DEV_COMPOSE_PROFILES="$(DEV_COMPOSE_PROFILES)" \
+		SCAFFOLD_BACKUP_PROFILE="$(SCAFFOLD_BACKUP_PROFILE)" \
+		python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --backup-inputs "$(DEV_ENV_FILE)" \
+		"$(MAKE_COMMAND)" --no-print-directory -f "$(SCAFFOLD_ROOT)Makefile" .dev-compose-config
+
+.PHONY: .dev-compose-config
+.dev-compose-config:
+	@$(COMPOSE_DEV) config --format json
 
 .prepare-prod:
 	@set -o pipefail; prepare_interactive=0; \

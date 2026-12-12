@@ -82,8 +82,8 @@ def test_server_rendered_teardown_is_safe_and_removal_is_guarded() -> None:
 
 def test_server_rendered_diagnostics_use_selected_compose_and_help() -> None:
     help_output = _make("help").stdout
-    logs = _make("--dry-run", "logs-dev").stdout
-    ps = _make("--dry-run", "ps-dev").stdout
+    logs = _make("--dry-run", "logs-dev", "DEV_ENV_FILE=").stdout
+    ps = _make("--dry-run", "ps-dev", "DEV_ENV_FILE=").stdout
 
     assert "logs-dev" in help_output
     assert "ps-dev" in help_output

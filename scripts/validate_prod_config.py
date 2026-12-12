@@ -15,7 +15,7 @@ import sys
 import tempfile
 from ipaddress import IPv6Address, ip_address
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 
 class ConfigurationError(Exception):
@@ -286,7 +286,7 @@ def save_prod_input(name, value, *, path):
         ) from None
 
 
-def read_prod_inputs(*, without=None):
+def read_prod_inputs(*, without=None, path=None):
     # Use Compose's dotenv parsing and precedence without loading services or
     # requiring a path before the operator has had an opportunity to supply it.
     environment = dict(os.environ)
@@ -298,7 +298,7 @@ def read_prod_inputs(*, without=None):
                 "docker",
                 "compose",
                 "--env-file",
-                os.environ["PROD_ENV_FILE"],
+                path if path is not None else os.environ["PROD_ENV_FILE"],
                 "-f",
                 "-",
                 "config",
@@ -315,6 +315,24 @@ def read_prod_inputs(*, without=None):
     return dict(
         line.split("=", 1) for line in resolved.stdout.splitlines() if "=" in line
     )
+
+
+def prepare_dev_database(path):
+    values = read_prod_inputs(path=path)
+    if "DATABASE_URL" in values:
+        database = urlsplit(values["DATABASE_URL"])
+        if database.scheme not in ("postgres", "postgresql") or database.hostname != "db":
+            raise ConfigurationError(
+                "Development backups require the Compose PostgreSQL database. "
+                "The configured DATABASE_URL was preserved."
+            )
+        return
+    user, password, database = (
+        quote(values.get(key) or "app", safe="")
+        for key in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
+    )
+    save_prod_input("DATABASE_URL", f"postgresql://{user}:{password}@db:5432/{database}", path=path)
+    print("Configured DATABASE_URL for development PostgreSQL.")
 
 
 def normalize_prod_make_inputs():
@@ -616,14 +634,26 @@ if __name__ == "__main__":
         if sys.argv[1:2] == ["--deployment-state"]:
             prepare_deployment_state(*sys.argv[2:])
             sys.exit(0)
+        if sys.argv[1:2] == ["--backup-inputs"]:
+            if len(sys.argv) < 3 or not sys.argv[2]:
+                raise ConfigurationError("--backup-inputs requires an env file path")
+            path = sys.argv[2]
+            command = sys.argv[3:]
+            if command:
+                profiles = os.environ.get("DEV_COMPOSE_PROFILES", "").split()
+                if "backup" in profiles and os.environ.get("SCAFFOLD_BACKUP_PROFILE") != "none":
+                    prepare_dev_database(path)
+                try:
+                    config = json.loads(subprocess.check_output(command, text=True))
+                except subprocess.CalledProcessError:
+                    sys.exit("Unable to resolve the development Compose configuration")
+            else:
+                config = json.load(sys.stdin)
+            validate_backup_inputs(config, path=path)
+            sys.exit(0)
         config = json.load(sys.stdin)
         if sys.argv[1:2] == ["--host-ingress"]:
             validate_ingress(config, config["services"][sys.argv[2]]["environment"])
-            sys.exit(0)
-        if sys.argv[1:2] == ["--backup-inputs"]:
-            if len(sys.argv) != 3 or not sys.argv[2]:
-                raise ConfigurationError("--backup-inputs requires an env file path")
-            validate_backup_inputs(config, path=sys.argv[2])
             sys.exit(0)
         validate(
             config,

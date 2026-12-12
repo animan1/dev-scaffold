@@ -4,11 +4,11 @@ services:
   db:
     image: postgres:16.10-bookworm@sha256:38471f330eb885e04de130b768d6db4e10469e2311879c7e5c699f6d2d8a1c74
     environment:
-      POSTGRES_DB: app
-      POSTGRES_PASSWORD: app
-      POSTGRES_USER: app
+      POSTGRES_DB: "${POSTGRES_DB:-app}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-app}"
+      POSTGRES_USER: "${POSTGRES_USER:-app}"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U app -d app"]
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -30,7 +30,7 @@ services:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://app:app@db:5432/app
+      DATABASE_URL: "${DATABASE_URL:-postgresql://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-app}@db:5432/${POSTGRES_DB:-app}}"
       DEPLOYMENT_ENVIRONMENT: development
       DJANGO_ALLOWED_HOSTS: "${APP_HOST:-127.0.0.1},127.0.0.1,localhost"
       DJANGO_DEBUG: "true"
@@ -84,7 +84,7 @@ services:
       app:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://app:app@db:5432/app
+      DATABASE_URL: "${DATABASE_URL:-postgresql://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-app}@db:5432/${POSTGRES_DB:-app}}"
       DJANGO_SECRET_KEY: development-only
       HOME: /tmp
       UV_COMPILE_BYTECODE: "0"
