@@ -134,8 +134,11 @@ def test_backup_groups_are_namespaced_and_reused(
     name = f"{project}-backup"
     groups: dict[str, grp.struct_group] = {}
     commands: list[list[str]] = []
+    retry_delays: list[float] = []
 
     def lookup(group: str) -> grp.struct_group:
+        if platform == "darwin" and commands and not retry_delays:
+            raise KeyError(group)
         return groups[group]
 
     def run(command: list[str], privileged: bool = False) -> None:
@@ -145,9 +148,11 @@ def test_backup_groups_are_namespaced_and_reused(
         groups[name] = grp.struct_group((name, "x", gid, ["operator"] if len(commands) > 1 else []))
 
     monkeypatch.setattr(module.grp, "getgrnam", lookup)
+    monkeypatch.setattr(module.time, "sleep", retry_delays.append)
     monkeypatch.setitem(module.prepare_backup_group.__globals__, "run_host_command", run)
     module.prepare_backup_group({"COMPOSE_PROJECT_NAME": project}, path=private_env)
     assert len(commands) == 2
+    assert retry_delays == ([1] if platform == "darwin" else [])
     assert commands[0][0] == ("dseditgroup" if platform == "darwin" else "groupadd")
     assert "operator" in commands[1]
     assert f'BACKUP_GROUP="{name}"' in private_env.read_text()
