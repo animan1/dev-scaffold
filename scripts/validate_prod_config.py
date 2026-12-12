@@ -285,12 +285,9 @@ def save_prod_input(name, value, *, path):
         ) from None
 
 
-def read_prod_inputs(path, *, without=None):
+def read_prod_inputs(path):
     # Use Compose's dotenv parsing and precedence without loading services or
     # requiring a path before the operator has had an opportunity to supply it.
-    environment = dict(os.environ)
-    if without:
-        environment.pop(without, None)
     try:
         resolved = subprocess.run(
             [
@@ -307,7 +304,6 @@ def read_prod_inputs(path, *, without=None):
             capture_output=True,
             text=True,
             check=True,
-            env=environment,
         )
     except (OSError, subprocess.CalledProcessError):
         raise ConfigurationError("Unable to read the private configuration") from None
@@ -357,6 +353,8 @@ def normalize_prod_make_inputs(path):
                 line = f"{key}={match[2]}\n"
             elif key != "HOST_INGRESS_PORT":
                 raise ConfigurationError(f"{key} must be 0 or 1")
+            else:
+                saved[key] = value.strip()
         normalized.append(line)
     contents = "".join(normalized)
     if contents != original:
@@ -404,9 +402,8 @@ def prepare_tls_mode(default_ingress, default_local, *, path, interactive=False)
     return saved | dict(missing)
 
 
-def prepare_ingress_port(*, path, override="", fix=True, interactive=False):
+def prepare_ingress_port(*, path, configured="", override="", fix=True, interactive=False):
     name = "HOST_INGRESS_PORT"
-    configured = read_prod_inputs(path, without=name).get(name, "")
     port = override or configured
     if fix and not port and interactive:
         try:
@@ -705,16 +702,20 @@ class ConfigurationPreparation:
     def validate_ingress_inputs(self, values):
         ingress = values.get("HOST_INGRESS", "0" if self.dev else "1")
         local_tls = values.get("LOCAL_TLS", "0")
+        port = values.get("HOST_INGRESS_PORT") or values.get("RELEASE_HTTP_PORT", "")
+        saved = {}
         if ingress not in ("0", "1") or local_tls not in ("0", "1"):
             raise ConfigurationError("HOST_INGRESS and LOCAL_TLS must be 0 or 1")
         if self.fix:
-            values.update(
-                prepare_tls_mode(ingress, local_tls, path=self.path, interactive=self.interactive)
+            saved = prepare_tls_mode(
+                ingress, local_tls, path=self.path, interactive=self.interactive
             )
+            values.update(saved)
         if values.get("HOST_INGRESS", ingress) == "1":
             prepare_ingress_port(
                 path=self.path,
-                override=values.get("HOST_INGRESS_PORT") or values.get("RELEASE_HTTP_PORT", ""),
+                configured=saved.get("HOST_INGRESS_PORT", ""),
+                override=port,
                 fix=self.fix,
                 interactive=self.interactive,
             )

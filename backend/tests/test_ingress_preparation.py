@@ -55,15 +55,14 @@ def test_prepare_ingress_port_saves_only_missing_configuration(
     private = tmp_path / "prod.env"
     initial = f"HOST_INGRESS_PORT={existing}\n" if existing else "OTHER_SETTING=keep\n"
     private.write_text(initial)
-    docker = tmp_path / "docker"
-    docker.write_text('#!/bin/sh\ncat "$PROD_ENV_FILE"\n')
-    docker.chmod(0o755)
     result = subprocess.run(
         [
             sys.executable,
             "-c",
-            "import runpy,sys; runpy.run_path(sys.argv[1])['prepare_ingress_port']"
-            "(path=sys.argv[2],override=sys.argv[3],interactive=sys.argv[4]=='1')",
+            "import runpy,sys; tools=runpy.run_path(sys.argv[1]); "
+            "saved=tools['normalize_prod_make_inputs'](sys.argv[2]); "
+            "tools['prepare_ingress_port'](path=sys.argv[2],configured=saved.get('HOST_INGRESS_PORT',''),"
+            "override=sys.argv[3],interactive=sys.argv[4]=='1')",
             str(root / "scripts/validate_prod_config.py"),
             str(private),
             override,
@@ -72,11 +71,6 @@ def test_prepare_ingress_port_saves_only_missing_configuration(
         input=f"{answer}\n" if answer is not None else "",
         text=True,
         capture_output=True,
-        env={
-            **os.environ,
-            "PATH": f"{tmp_path}:{os.environ['PATH']}",
-            "PROD_ENV_FILE": str(private),
-        },
     )
     assert (result.returncode == 0) == (answer != "65536"), result.stderr
     assert ("[18080]" in result.stdout) == (answer is not None)
