@@ -316,22 +316,25 @@ def read_prod_inputs(path, *, without=None):
     )
 
 
-def prepare_dev_database(path):
-    values = read_prod_inputs(path=path)
+def prepare_database(values, *, path, required, fix):
+    if not required:
+        return
     if "DATABASE_URL" in values:
         database = urlsplit(values["DATABASE_URL"])
         if database.scheme not in ("postgres", "postgresql") or database.hostname != "db":
             raise ConfigurationError(
-                "Development backups require the Compose PostgreSQL database. "
+                "This configuration requires the Compose PostgreSQL database. "
                 "The configured DATABASE_URL was preserved."
             )
         return
+    if not fix:
+        raise ConfigurationError("Missing required input: DATABASE_URL")
     user, password, database = (
         quote(values.get(key) or "app", safe="")
         for key in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
     )
     save_prod_input("DATABASE_URL", f"postgresql://{user}:{password}@db:5432/{database}", path=path)
-    print("Configured DATABASE_URL for development PostgreSQL.")
+    print("Configured DATABASE_URL for PostgreSQL.")
 
 
 def normalize_prod_make_inputs(path):
@@ -445,7 +448,7 @@ def prepare_local_tls(host, *, generate, fix):
         os.umask(previous_umask)
 
 
-def prepare_backup_path(values, *, path, fix, interactive, runtime_gid=None):
+def prepare_backup_path(values, *, path, interactive):
     value = values.get("BACKUP_LOCAL_PATH", "")
     if value.strip():
         validate_backup_path(value)
@@ -476,10 +479,6 @@ def prepare_backup_path(values, *, path, fix, interactive, runtime_gid=None):
             raise ConfigurationError(
                 "Source and publication repositories must be separate, non-nested directories"
             )
-    if fix:
-        prepare_backup_group(
-            values, path=path, interactive=interactive, runtime_gid=runtime_gid
-        )
 
 
 def validate(
@@ -494,6 +493,8 @@ def validate(
 ):
     services = config["services"]
     application = services[application_service]["environment"]
+    if host_ingress:
+        validate_ingress(config, application, public_host=public_host)
     if dev and urlsplit(application.get("DATABASE_URL") or "").scheme in ("", "sqlite", "sqlite3"):
         if "backup" in services:
             raise ConfigurationError("Development backups require PostgreSQL.")
@@ -522,13 +523,12 @@ def validate(
         or unquote(url.path[1:]) != database["POSTGRES_DB"]
     ):
         raise ConfigurationError("DATABASE_URL does not match the database credentials")
-    if not dev and host_ingress:
-        validate_ingress(config, application, public_host=public_host)
-    validate_backup_inputs(config, interactive=interactive, path=path)
+    return validate_backup_inputs(config, interactive=interactive, path=path)
 
 
 def validate_backup_inputs(config, *, interactive=True, path):
     services = config["services"]
+    changed = False
     if "backup" in services:
         backup = services["backup"]["environment"]
         for name in (
@@ -545,8 +545,10 @@ def validate_backup_inputs(config, *, interactive=True, path):
                 }.get(name, name)
                 if interactive and source in ("BACKUP_PASSWORD", "BACKUP_REPOSITORY"):
                     prompt_backup_input(source, config=config, path=path)
+                    changed = True
                 else:
                     raise ConfigurationError(f"Missing required backup input: {source}")
+    return changed
 
 
 def prepare_backup_paths(config, *, fix=True, interactive=False):
@@ -689,14 +691,17 @@ class ConfigurationPreparation:
         self.target = "dev" if dev else "prod"
         self.env_file_setting = f"{self.target.upper()}_ENV_FILE={path}"
 
-    def render_config(self):
-        return make_config(f".{self.target}-compose-config", self.env_file_setting)
+    def render_config(self, *settings):
+        return make_config(
+            f".{self.target}-compose-config", self.env_file_setting, *settings
+        )
 
     def backup_enabled(self):
-        return make_config("profiles", self.env_file_setting)["selected"]["backup"] != "none"
+        selected = make_config("profiles", self.env_file_setting)["selected"]
+        return selected["backup"] != "none"
 
-    def prepare_prod_inputs(self, values):
-        ingress = values.get("HOST_INGRESS", "1")
+    def validate_ingress_inputs(self, values):
+        ingress = values.get("HOST_INGRESS", "0" if self.dev else "1")
         local_tls = values.get("LOCAL_TLS", "0")
         if ingress not in ("0", "1") or local_tls not in ("0", "1"):
             raise ConfigurationError("HOST_INGRESS and LOCAL_TLS must be 0 or 1")
@@ -711,48 +716,51 @@ class ConfigurationPreparation:
                 fix=self.fix,
                 interactive=self.interactive,
             )
-        if self.backup_enabled():
-            prepare_backup_path(
-                values,
-                path=self.path,
-                fix=self.fix,
-                interactive=self.interactive,
-                runtime_gid=os.getenv("BACKUP_RUNTIME_GID"),
-            )
         return values.get("HOST_INGRESS", ingress), values.get("LOCAL_TLS", local_tls)
 
-    def run(self):
-        values = read_prod_inputs(self.path)
-        public_host = values.get("HOST_INGRESS_HOST", "")
-        ingress, local_tls = "0", "0"
-        if self.dev:
-            profiles = values.get("DEV_COMPOSE_PROFILES", "").split()
-            if self.fix and "backup" in profiles and self.backup_enabled():
-                prepare_dev_database(self.path)
-        else:
-            ingress, local_tls = self.prepare_prod_inputs(values)
-        config = self.render_config()
-        backup = config["services"].get("backup")
-        application = "app" if "app" in config["services"] else "backend"
-        validation = dict(
-            dev=self.dev, host_ingress=ingress == "1", public_host=public_host
+    def validate_model(self, config, *, ingress, public_host, interactive=False):
+        return validate(
+            config,
+            "app" if "app" in config["services"] else "backend",
+            dev=self.dev,
+            host_ingress=ingress == "1",
+            public_host=public_host,
+            interactive=interactive,
+            path=self.path,
         )
-        validate(config, application, interactive=self.interactive, path=self.path, **validation)
-        if self.interactive and backup and any(
-            not str(backup["environment"].get(name) or "").strip()
-            for name in ("RESTIC_PASSWORD", "RESTIC_REPOSITORY")
-        ):
-            config = self.render_config()
-            validate(config, application, interactive=False, **validation)
-        prepare_backup_paths(config, fix=self.fix, interactive=self.interactive)
-        if not self.dev:
-            self.prepare_prod_host(config, ingress, local_tls, public_host, values)
 
-    def prepare_prod_host(self, config, ingress, local_tls, public_host, values):
-        if ingress == "0":
+    def validate_settings(self, values, *, publication, ingress, public_host):
+        settings = ()
+        if publication:
+            prepare_backup_path(values, path=self.path, interactive=self.interactive)
+            if self.fix and not values.get("BACKUP_RUNTIME_GID"):
+                # Resolve and validate the service model before provisioning its group.
+                settings = (f"BACKUP_RUNTIME_GID={os.getgid()}",)
+        config = self.render_config(*settings)
+        if self.validate_model(
+            config, ingress=ingress, public_host=public_host, interactive=self.interactive
+        ):
+            config = self.render_config(*settings)
+            self.validate_model(config, ingress=ingress, public_host=public_host)
+        return config
+
+    def prepare_environment(self, config, values, *, publication, ingress, local_tls, public_host):
+        if publication and self.fix:
+            prepare_backup_group(
+                values, path=self.path, interactive=self.interactive,
+                runtime_gid=os.getenv("BACKUP_RUNTIME_GID"),
+            )
+            config = self.render_config()
+            self.validate_model(config, ingress=ingress, public_host=public_host)
+        prepare_backup_paths(config, fix=self.fix, interactive=self.interactive)
+        if self.fix:
+            prepare_backup_paths(config, fix=False)
+        if ingress == "0" and (not self.dev or local_tls == "1"):
             prepare_local_tls(
                 public_host or "127.0.0.1", generate=local_tls == "1", fix=self.fix
             )
+        if self.dev:
+            return
         directory = values.get("DEPLOYMENT_STATE_DIR") or str(
             Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state")
             / "dev-scaffold"
@@ -762,6 +770,23 @@ class ConfigurationPreparation:
             prepare_deployment_state(directory, project)
         else:
             verify_deployment_state(deployment_state_path(directory, project))
+
+    def run(self):
+        values = read_prod_inputs(self.path)
+        backup = self.backup_enabled() and (
+            not self.dev or "backup" in values.get("DEV_COMPOSE_PROFILES", "").split()
+        )
+        prepare_database(values, path=self.path, required=backup or not self.dev, fix=self.fix)
+        ingress, local_tls = self.validate_ingress_inputs(values)
+        public_host = values.get("HOST_INGRESS_HOST", "")
+        publication = backup and not self.dev
+        config = self.validate_settings(
+            values, publication=publication, ingress=ingress, public_host=public_host
+        )
+        self.prepare_environment(
+            config, values, publication=publication, ingress=ingress,
+            local_tls=local_tls, public_host=public_host,
+        )
 
 
 def main():

@@ -351,6 +351,8 @@ def test_preparation_prompts_for_missing_backup_key_and_preserves_it_on_repeat(
     assert missing.returncode != 0
     assert "Missing required backup input: BACKUP_PASSWORD" in missing.stderr
     assert "Traceback" not in missing.stderr
+    assert not (tmp_path / "publication").exists()
+    assert not (tmp_path / "repository").exists()
     private_env = tmp_path / "deploy/.env.prod"
     original = private_env.read_bytes()
     redirected_status, redirected_output = _prompted_prepare(

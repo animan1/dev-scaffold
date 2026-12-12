@@ -384,7 +384,7 @@ def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
     fake_docker.write_text(
         "#!/bin/sh\n"
         'case "$*" in\n'
-        '  *"config --environment") exit 0 ;;\n'
+        '  *"config --environment") cat "$3" ;;\n'
         "  *\"config --format json\") printf '%s\\n' "
         f"'{json.dumps({'services': {service: {'environment': {}}}})}' ;;\n"
         "  *) exit 1 ;;\n"
@@ -399,7 +399,7 @@ def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
     assert "DEV_COMPOSE_PROFILES=\n" in env_file.read_text()
     assert env_file.stat().st_mode & 0o777 == 0o600
 
-    existing = "DEV_COMPOSE_PROFILES=\nBACKUP_PASSWORD=preserve-me\n"
+    existing = "DEV_COMPOSE_PROFILES=\nHOST_INGRESS=0\nLOCAL_TLS=0\nBACKUP_PASSWORD=preserve-me\n"
     env_file.write_text(existing)
     repeat = subprocess.run(command, cwd=_repository_root(), capture_output=True, text=True)
     assert repeat.returncode == 0, repeat.stderr

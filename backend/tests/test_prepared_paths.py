@@ -19,8 +19,8 @@ def _module() -> SimpleNamespace:
 @pytest.mark.parametrize(
     "database_url", ["", "sqlite:///custom.sqlite3", "postgresql://app:app@db/app", None]
 )
-def test_prepare_dev_database_preserves_explicit_choice(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, database_url: str | None
+def test_prepare_database_preserves_explicit_choice(
+    tmp_path: Path, database_url: str | None
 ) -> None:
     module = _module()
     private = tmp_path / ".env.dev"
@@ -29,19 +29,16 @@ def test_prepare_dev_database_preserves_explicit_choice(
         settings["DATABASE_URL"] = database_url
     original = "".join(f"{key}={value}\n" for key, value in settings.items())
     private.write_text(original)
-    monkeypatch.setitem(
-        module.prepare_dev_database.__globals__, "read_prod_inputs", lambda **_: settings
-    )
     if database_url in ("", "sqlite:///custom.sqlite3"):
         with pytest.raises(module.ConfigurationError, match="DATABASE_URL was preserved"):
-            module.prepare_dev_database(str(private))
+            module.prepare_database(settings, path=str(private), required=True, fix=True)
         assert private.read_text() == original
     elif database_url is None:
-        assert module.prepare_dev_database(str(private)) is None
+        module.prepare_database(settings, path=str(private), required=True, fix=True)
         assert private.read_text().startswith(original)
         assert private.read_text().endswith('DATABASE_URL="postgresql://app:app@db:5432/app"\n')
     else:
-        module.prepare_dev_database(str(private))
+        module.prepare_database(settings, path=str(private), required=True, fix=True)
         assert private.read_text() == original
 
 
