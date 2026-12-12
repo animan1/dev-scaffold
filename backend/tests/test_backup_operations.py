@@ -414,7 +414,7 @@ def test_prepare_dev_loads_database_setting_before_rendering_backups(
     fake_docker.write_text(
         "#!/bin/sh\n"
         'case "$*" in\n'
-        '  *"config --environment") exit 0 ;;\n'
+        '  *"config --environment") printf \'%s\\n\' "DEV_COMPOSE_PROFILES=--profile backup" ;;\n'
         '  *"deploy/docker-compose.dev-postgres.yml"*"config --format json")\n'
         '    printf \'%s\\n\' \'{"services":{"backend":{"environment":{}}}}\' ;;\n'
         "  *) exit 1 ;;\n"

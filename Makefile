@@ -70,7 +70,7 @@ PROD_HTTPS_CURL_FLAGS = --proto '=https' --proto-redir '=https' -L $(if $(PROD_H
 
 .PHONY: profiles
 profiles:
-	@python3 scripts/profile_metadata.py --application '$(SCAFFOLD_PROFILE)' \
+	@python3 "$(SCAFFOLD_ROOT)scripts/profile_metadata.py" --application '$(SCAFFOLD_PROFILE)' \
 		--backup '$(SCAFFOLD_BACKUP_PROFILE)' --applications $(CI_PROFILES) \
 		--backups $(CI_BACKUP_PROFILES)
 
@@ -602,13 +602,7 @@ prepare-prod: PREPARE_ENV_FILE = $(PROD_ENV_FILE)
 prepare-dev prepare-prod:
 	@bash "$(SCAFFOLD_ROOT)deploy/setup-env.sh" "$(PREPARE_ENV_FILE)" "$(SCAFFOLD_ROOT)deploy/.env.$(@:prepare-%=%).example"
 	@mode=fix; if [ -t 0 ]; then mode=interactive; fi; \
-		$(CONFIG_CONTEXT) \
 		python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --env-file "$(PREPARE_ENV_FILE)" $(PREPARE_OPTIONS) --mode "$$mode"
-
-CONFIG_CONTEXT = APPLICATION_SERVICE="$(APPLICATION_SERVICE)" \
-	DEV_COMPOSE_PROFILES="$(DEV_COMPOSE_PROFILES)" SCAFFOLD_BACKUP_PROFILE="$(SCAFFOLD_BACKUP_PROFILE)" \
-	HOST_INGRESS="$(HOST_INGRESS)" LOCAL_TLS="$(LOCAL_TLS)" HOST_INGRESS_PORT="$(HOST_INGRESS_PORT)" \
-	HOST_INGRESS_HOST="$(PREPARE_PUBLIC_HOST)" DEPLOYMENT_STATE_DIR="$(DEPLOYMENT_STATE_DIR)" PROJECT_NAME="$(PROJECT_NAME)"
 
 .PHONY: .dev-compose-config .prod-compose-config
 .dev-compose-config: COMPOSE = $(COMPOSE_DEV)

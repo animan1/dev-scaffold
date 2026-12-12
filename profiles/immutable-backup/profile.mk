@@ -166,7 +166,7 @@ DEV_COMPOSE_FILES += -f $(BACKUP_COMPOSE_FILE) -f profiles/immutable-backup/deve
 setup: .build-backup-image-dev
 DEV_RUNTIME_IMAGES = docker image inspect local/$(DEV_COMPOSE_PROJECT)-backup:dev >/dev/null 2>&1 || \
 	{ echo 'Development backup image missing. Run make setup before make up-dev.' >&2; exit 1; }; \
-		$(CONFIG_CONTEXT) python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --dev --env-file "$(DEV_ENV_FILE)"
+		python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --dev --env-file "$(DEV_ENV_FILE)"
 endif
 .PHONY: .build-backup-image-dev
 .build-backup-image-dev: RELEASE_BACKUP_IMAGE = local/$(DEV_COMPOSE_PROJECT)-backup:dev

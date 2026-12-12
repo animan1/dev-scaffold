@@ -665,30 +665,35 @@ def verify_deployment_state(state):
         )
 
 
-def render_config(path, dev, *, environment):
-    target = "dev" if dev else "prod"
+def make_config(target, *settings):
     command = [
         "make",
         "--no-print-directory",
         "-f",
         str(Path(__file__).resolve().parents[1] / "Makefile"),
-        f".{target}-compose-config",
-        f"{target.upper()}_ENV_FILE={path}",
+        target,
+        *settings,
     ]
     try:
-        return json.loads(subprocess.check_output(command, text=True, env=environment))
+        return json.loads(subprocess.check_output(command, text=True))
     except (OSError, subprocess.CalledProcessError, json.JSONDecodeError):
-        raise ConfigurationError("Unable to resolve the Compose configuration") from None
+        raise ConfigurationError(f"Unable to resolve configuration with make {target}") from None
 
 
 class ConfigurationPreparation:
-    def __init__(self, path, *, dev, mode, environment):
+    def __init__(self, path, *, dev, mode):
         self.path = path
         self.dev = dev
         self.fix = mode != "check"
         self.interactive = mode == "interactive"
-        self.environment = environment
-        self.public_host = environment.get("HOST_INGRESS_HOST", "")
+        self.target = "dev" if dev else "prod"
+        self.env_file_setting = f"{self.target.upper()}_ENV_FILE={path}"
+
+    def render_config(self):
+        return make_config(f".{self.target}-compose-config", self.env_file_setting)
+
+    def backup_enabled(self):
+        return make_config("profiles", self.env_file_setting)["selected"]["backup"] != "none"
 
     def prepare_prod_inputs(self, values):
         ingress = values.get("HOST_INGRESS", "1")
@@ -702,67 +707,57 @@ class ConfigurationPreparation:
         if values.get("HOST_INGRESS", ingress) == "1":
             prepare_ingress_port(
                 path=self.path,
-                override=self.environment.get("HOST_INGRESS_PORT", ""),
+                override=values.get("HOST_INGRESS_PORT") or values.get("RELEASE_HTTP_PORT", ""),
                 fix=self.fix,
                 interactive=self.interactive,
             )
-        if values.get("SCAFFOLD_BACKUP_PROFILE") != "none":
+        if self.backup_enabled():
             prepare_backup_path(
                 values,
                 path=self.path,
                 fix=self.fix,
                 interactive=self.interactive,
-                runtime_gid=self.environment.get("BACKUP_RUNTIME_GID"),
+                runtime_gid=os.getenv("BACKUP_RUNTIME_GID"),
             )
         return values.get("HOST_INGRESS", ingress), values.get("LOCAL_TLS", local_tls)
 
     def run(self):
         values = read_prod_inputs(self.path)
-        environment = self.environment
+        public_host = values.get("HOST_INGRESS_HOST", "")
         ingress, local_tls = "0", "0"
         if self.dev:
-            profiles = values.get(
-                "DEV_COMPOSE_PROFILES", environment.get("DEV_COMPOSE_PROFILES", "")
-            ).split()
-            if (
-                self.fix
-                and "backup" in profiles
-                and environment.get("SCAFFOLD_BACKUP_PROFILE") != "none"
-            ):
+            profiles = values.get("DEV_COMPOSE_PROFILES", "").split()
+            if self.fix and "backup" in profiles and self.backup_enabled():
                 prepare_dev_database(self.path)
         else:
             ingress, local_tls = self.prepare_prod_inputs(values)
-            environment = {**environment, "HOST_INGRESS": ingress}
-
-        config = render_config(self.path, self.dev, environment=environment)
+        config = self.render_config()
         backup = config["services"].get("backup")
-        application = environment.get("APPLICATION_SERVICE") or (
-            "app" if "app" in config["services"] else "backend"
-        )
+        application = "app" if "app" in config["services"] else "backend"
         validation = dict(
-            dev=self.dev, host_ingress=ingress == "1", public_host=self.public_host
+            dev=self.dev, host_ingress=ingress == "1", public_host=public_host
         )
         validate(config, application, interactive=self.interactive, path=self.path, **validation)
         if self.interactive and backup and any(
             not str(backup["environment"].get(name) or "").strip()
             for name in ("RESTIC_PASSWORD", "RESTIC_REPOSITORY")
         ):
-            config = render_config(self.path, self.dev, environment=environment)
+            config = self.render_config()
             validate(config, application, interactive=False, **validation)
         prepare_backup_paths(config, fix=self.fix, interactive=self.interactive)
         if not self.dev:
-            self.prepare_prod_host(config, ingress, local_tls)
+            self.prepare_prod_host(config, ingress, local_tls, public_host, values)
 
-    def prepare_prod_host(self, config, ingress, local_tls):
+    def prepare_prod_host(self, config, ingress, local_tls, public_host, values):
         if ingress == "0":
             prepare_local_tls(
-                self.public_host or "127.0.0.1", generate=local_tls == "1", fix=self.fix
+                public_host or "127.0.0.1", generate=local_tls == "1", fix=self.fix
             )
-        directory = self.environment.get("DEPLOYMENT_STATE_DIR") or str(
-            Path(self.environment.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+        directory = values.get("DEPLOYMENT_STATE_DIR") or str(
+            Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state")
             / "dev-scaffold"
         )
-        project = self.environment.get("PROJECT_NAME") or config["name"].removesuffix("-prod")
+        project = config["name"].removesuffix("-prod")
         if self.fix:
             prepare_deployment_state(directory, project)
         else:
@@ -776,9 +771,7 @@ def main():
     parser.add_argument("-m", "--mode", choices=("check", "fix", "interactive"), default="check")
     options = parser.parse_args()
     try:
-        ConfigurationPreparation(
-            options.env_file, dev=options.dev, mode=options.mode, environment=os.environ.copy()
-        ).run()
+        ConfigurationPreparation(options.env_file, dev=options.dev, mode=options.mode).run()
     except ConfigurationError as error:
         parser.exit(1, f"{error}\n")
     except (OSError, subprocess.CalledProcessError, KeyboardInterrupt):
