@@ -12,7 +12,7 @@ future scaffold merges can update both profiles normally.
   use the development SQLite fallback.
 - Project-scoped Compose resources and a configurable loopback-only port.
 - A persistent PostgreSQL volume. `make down-dev` preserves it; `make rm-dev
-  CONFIRM=rm-dev` removes it.
+  CONFIRM="containers volumes"` removes it.
 - The same Make interface for developers and CI: `prepare-prod`, `setup`, `up-dev`, `down-dev`,
   `rm-dev`, `deps-lock`, `format`, `lint`, `typecheck`, `test`, `coverage`,
   `migrations`, `migrate`, `superuser`, `shell`, `check`, `verify`, `precommit`,
