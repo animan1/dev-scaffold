@@ -638,6 +638,8 @@ def test_production_input_validation_checks_resolved_credentials_without_leaking
     result = subprocess.run(
         [
             sys.executable,
+            "-c",
+            "import json,runpy,sys; runpy.run_path(sys.argv[1])['validate'](json.load(sys.stdin),sys.argv[2],interactive=False)",
             str(_repo_root() / "scripts/validate_prod_config.py"),
             application_service,
         ],
@@ -676,8 +678,9 @@ def test_host_ingress_only_validation_checks_all_origin_bindings(
     result = subprocess.run(
         [
             sys.executable,
+            "-c",
+            "import json,runpy,sys; config=json.load(sys.stdin); runpy.run_path(sys.argv[1])['validate_ingress'](config,config['services'][sys.argv[2]]['environment'])",
             str(_repo_root() / "scripts/validate_prod_config.py"),
-            "--host-ingress",
             application,
         ],
         input=json.dumps(config),

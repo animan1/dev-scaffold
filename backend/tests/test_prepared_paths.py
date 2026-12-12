@@ -148,7 +148,7 @@ def test_backup_groups_are_namespaced_and_reused(
 
     monkeypatch.setattr(module.grp, "getgrnam", lookup)
     monkeypatch.setitem(module.prepare_backup_group.__globals__, "run_host_command", run)
-    module.prepare_backup_group({"COMPOSE_PROJECT_NAME": project})
+    module.prepare_backup_group({"COMPOSE_PROJECT_NAME": project}, path=private_env)
     assert len(commands) == 2
     assert commands[0][0] == ("dseditgroup" if platform == "darwin" else "groupadd")
     assert "operator" in commands[1]
@@ -156,7 +156,8 @@ def test_backup_groups_are_namespaced_and_reused(
     assert f'BACKUP_RUNTIME_GID="{gid}"' in private_env.read_text()
     original = private_env.read_bytes()
     module.prepare_backup_group(
-        {"COMPOSE_PROJECT_NAME": project, "BACKUP_GROUP": name, "BACKUP_RUNTIME_GID": str(gid)}
+        {"COMPOSE_PROJECT_NAME": project, "BACKUP_GROUP": name, "BACKUP_RUNTIME_GID": str(gid)},
+        path=private_env,
     )
     assert len(commands) == 2
     assert private_env.read_bytes() == original

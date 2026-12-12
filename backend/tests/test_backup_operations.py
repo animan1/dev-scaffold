@@ -381,7 +381,8 @@ def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
     fake_docker.write_text(
         "#!/bin/sh\n"
         'case "$*" in\n'
-        "  *\"config --format json\") printf '%s\\n' '{\"services\":{}}' ;;\n"
+        '  *"config --environment") exit 0 ;;\n'
+        '  *"config --format json") printf \'%s\\n\' \'{"services":{"backend":{"environment":{}}}}\' ;;\n'
         "  *) exit 1 ;;\n"
         "esac\n"
     )
@@ -411,7 +412,7 @@ def test_prepare_dev_loads_database_setting_before_rendering_backups(
         'case "$*" in\n'
         '  *"config --environment") exit 0 ;;\n'
         '  *"deploy/docker-compose.dev-postgres.yml"*"config --format json")\n'
-        "    printf '%s\\n' '{\"services\":{}}' ;;\n"
+        '    printf \'%s\\n\' \'{"services":{"backend":{"environment":{}}}}\' ;;\n'
         "  *) exit 1 ;;\n"
         "esac\n"
     )

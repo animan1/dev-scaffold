@@ -293,7 +293,7 @@ def test_shared_lifecycle_commands_select_each_requested_environment(profile: st
     assert "Django admin slash redirect was not routed" in origin
     assert "X-Forwarded-Proto: https" in origin
     assert "config --format json" in origin
-    assert "--host-ingress" in origin
+    assert "validate_ingress" in origin
     assert "migrate" not in origin
     assert "up -d" not in origin
 
