@@ -50,8 +50,7 @@ BACKUP_COMPOSE_CONTRACT = COMPOSE_PROJECT_NAME=$(BACKUP_COMPOSE_CONTRACT_PROJECT
 	--profile monitoring
 
 BACKUP_RUN = run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) \
-	$(BACKUP_RELEASE_TAGS) \
-	$(if $(BACKUP_ROLLBACK_TAG),-e BACKUP_ROLLBACK_TAG -e BACKUP_PREVIOUS_ROLLBACK_TAG )$(BACKUP_SERVICE)
+	$(if $(BACKUP_ROLLBACK_TAG),-e BACKUP_ROLLBACK_TAG -e BACKUP_PREVIOUS_ROLLBACK_TAG )$(if $(BACKUP_RELEASE_TAGS),$(BACKUP_RELEASE_TAGS) )$(BACKUP_SERVICE)
 BACKUP_EXERCISE_COMPOSE = COMPOSE_PROJECT_NAME=$(BACKUP_EXERCISE_PROJECT) \
 	RELEASE_BACKUP_IMAGE=$(RELEASE_BACKUP_IMAGE) BACKUP_LOCAL_PATH=$(BACKUP_EXERCISE_ROOT)/repository \
 	BACKUP_PUBLICATION_PATH=$(BACKUP_EXERCISE_ROOT)/publication \
@@ -159,7 +158,7 @@ backup-image-versions: build-backup-image ## Print the exact tools installed in 
 	docker run --rm --entrypoint sh $(RELEASE_BACKUP_IMAGE) -c \
 		'pg_dump --version; restic version; rclone version'
 
-backup-database-ready-prod backup-storage-ready-prod backup-prod snapshots-prod backup-test-prod inspect-backup-prod: BACKUP_COMPOSE = $(COMPOSE_PROD)
+backup-database-ready-prod backup-storage-ready-prod .backup-prod snapshots-prod backup-test-prod inspect-backup-prod: BACKUP_COMPOSE = $(COMPOSE_PROD)
 
 ifneq ($(filter backup,$(DEV_COMPOSE_PROFILES)),)
 DEV_COMPOSE_FILES += -f $(BACKUP_COMPOSE_FILE) -f profiles/immutable-backup/development.compose.yml
@@ -193,14 +192,24 @@ backup-database-ready-%: .force-backup-ready
 backup-storage-ready-%: prepare-% .force-backup-ready
 	$(BACKUP_COMPOSE) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) backup-init
 
-backup-prod: ## Create, retain, prune, and integrity-check an encrypted database backup
-backup-%: prepare-% .force-backup-ready
+.PHONY: backup-dev backup-prod .backup-prod
+backup-dev: .backup-capture-dev
+.backup-prod: BACKUP_RELEASE_TAGS = $(if $(BACKUP_RELEASE_REVISION),-e BACKUP_RELEASE_REVISION="$(BACKUP_RELEASE_REVISION)" -e BACKUP_RELEASE_IDENTITY="$(BACKUP_RELEASE_IDENTITY)")
+.backup-prod: .backup-capture-prod
+.backup-capture-%: prepare-% .force-backup-ready
 	$(MAKE) -o prepare-$* backup-storage-ready-$*
 	$(MAKE) backup-database-ready-$*
 	@set -e; \
-		$(if $(BACKUP_RELEASE_TAGS),container="$$( $(BACKUP_COMPOSE) ps -q $(APPLICATION_SERVICE) )"; \
+		$(if $(filter dev,$*),container="$$( $(BACKUP_COMPOSE) ps -q $(APPLICATION_SERVICE) )"; \
 		image="$$(docker container inspect --format '{{.Image}}' "$$container")";) \
 		$(BACKUP_COMPOSE) $(BACKUP_RUN) once
+
+backup-prod: ## Create, retain, prune, and integrity-check an encrypted database backup
+	$(COMPOSE_PROD_WITHOUT_MANIFEST) exec -T $(BACKUP_SERVICE) sh -ec \
+		'test -n "$$BACKUP_RELEASE_REVISION" && test -n "$$BACKUP_RELEASE_IDENTITY" || \
+		{ echo "Backup worker has no release identity. Run make up-prod for the intended release." >&2; exit 1; }; \
+		exec scaffold-backup once'
+
 
 backup-test-prod: ## Restore the latest backup into an isolated temporary database
 backup-test-%: .force-backup-ready
@@ -216,6 +225,13 @@ inspect-backup-%: .force-backup-ready
 	$(BACKUP_COMPOSE) $(BACKUP_RUN) inspect
 
 snapshots-prod: ## List restorable database snapshots without creating a repository
+ifeq ($(SELECT),newest)
+.PHONY: snapshots-prod
+snapshots-prod:
+	@python3 "$(SCAFFOLD_ROOT)scripts/select_recovery_snapshot.py" "$(ENV_FILE)" "$(BACKUP_RESTIC_IMAGE)" \
+		env $(COMPOSE_PROD_WITHOUT_MANIFEST) config --format json
+endif
+
 snapshots-%: .force-backup-ready
 	$(BACKUP_BUILD)
 	$(MAKE) backup-storage-ready-$*
