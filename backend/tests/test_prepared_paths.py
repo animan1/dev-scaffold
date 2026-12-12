@@ -59,7 +59,7 @@ def test_generated_backup_password_requires_proven_new_storage(
 ) -> None:
     module = _module()
     private = tmp_path / "private.env"
-    private.write_text("preserve=original\n")
+    private.write_text("preserve=original\nBACKUP_PASSWORD=\n")
     private.chmod(0o600)
     original = private.read_bytes()
     publication = tmp_path / "publication"
@@ -103,7 +103,7 @@ def test_generated_backup_password_requires_proven_new_storage(
     if storage == "new":
         key = module.prompt_backup_input("BACKUP_PASSWORD", config=config, path=str(private))
         assert len(key) >= 64
-        assert key in private.read_text()
+        assert private.read_text() == f'preserve=original\nBACKUP_PASSWORD="{key}"\n'
         assert key not in capsys.readouterr().out
         assert private.stat().st_mode & 0o777 == 0o600
     else:

@@ -190,6 +190,8 @@ same setting. Run `make migrate` before backing up a fresh database. Any
 existing SQLite file is preserved. Set `BACKUP_PUBLICATION_PATH` in
 `deploy/.env.dev` to a directory separate from production. Both environments
 copy snapshots from their working repositories to their configured host paths.
+With development backups disabled, `make prepare-dev` fills an empty path
+with `~/.local/share/<dev-project>/backups-publication`.
 
 ```sh
 make backup-<env>

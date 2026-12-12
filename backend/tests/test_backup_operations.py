@@ -414,12 +414,13 @@ def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
     profile: str, service: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake_docker = tmp_path / "docker"
+    model = {"name": "dev-scaffold-dev", "services": {service: {"environment": {}}}}
     fake_docker.write_text(
         "#!/bin/sh\n"
         'case "$*" in\n'
         '  *"config --environment") cat "$3" ;;\n'
         "  *\"config --format json\") printf '%s\\n' "
-        f"'{json.dumps({'services': {service: {'environment': {}}}})}' ;;\n"
+        f"'{json.dumps(model)}' ;;\n"
         "  *) exit 1 ;;\n"
         "esac\n"
     )
@@ -429,10 +430,16 @@ def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
     command = ["make", f"SCAFFOLD_PROFILE={profile}", f"DEV_ENV_FILE={env_file}", "prepare-dev"]
     run = subprocess.run(command, cwd=_repository_root(), capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
-    assert "DEV_COMPOSE_PROFILES=\n" in env_file.read_text()
+    prepared = env_file.read_text()
+    assert "DEV_COMPOSE_PROFILES=\n" in prepared
+    assert prepared.count("BACKUP_PUBLICATION_PATH=") == 1
+    assert 'dev-scaffold-dev/backups-publication"' in prepared
     assert env_file.stat().st_mode & 0o777 == 0o600
 
-    existing = "DEV_COMPOSE_PROFILES=\nHOST_INGRESS=0\nLOCAL_TLS=0\nBACKUP_PASSWORD=preserve-me\n"
+    existing = (
+        "DEV_COMPOSE_PROFILES=\nHOST_INGRESS=0\nLOCAL_TLS=0\nBACKUP_PASSWORD=preserve-me\n"
+        f"BACKUP_PUBLICATION_PATH={tmp_path}/publication\n"
+    )
     env_file.write_text(existing)
     repeat = subprocess.run(command, cwd=_repository_root(), capture_output=True, text=True)
     assert repeat.returncode == 0, repeat.stderr
