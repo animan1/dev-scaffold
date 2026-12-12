@@ -276,9 +276,18 @@ def save_prod_input(name, value, *, path):
     else:
         encoded = json.dumps(value.replace("$", "$$"), ensure_ascii=False)
     try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW)
-        with os.fdopen(descriptor, "a", encoding="utf-8") as private:
-            private.write(f"\n{name}={encoded}\n")
+        descriptor = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
+        with os.fdopen(descriptor, "r+", encoding="utf-8", newline="") as private:
+            original = private.read()
+            assignment = f"{name}={encoded}"
+            blank = rf"""(?m)^{re.escape(name)}=[ \t]*(?:""|'')?[ \t]*(?=\r?$)"""
+            updated, replacements = re.subn(blank, lambda _: assignment, original, count=1)
+            if replacements:
+                private.seek(0)
+                private.write(updated)
+                private.truncate()
+            else:
+                private.write(f"\n{assignment}\n")
     except OSError:
         raise ConfigurationError(
             f"Unable to save {name} in the private configuration"
@@ -792,6 +801,9 @@ class ConfigurationPreparation:
         values = read_prod_inputs(self.path)
         backup = self.backup_enabled(values)
         config = self.validate_settings(values, backup=backup)
+        if self.dev and self.fix and not backup and not values.get("BACKUP_PUBLICATION_PATH", "").strip():
+            publication = Path.home() / ".local/share" / config["name"] / "backups-publication"
+            save_prod_input("BACKUP_PUBLICATION_PATH", str(publication), path=self.path)
         self.prepare_environment(config, values, backup=backup)
 
 
