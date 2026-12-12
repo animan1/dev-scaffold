@@ -441,9 +441,11 @@ def test_react_can_use_postgres_without_backups(tmp_path: Path) -> None:
     )
     enabled = _make(*common).stdout
     disabled = _make(*common, "DATABASE_URL=").stdout
+    remote = _make(*common, "DATABASE_URL=postgresql://app:app@remote.example/app").stdout
     assert "-f deploy/docker-compose.dev-postgres.yml" in enabled
     assert "immutable-backup/development.compose.yml" not in enabled
     assert "-f deploy/docker-compose.dev-postgres.yml" not in disabled
+    assert "-f deploy/docker-compose.dev-postgres.yml" not in remote
 
 
 @pytest.mark.parametrize("dependency", ["ready", "db", "init"])

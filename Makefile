@@ -20,12 +20,9 @@ SCAFFOLD_BACKUP_PROFILE ?= immutable-backup
 CI_BACKUP_PROFILES ?= immutable-backup
 DEV_ENV_FILE ?= deploy/.env.dev
 -include $(DEV_ENV_FILE)
+# Save the dev URL before loading production settings.
+DEV_DATABASE_URL := $(DATABASE_URL)
 DEV_COMPOSE_FILES = -f $(DEV_COMPOSE_FILE)
-ifeq ($(SCAFFOLD_PROFILE),react-vite)
-ifneq ($(or $(findstring @db:,$(DATABASE_URL)),$(findstring @db/,$(DATABASE_URL))),)
-DEV_COMPOSE_FILES += -f deploy/docker-compose.dev-postgres.yml
-endif
-endif
 PROD_ENV_FILE ?= deploy/.env.prod
 -include $(PROD_ENV_FILE)
 DEPLOYMENT_STATE_DIR ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/dev-scaffold
