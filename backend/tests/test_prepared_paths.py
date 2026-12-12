@@ -17,6 +17,34 @@ def _module() -> SimpleNamespace:
 
 
 @pytest.mark.parametrize(
+    "database_url", ["", "sqlite:///custom.sqlite3", "postgresql://app:app@db/app", None]
+)
+def test_prepare_dev_database_preserves_explicit_choice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, database_url: str | None
+) -> None:
+    module = _module()
+    private = tmp_path / ".env.dev"
+    settings = {"DEV_COMPOSE_PROFILES": "--profile backup"}
+    if database_url is not None:
+        settings["DATABASE_URL"] = database_url
+    original = "".join(f"{key}={value}\n" for key, value in settings.items())
+    private.write_text(original)
+    monkeypatch.setitem(
+        module.prepare_dev_database.__globals__, "read_prod_inputs", lambda **_: settings
+    )
+    if database_url in ("", "sqlite:///custom.sqlite3"):
+        with pytest.raises(module.ConfigurationError, match="DATABASE_URL was preserved"):
+            module.prepare_dev_database(str(private))
+        assert private.read_text() == original
+    else:
+        assert module.prepare_dev_database(str(private)) is None
+        assert private.read_text().startswith(original)
+        assert private.read_text().endswith(
+            "DEV_COMPOSE_PROFILES=--profile backup --profile postgres\n"
+        )
+
+
+@pytest.mark.parametrize(
     "storage", ["new", "publication", "legacy", "volume", "unavailable", "custom"]
 )
 def test_generated_backup_password_requires_proven_new_storage(

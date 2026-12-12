@@ -10,6 +10,7 @@ services:
       target: dev
     environment:
       <<: *env_common
+      DATABASE_URL: "${DATABASE_URL:-}"
     volumes:
       - ../backend:/app
       - ..:/workspace

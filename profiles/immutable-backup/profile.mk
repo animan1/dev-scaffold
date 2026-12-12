@@ -163,7 +163,7 @@ backup-database-ready-prod backup-storage-ready-prod backup-prod snapshots-prod 
 
 ifneq ($(filter backup,$(DEV_COMPOSE_PROFILES)),)
 ifeq ($(SCAFFOLD_PROFILE),react-vite)
-DEV_COMPOSE_FILES += -f deploy/docker-compose.dev-postgres.yml
+prepare-dev: PREPARE_DATABASE_CONFIG = python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --prepare-dev-database "$(DEV_ENV_FILE)"
 endif
 DEV_COMPOSE_FILES += -f $(BACKUP_COMPOSE_FILE) -f profiles/immutable-backup/development.compose.yml
 setup: .build-backup-image-dev

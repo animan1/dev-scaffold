@@ -80,6 +80,11 @@ GIT_COMMON_DIR ?= $(shell git rev-parse --path-format=absolute --git-common-dir)
 HOST_UID ?= $(shell id -u)
 HOST_GID ?= $(shell id -g)
 DEV_COMPOSE_FILES = -f $(DEV_COMPOSE_FILE)
+ifneq ($(filter postgres,$(DEV_COMPOSE_PROFILES)),)
+ifeq ($(SCAFFOLD_PROFILE),react-vite)
+DEV_COMPOSE_FILES += -f deploy/docker-compose.dev-postgres.yml
+endif
+endif
 COMPOSE_DEV = COMPOSE_PROJECT_NAME=$(DEV_COMPOSE_PROJECT) APP_HOST=$(APP_HOST) DEV_HTTP_PORT=$(DEV_HTTP_PORT) \
 	GIT_COMMON_DIR="$(GIT_COMMON_DIR)" HOST_UID=$(HOST_UID) HOST_GID=$(HOST_GID) \
 	docker compose --project-directory $(COMPOSE_PROJECT_DIR) \
@@ -598,6 +603,7 @@ prepare-prod: PREPARE_ENV_FILE = $(PROD_ENV_FILE)
 prepare-prod: PREPARE_TLS_MODE = PROD_ENV_FILE="$(PROD_ENV_FILE)" python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --tls-mode "$(HOST_INGRESS)" "$(LOCAL_TLS)"
 prepare-dev prepare-prod:
 	@bash "$(SCAFFOLD_ROOT)deploy/setup-env.sh" "$(PREPARE_ENV_FILE)" "$(SCAFFOLD_ROOT)deploy/.env.$(@:prepare-%=%).example"
+	@$(PREPARE_DATABASE_CONFIG)
 	@$(PREPARE_TLS_MODE)
 	@$(MAKE) --no-print-directory -f "$(SCAFFOLD_ROOT)Makefile" .$@
 

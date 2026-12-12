@@ -183,10 +183,11 @@ On a host with backup storage and credentials configured, choose `prod` or
 `dev` for `<env>`. Set
 `DEV_COMPOSE_PROFILES=--profile backup` and a private `BACKUP_PASSWORD` in `deploy/.env.dev`.
 Use `deploy/.env.dev.example` as the starting template, then run `make prepare-dev`
-and `make setup` before `make up-dev`. Enabling backups on React/Vite starts
-PostgreSQL and connects the dev app to it. Run `make migrate` before backing
-up a fresh database. Any existing SQLite file is preserved, and disabling the
-backup profile returns React/Vite to SQLite. Development ignores
+and `make setup` before `make up-dev`. React/Vite can use PostgreSQL independently
+with `DEV_COMPOSE_PROFILES=--profile postgres`. Backup preparation adds that
+profile when no database choice is configured and preserves a supplied
+`DATABASE_URL`. Run `make migrate` before backing up a fresh database. Any
+existing SQLite file is preserved. Development ignores
 `BACKUP_PUBLICATION_PATH`.
 
 ```sh

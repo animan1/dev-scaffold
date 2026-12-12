@@ -272,7 +272,7 @@ def prompt_backup_input(name, secret=True, default=None, config=None, *, path):
 def save_prod_input(name, value, *, path):
     # Compose double-quoted dotenv values support JSON escapes and $$ for a
     # literal dollar. Keep existing configuration bytes and credentials intact.
-    if name in ("HOST_INGRESS", "LOCAL_TLS", "HOST_INGRESS_PORT"):
+    if name in ("HOST_INGRESS", "LOCAL_TLS", "HOST_INGRESS_PORT", "DEV_COMPOSE_PROFILES"):
         encoded = value
     else:
         encoded = json.dumps(value.replace("$", "$$"), ensure_ascii=False)
@@ -286,7 +286,7 @@ def save_prod_input(name, value, *, path):
         ) from None
 
 
-def read_prod_inputs(*, without=None):
+def read_prod_inputs(*, without=None, path=None):
     # Use Compose's dotenv parsing and precedence without loading services or
     # requiring a path before the operator has had an opportunity to supply it.
     environment = dict(os.environ)
@@ -298,7 +298,7 @@ def read_prod_inputs(*, without=None):
                 "docker",
                 "compose",
                 "--env-file",
-                os.environ["PROD_ENV_FILE"],
+                path if path is not None else os.environ["PROD_ENV_FILE"],
                 "-f",
                 "-",
                 "config",
@@ -315,6 +315,24 @@ def read_prod_inputs(*, without=None):
     return dict(
         line.split("=", 1) for line in resolved.stdout.splitlines() if "=" in line
     )
+
+
+def prepare_dev_database(path):
+    values = read_prod_inputs(path=path)
+    profiles = values.get("DEV_COMPOSE_PROFILES", "").split()
+    if "DATABASE_URL" in values:
+        database = urlsplit(values["DATABASE_URL"])
+        if database.scheme not in ("postgres", "postgresql") or database.hostname != "db":
+            raise ConfigurationError(
+                "Development backups require the Compose PostgreSQL database. "
+                "The configured DATABASE_URL was preserved."
+            )
+    if "postgres" not in profiles:
+        profiles.extend(("--profile", "postgres"))
+        if not all(re.fullmatch(r"[a-zA-Z0-9_-]+", token) for token in profiles):
+            raise ConfigurationError("Add --profile postgres to DEV_COMPOSE_PROFILES")
+        save_prod_input("DEV_COMPOSE_PROFILES", " ".join(profiles), path=path)
+        print("Enabled the development PostgreSQL profile.")
 
 
 def normalize_prod_make_inputs():
@@ -615,6 +633,9 @@ if __name__ == "__main__":
             sys.exit(0)
         if sys.argv[1:2] == ["--deployment-state"]:
             prepare_deployment_state(*sys.argv[2:])
+            sys.exit(0)
+        if sys.argv[1:2] == ["--prepare-dev-database"]:
+            prepare_dev_database(sys.argv[2])
             sys.exit(0)
         config = json.load(sys.stdin)
         if sys.argv[1:2] == ["--host-ingress"]:
