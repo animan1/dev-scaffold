@@ -189,7 +189,8 @@ Backup preparation sets `DATABASE_URL` only when missing. Django reads the
 same setting. Run `make migrate` before backing up a fresh database. Any
 existing SQLite file is preserved. Preparation records a default
 `BACKUP_PUBLICATION_PATH` under `~/.local/share/<dev-project>/backups-publication`.
-The development backup worker ignores that path.
+When backups are enabled, the worker publishes to that directory. Use a
+separate publication directory for dev and prod.
 
 ```sh
 make backup-<env>

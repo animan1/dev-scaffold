@@ -2,8 +2,6 @@ services:
   backup:
     image: "${RELEASE_BACKUP_IMAGE:?Set RELEASE_BACKUP_IMAGE for this release}"
     user: "${BACKUP_RUNTIME_UID:-10001}:${BACKUP_RUNTIME_GID:?Run make prepare-prod to select the tenant backup group}"
-    volumes:
-      - "${BACKUP_PUBLICATION_PATH:?Run make prepare-prod to select the publication directory}:/publication"
   monitor:
     profiles: ["monitoring"]
     environment:

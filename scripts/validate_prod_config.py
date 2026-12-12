@@ -121,7 +121,7 @@ def run_host_command(command, privileged=False):
     subprocess.run(command, check=True, stdin=subprocess.DEVNULL)
 
 
-def prepare_backup_group(values):
+def prepare_backup_group(values, *, path):
     project = values.get("COMPOSE_PROJECT_NAME") or Path.cwd().name
     name = values.get("BACKUP_GROUP") or f"{project}-backup"
     if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", name):
@@ -171,9 +171,10 @@ def prepare_backup_group(values):
             "BACKUP_RUNTIME_GID must match the selected BACKUP_GROUP"
         )
     if values.get("BACKUP_GROUP") != name:
-        save_prod_input("BACKUP_GROUP", name, path=os.environ["PROD_ENV_FILE"])
+        save_prod_input("BACKUP_GROUP", name, path=path)
     if values.get("BACKUP_RUNTIME_GID") != gid:
-        save_prod_input("BACKUP_RUNTIME_GID", gid, path=os.environ["PROD_ENV_FILE"])
+        save_prod_input("BACKUP_RUNTIME_GID", gid, path=path)
+    return gid
 
 
 def read_backup_path(name, default=None):
@@ -459,7 +460,7 @@ def prepare_backup_path():
             raise ConfigurationError(
                 "Source and publication repositories must be separate, non-nested directories"
             )
-    prepare_backup_group(values)
+    prepare_backup_group(values, path=os.environ["PROD_ENV_FILE"])
 
 
 def validate(config, application_service="backend", *, interactive=True, path=None):
@@ -664,6 +665,13 @@ if __name__ == "__main__":
             else:
                 config = json.load(sys.stdin)
             validate_backup_inputs(config, path=path)
+            if command and "backup" in config["services"]:
+                values["COMPOSE_PROJECT_NAME"] = os.environ["DEV_COMPOSE_PROJECT"]
+                gid = prepare_backup_group(values, path=path)
+                backup = config["services"]["backup"]
+                uid = backup["user"].split(":")[0]
+                backup["user"] = f"{uid}:{gid}"
+                prepare_backup_paths(config)
             sys.exit(0)
         config = json.load(sys.stdin)
         if sys.argv[1:2] == ["--host-ingress"]:

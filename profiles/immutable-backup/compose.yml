@@ -44,6 +44,7 @@ services:
     user: "${BACKUP_RUNTIME_UID:-10001}:${BACKUP_RUNTIME_GID:-10001}"
     volumes:
       - "${BACKUP_LOCAL_PATH:-backup_working}:/backups"
+      - "${BACKUP_PUBLICATION_PATH:?Set the backup publication directory in the environment file}:/publication"
       - "backup_status:${BACKUP_STATUS_DIR:-/backup-status}"
 
 volumes:
