@@ -277,9 +277,18 @@ def save_prod_input(name, value, *, path):
     else:
         encoded = json.dumps(value.replace("$", "$$"), ensure_ascii=False)
     try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW)
-        with os.fdopen(descriptor, "a", encoding="utf-8") as private:
-            private.write(f"\n{name}={encoded}\n")
+        descriptor = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
+        with os.fdopen(descriptor, "r+", encoding="utf-8", newline="") as private:
+            original = private.read()
+            assignment = f"{name}={encoded}"
+            blank = rf'(?m)^{re.escape(name)}=[ \t]*(?:""|\'\')?[ \t]*(?=\r?$)'
+            updated, replacements = re.subn(blank, lambda _: assignment, original, count=1)
+            if replacements:
+                private.seek(0)
+                private.write(updated)
+                private.truncate()
+            else:
+                private.write(f"\n{assignment}\n")
     except OSError:
         raise ConfigurationError(
             f"Unable to save {name} in the private configuration"
@@ -317,8 +326,7 @@ def read_prod_inputs(*, without=None, path=None):
     )
 
 
-def prepare_dev_database(path):
-    values = read_prod_inputs(path=path)
+def prepare_dev_database(path, values):
     if "DATABASE_URL" in values:
         database = urlsplit(values["DATABASE_URL"])
         if database.scheme not in ("postgres", "postgresql") or database.hostname != "db":
@@ -333,6 +341,10 @@ def prepare_dev_database(path):
     )
     save_prod_input("DATABASE_URL", f"postgresql://{user}:{password}@db:5432/{database}", path=path)
     print("Configured DATABASE_URL for development PostgreSQL.")
+
+
+def default_backup_publication_path(project):
+    return str(Path.home() / ".local/share" / project / "backups-publication")
 
 
 def normalize_prod_make_inputs():
@@ -426,9 +438,7 @@ def prepare_backup_path():
         default = (
             str(Path(value).with_name(Path(value).name + "-publication"))
             if value
-            else str(
-                Path.home() / ".local/share" / Path.cwd().name / "backups-publication"
-            )
+            else default_backup_publication_path(Path.cwd().name)
         )
         publication = prompt_backup_input(
             "BACKUP_PUBLICATION_PATH",
@@ -640,9 +650,13 @@ if __name__ == "__main__":
             path = sys.argv[2]
             command = sys.argv[3:]
             if command:
+                values = read_prod_inputs(path=path)
                 profiles = os.environ.get("DEV_COMPOSE_PROFILES", "").split()
                 if "backup" in profiles and os.environ.get("SCAFFOLD_BACKUP_PROFILE") != "none":
-                    prepare_dev_database(path)
+                    prepare_dev_database(path, values)
+                if not values.get("BACKUP_PUBLICATION_PATH", "").strip():
+                    publication = default_backup_publication_path(os.environ["DEV_COMPOSE_PROJECT"])
+                    save_prod_input("BACKUP_PUBLICATION_PATH", publication, path=path)
                 try:
                     config = json.loads(subprocess.check_output(command, text=True))
                 except subprocess.CalledProcessError:

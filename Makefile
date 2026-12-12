@@ -607,6 +607,7 @@ prepare-dev prepare-prod:
 	@prepare_interactive=0; \
 		if [ -t 0 ]; then prepare_interactive=1; fi; \
 		PREPARE_INTERACTIVE=$$prepare_interactive DEV_COMPOSE_PROFILES="$(DEV_COMPOSE_PROFILES)" \
+		DEV_COMPOSE_PROJECT="$(DEV_COMPOSE_PROJECT)" \
 		SCAFFOLD_BACKUP_PROFILE="$(SCAFFOLD_BACKUP_PROFILE)" \
 		python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --backup-inputs "$(DEV_ENV_FILE)" \
 		"$(MAKE_COMMAND)" --no-print-directory -f "$(SCAFFOLD_ROOT)Makefile" .dev-compose-config

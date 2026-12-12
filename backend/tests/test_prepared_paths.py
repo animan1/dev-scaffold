@@ -20,7 +20,7 @@ def _module() -> SimpleNamespace:
     "database_url", ["", "sqlite:///custom.sqlite3", "postgresql://app:app@db/app", None]
 )
 def test_prepare_dev_database_preserves_explicit_choice(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, database_url: str | None
+    tmp_path: Path, database_url: str | None
 ) -> None:
     module = _module()
     private = tmp_path / ".env.dev"
@@ -29,19 +29,16 @@ def test_prepare_dev_database_preserves_explicit_choice(
         settings["DATABASE_URL"] = database_url
     original = "".join(f"{key}={value}\n" for key, value in settings.items())
     private.write_text(original)
-    monkeypatch.setitem(
-        module.prepare_dev_database.__globals__, "read_prod_inputs", lambda **_: settings
-    )
     if database_url in ("", "sqlite:///custom.sqlite3"):
         with pytest.raises(module.ConfigurationError, match="DATABASE_URL was preserved"):
-            module.prepare_dev_database(str(private))
+            module.prepare_dev_database(str(private), settings)
         assert private.read_text() == original
     elif database_url is None:
-        assert module.prepare_dev_database(str(private)) is None
+        assert module.prepare_dev_database(str(private), settings) is None
         assert private.read_text().startswith(original)
         assert private.read_text().endswith('DATABASE_URL="postgresql://app:app@db:5432/app"\n')
     else:
-        module.prepare_dev_database(str(private))
+        module.prepare_dev_database(str(private), settings)
         assert private.read_text() == original
 
 
@@ -56,7 +53,7 @@ def test_generated_backup_password_requires_proven_new_storage(
 ) -> None:
     module = _module()
     private = tmp_path / "private.env"
-    private.write_text("preserve=original\n")
+    private.write_text("preserve=original\nBACKUP_PASSWORD=\n")
     private.chmod(0o600)
     original = private.read_bytes()
     publication = tmp_path / "publication"
@@ -102,6 +99,7 @@ def test_generated_backup_password_requires_proven_new_storage(
         key = module.prompt_backup_input("BACKUP_PASSWORD", config=config, path=str(private))
         assert len(key) >= 64
         assert key in private.read_text()
+        assert private.read_text().count("BACKUP_PASSWORD=") == 1
         assert key not in capsys.readouterr().out
         assert private.stat().st_mode & 0o777 == 0o600
     else:
