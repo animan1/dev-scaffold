@@ -4,8 +4,6 @@ services:
       file: ../profiles/server-rendered-django/compose.yml
       service: db
   backend:
-    environment:
-      DATABASE_URL: "${DATABASE_URL:-postgresql://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-app}@db:5432/${POSTGRES_DB:-app}}"
     depends_on:
       db:
         condition: service_healthy

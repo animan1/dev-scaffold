@@ -15,7 +15,7 @@ import sys
 import tempfile
 from ipaddress import IPv6Address, ip_address
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 
 class ConfigurationError(Exception):
@@ -272,7 +272,7 @@ def prompt_backup_input(name, secret=True, default=None, config=None, *, path):
 def save_prod_input(name, value, *, path):
     # Compose double-quoted dotenv values support JSON escapes and $$ for a
     # literal dollar. Keep existing configuration bytes and credentials intact.
-    if name in ("HOST_INGRESS", "LOCAL_TLS", "HOST_INGRESS_PORT", "DEV_COMPOSE_PROFILES"):
+    if name in ("HOST_INGRESS", "LOCAL_TLS", "HOST_INGRESS_PORT"):
         encoded = value
     else:
         encoded = json.dumps(value.replace("$", "$$"), ensure_ascii=False)
@@ -319,7 +319,6 @@ def read_prod_inputs(*, without=None, path=None):
 
 def prepare_dev_database(path):
     values = read_prod_inputs(path=path)
-    profiles = values.get("DEV_COMPOSE_PROFILES", "").split()
     if "DATABASE_URL" in values:
         database = urlsplit(values["DATABASE_URL"])
         if database.scheme not in ("postgres", "postgresql") or database.hostname != "db":
@@ -327,12 +326,13 @@ def prepare_dev_database(path):
                 "Development backups require the Compose PostgreSQL database. "
                 "The configured DATABASE_URL was preserved."
             )
-    if "postgres" not in profiles:
-        profiles.extend(("--profile", "postgres"))
-        if not all(re.fullmatch(r"[a-zA-Z0-9_-]+", token) for token in profiles):
-            raise ConfigurationError("Add --profile postgres to DEV_COMPOSE_PROFILES")
-        save_prod_input("DEV_COMPOSE_PROFILES", " ".join(profiles), path=path)
-        print("Enabled the development PostgreSQL profile.")
+        return
+    user, password, database = (
+        quote(values.get(key) or "app", safe="")
+        for key in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
+    )
+    save_prod_input("DATABASE_URL", f"postgresql://{user}:{password}@db:5432/{database}", path=path)
+    print("Configured DATABASE_URL for development PostgreSQL.")
 
 
 def normalize_prod_make_inputs():

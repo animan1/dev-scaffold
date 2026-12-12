@@ -404,10 +404,10 @@ def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
 
 def test_react_can_use_postgres_without_backups(tmp_path: Path) -> None:
     env_file = tmp_path / ".env.dev"
-    env_file.write_text("DEV_COMPOSE_PROFILES=--profile postgres\n")
+    env_file.write_text("DATABASE_URL=postgresql://app:app@db:5432/app\n")
     common = ("--dry-run", "SCAFFOLD_PROFILE=react-vite", f"DEV_ENV_FILE={env_file}", "prepare-dev")
     enabled = _make(*common).stdout
-    disabled = _make(*common, "DEV_COMPOSE_PROFILES=").stdout
+    disabled = _make(*common, "DATABASE_URL=").stdout
     assert "-f deploy/docker-compose.dev-postgres.yml" in enabled
     assert "immutable-backup/development.compose.yml" not in enabled
     assert "-f deploy/docker-compose.dev-postgres.yml" not in disabled

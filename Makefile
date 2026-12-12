@@ -18,10 +18,16 @@ export PROD_HTTPS_PORT
 UV_IMAGE ?= ghcr.io/astral-sh/uv:0.8.17-python3.12-bookworm-slim@sha256:c6fad5e08092142ea53fc03cbebb6304c5d06a25dd53ab450114f6c5f03376a7
 SCAFFOLD_BACKUP_PROFILE ?= immutable-backup
 CI_BACKUP_PROFILES ?= immutable-backup
-PROD_ENV_FILE ?= deploy/.env.prod
--include $(PROD_ENV_FILE)
 DEV_ENV_FILE ?= deploy/.env.dev
 -include $(DEV_ENV_FILE)
+DEV_COMPOSE_FILES = -f $(DEV_COMPOSE_FILE)
+ifeq ($(SCAFFOLD_PROFILE),react-vite)
+ifneq ($(or $(findstring @db:,$(DATABASE_URL)),$(findstring @db/,$(DATABASE_URL))),)
+DEV_COMPOSE_FILES += -f deploy/docker-compose.dev-postgres.yml
+endif
+endif
+PROD_ENV_FILE ?= deploy/.env.prod
+-include $(PROD_ENV_FILE)
 DEPLOYMENT_STATE_DIR ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/dev-scaffold
 COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) \
 	$(if $(HOST_INGRESS_PORT),HOST_INGRESS_PORT="$(HOST_INGRESS_PORT)") \
@@ -79,12 +85,6 @@ PRECOMMIT_CONFIG := .pre-commit-config.yaml
 GIT_COMMON_DIR ?= $(shell git rev-parse --path-format=absolute --git-common-dir)
 HOST_UID ?= $(shell id -u)
 HOST_GID ?= $(shell id -g)
-DEV_COMPOSE_FILES = -f $(DEV_COMPOSE_FILE)
-ifneq ($(filter postgres,$(DEV_COMPOSE_PROFILES)),)
-ifeq ($(SCAFFOLD_PROFILE),react-vite)
-DEV_COMPOSE_FILES += -f deploy/docker-compose.dev-postgres.yml
-endif
-endif
 COMPOSE_DEV = COMPOSE_PROJECT_NAME=$(DEV_COMPOSE_PROJECT) APP_HOST=$(APP_HOST) DEV_HTTP_PORT=$(DEV_HTTP_PORT) \
 	GIT_COMMON_DIR="$(GIT_COMMON_DIR)" HOST_UID=$(HOST_UID) HOST_GID=$(HOST_GID) \
 	docker compose --project-directory $(COMPOSE_PROJECT_DIR) \

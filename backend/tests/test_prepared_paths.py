@@ -36,12 +36,13 @@ def test_prepare_dev_database_preserves_explicit_choice(
         with pytest.raises(module.ConfigurationError, match="DATABASE_URL was preserved"):
             module.prepare_dev_database(str(private))
         assert private.read_text() == original
-    else:
+    elif database_url is None:
         assert module.prepare_dev_database(str(private)) is None
         assert private.read_text().startswith(original)
-        assert private.read_text().endswith(
-            "DEV_COMPOSE_PROFILES=--profile backup --profile postgres\n"
-        )
+        assert private.read_text().endswith('DATABASE_URL="postgresql://app:app@db:5432/app"\n')
+    else:
+        module.prepare_dev_database(str(private))
+        assert private.read_text() == original
 
 
 @pytest.mark.parametrize(
