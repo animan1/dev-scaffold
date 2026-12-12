@@ -14,6 +14,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from ipaddress import IPv6Address, ip_address
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
@@ -136,7 +137,17 @@ def prepare_backup_group(values, *, path, interactive=False, runtime_gid=None):
             else ["groupadd", name]
         )
         run_host_command(command, privileged=True, interactive=interactive)
-        group = grp.getgrnam(name)
+        for attempt in range(3):
+            try:
+                group = grp.getgrnam(name)
+                break
+            except KeyError:
+                if attempt == 2:
+                    raise ConfigurationError(
+                        f"Host group {name} was created but is not visible yet. "
+                        "Rerun the prepare command."
+                    ) from None
+                time.sleep(1)
     if os.geteuid() != 0:
         operator = pwd.getpwuid(os.getuid())
         if (
