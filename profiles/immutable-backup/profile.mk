@@ -23,9 +23,9 @@ BACKUP_SNAPSHOT ?= latest
 BACKUP_RESTORE_CONFIRM_VALUE := restore-production-database
 BACKUP_BUILD ?= $(MAKE) build-backup-image
 
-PROD_COMPOSE_FILES += $(BACKUP_PUBLICATION_FILES)
+PROD_COMPOSE_FILES += $(BACKUP_PUBLICATION_FILES) -f profiles/immutable-backup/monitor.compose.yml
 ifeq ($(SCAFFOLD_PROFILE),react-vite)
-EPHEMERAL_COMPOSE_FILES += $(BACKUP_PUBLICATION_FILES)
+EPHEMERAL_COMPOSE_FILES += $(BACKUP_PUBLICATION_FILES) -f profiles/immutable-backup/monitor.compose.yml
 BACKUP_COMPOSE_CONTRACT_FILES = -f deploy/docker-compose.prod.yml $(BACKUP_PUBLICATION_FILES)
 BACKUP_COMPOSE_CONTRACT_PROJECT_DIRECTORY =
 BACKUP_WRITER_SERVICES ?= backend monitor backup

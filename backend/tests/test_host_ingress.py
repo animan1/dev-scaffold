@@ -44,6 +44,7 @@ def _production_checkout(tmp_path: Path) -> str:
         "profiles/server-rendered-django/standalone.compose.yml",
         "profiles/immutable-backup/compose.yml",
         "profiles/immutable-backup/publication.compose.yml",
+        "profiles/immutable-backup/monitor.compose.yml",
     ):
         destination = tmp_path / name
         destination.parent.mkdir(parents=True, exist_ok=True)
