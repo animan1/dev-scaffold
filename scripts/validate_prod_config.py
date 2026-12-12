@@ -402,9 +402,9 @@ def prepare_tls_mode(default_ingress, default_local, *, path, interactive=False)
     return saved | dict(missing)
 
 
-def prepare_ingress_port(*, path, configured="", override="", fix=True, interactive=False):
+def prepare_ingress_port(*, path, port="", fix=True, interactive=False):
     name = "HOST_INGRESS_PORT"
-    port = override or configured
+    configured = port
     if fix and not port and interactive:
         try:
             port = input("Host ingress origin port (HOST_INGRESS_PORT) [18080]: ").strip() or "18080"
@@ -702,8 +702,7 @@ class ConfigurationPreparation:
     def validate_ingress_inputs(self, values):
         ingress = values.get("HOST_INGRESS", "0" if self.dev else "1")
         local_tls = values.get("LOCAL_TLS", "0")
-        port = values.get("HOST_INGRESS_PORT") or values.get("RELEASE_HTTP_PORT", "")
-        saved = {}
+        port = values.get("HOST_INGRESS_PORT", "")
         if ingress not in ("0", "1") or local_tls not in ("0", "1"):
             raise ConfigurationError("HOST_INGRESS and LOCAL_TLS must be 0 or 1")
         if self.fix:
@@ -711,11 +710,11 @@ class ConfigurationPreparation:
                 ingress, local_tls, path=self.path, interactive=self.interactive
             )
             values.update(saved)
+            port = saved.get("HOST_INGRESS_PORT", "")
         if values.get("HOST_INGRESS", ingress) == "1":
             prepare_ingress_port(
                 path=self.path,
-                configured=saved.get("HOST_INGRESS_PORT", ""),
-                override=port,
+                port=port,
                 fix=self.fix,
                 interactive=self.interactive,
             )
@@ -763,10 +762,9 @@ class ConfigurationPreparation:
         local_tls = values["LOCAL_TLS"]
         public_host = values.get("HOST_INGRESS_HOST", "")
         if backup and self.fix:
-            if self.dev:
-                values = {**values, "COMPOSE_PROJECT_NAME": config["name"]}
             prepare_backup_group(
-                values, path=self.path, interactive=self.interactive,
+                {**values, "COMPOSE_PROJECT_NAME": config["name"]},
+                path=self.path, interactive=self.interactive,
                 runtime_gid=os.getenv("BACKUP_RUNTIME_GID"),
             )
             config = self.render_config()

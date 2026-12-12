@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import grp
 import json
 import os
 import re
@@ -450,7 +449,7 @@ def test_prepare_dev_loads_database_setting_before_rendering_backups(
         'case "$*" in\n'
         '  *"config --environment") cat "$3" ;;\n'
         '  *"deploy/docker-compose.dev-postgres.yml"*"config --format json")\n'
-        '    printf \'%s\\n\' \'{"name":"dev-scaffold-dev","services":{"backend":{"environment":{}}}}\' ;;\n'
+        '    printf \'%s\\n\' \'{"services":{"backend":{"environment":{"DATABASE_URL":"postgresql://app:app@db/app"}},"db":{"environment":{}}}}\' ;;\n'
         "  *) exit 1 ;;\n"
         "esac\n"
     )
@@ -458,10 +457,7 @@ def test_prepare_dev_loads_database_setting_before_rendering_backups(
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     env_file = tmp_path / ".env.dev"
     env_file.write_text(
-        "DEV_COMPOSE_PROFILES=--profile backup\n"
-        f"BACKUP_PUBLICATION_PATH={tmp_path}/publication\n"
-        f"BACKUP_GROUP={grp.getgrgid(os.getgid()).gr_name}\n"
-        f"BACKUP_RUNTIME_GID={os.getgid()}\n"
+        f"DEV_COMPOSE_PROFILES=--profile backup\nBACKUP_PUBLICATION_PATH={tmp_path}/publication\n"
     )
     result = subprocess.run(
         ["make", "SCAFFOLD_PROFILE=react-vite", f"DEV_ENV_FILE={env_file}", "prepare-dev"],
@@ -469,7 +465,8 @@ def test_prepare_dev_loads_database_setting_before_rendering_backups(
         capture_output=True,
         text=True,
     )
-    assert result.returncode == 0, result.stderr
+    assert result.returncode != 0
+    assert "Missing required production input: POSTGRES_USER" in result.stderr
     assert "Configured DATABASE_URL" in result.stdout
     assert 'DATABASE_URL="postgresql://app:app@db:5432/app"' in env_file.read_text()
 

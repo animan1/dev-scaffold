@@ -37,19 +37,17 @@ def test_saved_tls_mode_selects_the_production_verification_url(tmp_path: Path) 
 
 
 @pytest.mark.parametrize(
-    ("existing", "override", "answer", "port"),
+    ("existing", "answer", "port"),
     [
-        ("", "", "19080", "19080"),
-        ("", "", "", "18080"),
-        ("", "19081", None, "19081"),
-        ("19082", "", None, "19082"),
-        ("19082", "19081", None, "19082"),
-        ("", "", None, ""),
-        ("", "", "65536", ""),
+        ("", "19080", "19080"),
+        ("", "", "18080"),
+        ("19082", None, "19082"),
+        ("", None, ""),
+        ("", "65536", ""),
     ],
 )
 def test_prepare_ingress_port_saves_only_missing_configuration(
-    tmp_path: Path, existing: str, override: str, answer: str | None, port: str
+    tmp_path: Path, existing: str, answer: str | None, port: str
 ) -> None:
     root = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
     private = tmp_path / "prod.env"
@@ -61,11 +59,10 @@ def test_prepare_ingress_port_saves_only_missing_configuration(
             "-c",
             "import runpy,sys; tools=runpy.run_path(sys.argv[1]); "
             "saved=tools['normalize_prod_make_inputs'](sys.argv[2]); "
-            "tools['prepare_ingress_port'](path=sys.argv[2],configured=saved.get('HOST_INGRESS_PORT',''),"
-            "override=sys.argv[3],interactive=sys.argv[4]=='1')",
+            "tools['prepare_ingress_port'](path=sys.argv[2],port=saved.get('HOST_INGRESS_PORT',''),"
+            "interactive=sys.argv[3]=='1')",
             str(root / "scripts/validate_prod_config.py"),
             str(private),
-            override,
             "1" if answer is not None else "0",
         ],
         input=f"{answer}\n" if answer is not None else "",

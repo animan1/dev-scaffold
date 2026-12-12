@@ -679,11 +679,9 @@ def test_host_ingress_only_validation_checks_all_origin_bindings(
     result = subprocess.run(
         [
             sys.executable,
-            "-c",
-            "import json,runpy,sys; config=json.load(sys.stdin); runpy.run_path(sys.argv[1])['validate_ingress']"
-            "(config,config['services'][sys.argv[2]]['environment'],public_host='127.0.0.1')",
-            str(_repo_root() / "scripts/validate_prod_config.py"),
+            str(_repo_root() / "scripts/validate_ingress.py"),
             application,
+            "127.0.0.1",
         ],
         input=json.dumps(config),
         capture_output=True,
