@@ -515,6 +515,8 @@ def test_setup_builds_and_up_dev_checks_the_configured_backup_image(tmp_path: Pa
     assert "docker image inspect" in enabled
     assert "Run make setup" in enabled
     assert "docker build -f profiles/immutable-backup/Dockerfile" not in enabled
+    assert "up -d --build --scale backup=0" in enabled
+    assert "--scale backup=0" not in disabled
     assert "docker build -f profiles/immutable-backup/Dockerfile" in setup
     assert "-backup:dev" in setup
     assert "--profile backup" in enabled

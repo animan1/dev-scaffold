@@ -221,6 +221,8 @@ Use `make deploy-dev` to set up, start, and verify the current checkout.
 development app reloads source changes after `make up-dev`. The checkout can
 have uncommitted changes, so the recorded commit may describe only part of the
 source the app was running.
+Development captures run through `make backup-dev` so every published snapshot
+has checkout metadata. The scheduled backup worker runs in production.
 `make rm-dev CONFIRM="containers volumes env sqlite legacy-backups published-backups caches"`
 removes the entire development stack, checkout-local state, and configured
 development publication repository. List only

@@ -397,7 +397,7 @@ restart restart-dev restart-prod:
 .PHONY: up-dev down-dev logs-dev ps-dev up-prod down-prod logs-prod
 up-dev: ## Build and start development services
 	@$(DEV_RUNTIME_IMAGES)
-	$(COMPOSE_DEV) up -d --build
+	$(COMPOSE_DEV) up -d --build$(if $(DEV_UP_FLAGS), $(DEV_UP_FLAGS))
 
 down-dev: ## Stop development services and orphans while preserving volumes
 

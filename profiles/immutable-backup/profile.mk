@@ -166,6 +166,7 @@ DEV_BACKUP_PUBLICATION_FILE = -f profiles/immutable-backup/publication.compose.y
 DEV_COMPOSE_FILES += -f $(BACKUP_COMPOSE_FILE) $(DEV_BACKUP_PUBLICATION_FILE) -f profiles/immutable-backup/development.compose.yml
 # Teardown needs the service and volume definitions, without the host bind.
 rm-dev: DEV_BACKUP_PUBLICATION_FILE =
+DEV_UP_FLAGS += --scale backup=0
 setup: .build-backup-image-dev
 DEV_RUNTIME_IMAGES = docker image inspect local/$(DEV_COMPOSE_PROJECT)-backup:dev >/dev/null 2>&1 || \
 	{ echo 'Development backup image missing. Run make setup before make up-dev.' >&2; exit 1; }; \
