@@ -747,7 +747,9 @@ def test_release_build_targets_platform_and_labels_exact_revision(profile: str) 
     assert output.count('--label org.opencontainers.image.revision="$head"') == 2
 
 
-@pytest.mark.parametrize("change", ["clean", "tracked", "staged", "untracked", "wrong-revision"])
+@pytest.mark.parametrize(
+    "change", ["clean", "tracked", "staged", "untracked", "wrong-revision", "inherited-revision"]
+)
 def test_build_checks_revision_and_uses_committed_context(
     change: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -804,10 +806,12 @@ def test_build_checks_revision_and_uses_committed_context(
     command = ["make", "build", "SCAFFOLD_PROFILE=react-vite", "SCAFFOLD_BACKUP_PROFILE=none"]
     if change == "wrong-revision":
         command.append(f"RELEASE_REVISION={'0' * 40}")
+    if change == "inherited-revision":
+        monkeypatch.setenv("RELEASE_REVISION", "0" * 40)
     result = subprocess.run(command, cwd=checkout, capture_output=True, text=True)
     assert result.returncode != 0
-    assert log.exists() == (change == "clean"), result.stderr
-    if change == "clean":
+    assert log.exists() == (change in {"clean", "inherited-revision"}), result.stderr
+    if change in {"clean", "inherited-revision"}:
         assert "Error 23" in result.stderr
     elif change == "wrong-revision":
         assert "RELEASE_REVISION must match HEAD" in result.stderr
@@ -1019,6 +1023,16 @@ def test_up_prod_checks_local_images_before_starting_services(
     failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    if failure in ("source-check", "restart-source-check"):
+        # The operator may have valid source evidence for the real checkout.
+        revision = hashlib.sha1(os.fsencode(tmp_path)).hexdigest()
+        git = tmp_path / "git"
+        git.write_text(
+            "#!/bin/sh\n"
+            f'if [ "$*" = "rev-parse HEAD" ]; then echo {revision}; exit 0; fi\n'
+            'command -p git "$@"\n'
+        )
+        git.chmod(0o755)
     backend = "sha256:" + "a" * 64
     web = "sha256:" + "b" * 64
     database = "sha256:" + "c" * 64

@@ -101,12 +101,13 @@ setup-backend:
 
 .PHONY: build
 RELEASE_RUNTIME_FILES = $(sort $(filter-out -f,$(PROD_COMPOSE_FILES) $(EPHEMERAL_COMPOSE_FILES)) $(STANDALONE_COMPOSE_FILE))
+build: RELEASE_REVISION = $(shell git rev-parse HEAD)
 build: ## Build and record production images and prepare pinned runtime dependencies
 	@set -e -o pipefail; \
 		head="$$(git rev-parse --verify HEAD)"; \
 		changes="$$(git status --porcelain=v1 --untracked-files=all)"; \
 		test -z "$$changes" || { echo 'Commit changes before building a release.' >&2; exit 1; }; \
-		test "$$head" = '$(RELEASE_REVISION)' || { echo 'RELEASE_REVISION must match HEAD.' >&2; exit 1; }; \
+		test "$$head" = '$(RELEASE_REVISION)' || { echo "RELEASE_REVISION must match HEAD ($$head). Run make build without a revision override." >&2; exit 1; }; \
 		context="$$(mktemp -d)"; trap 'rm -rf -- "$$context"' EXIT; \
 		git archive "$$head" | tar -xf - -C "$$context"; \
 		docker build -f "$$context/$(RELEASE_BACKEND_DOCKERFILE)" --target prod \
