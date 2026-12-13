@@ -453,8 +453,11 @@ def test_active_make_targets_dispatch_through_selected_backup_container() -> Non
         for output in (backup, verification, snapshots):
             assert primary_compose in output
             assert "profiles/immutable-backup/compose.yml" in output
-        for output in (verification, snapshots):
-            assert "run --rm --no-deps backup" in output
+        assert "run --rm --no-deps backup" in verification
+        assert "run --rm --no-deps --pull never backup snapshots" in snapshots
+        assert "--only-service backup" in snapshots
+        assert 'backup-storage-ready-prod RELEASE_START_FLAGS="--pull never"' in snapshots
+        assert "build-backup-image" not in snapshots
         assert "exec -T backup" in backup
         assert "BACKUP_RELEASE_REVISION" in backup
         assert "BACKUP_RELEASE_IDENTITY" in backup
