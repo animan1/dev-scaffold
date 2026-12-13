@@ -404,10 +404,17 @@ ps-ephemeral: ## List ephemeral containers
 down-prod: ## Stop production services while preserving volumes
 
 .PHONY: rm-dev rm-prod rm-ephemeral check-project
+RM_DEV_ITEMS := containers volumes env sqlite legacy-backups caches
 rm-dev: CHECKED_ENV = DEV
-rm-dev: COMPOSE = $(COMPOSE_DEV)
-rm-dev: RM_PRECHECK = test "$(CONFIRM)" = rm-dev || { echo 'Run make rm-dev CONFIRM=rm-dev to remove development data and dependency caches.' >&2; exit 1; };
-rm-dev: ## Remove development data, backups, and dependency caches; requires CONFIRM=rm-dev
+rm-dev: ## Remove selected development resources listed in CONFIRM
+	@$(if $(and $(strip $(CONFIRM)),$(if $(filter-out $(RM_DEV_ITEMS),$(CONFIRM)),,yes)),true,echo 'Run make rm-dev CONFIRM="$(RM_DEV_ITEMS)" or list only the items to remove.' >&2; exit 1)
+	@$(if $(and $(filter volumes,$(CONFIRM)),$(if $(filter containers,$(CONFIRM)),,yes)),echo 'Include containers in CONFIRM when removing volumes.' >&2; exit 1,true)
+	@$(MAKE) check-project CHECKED_ENV="$(CHECKED_ENV)"
+	@$(if $(filter containers,$(CONFIRM)),$(COMPOSE_DEV) --profile '*' down $(if $(filter volumes,$(CONFIRM)),-v )--remove-orphans)
+	@$(if $(filter caches,$(CONFIRM)),$(RM_DEPENDENCY_CACHE))
+	@$(if $(filter sqlite,$(CONFIRM)),rm -f -- backend/src/app/db.sqlite3 backend/src/app/db.sqlite3-journal backend/src/app/db.sqlite3-wal backend/src/app/db.sqlite3-shm)
+	@$(if $(filter legacy-backups,$(CONFIRM)),if [ ! -L .local ]; then rm -rf -- .local/backups-dev .local/backups-dev.password .local/recovery-dev.env; fi)
+	@$(if $(and $(filter env,$(CONFIRM)),$(filter $(abspath deploy/.env.dev),$(abspath $(DEV_ENV_FILE)))),rm -f -- deploy/.env.dev)
 
 rm-prod rm-ephemeral: RM_STATE_WRAPPER = python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --environment "$(@:rm-%=%)" --remove env
 rm-prod: CHECKED_ENV = PROD
@@ -428,10 +435,9 @@ check-project:
 	@test -n "$(CHECKED_PROJECT)" || { echo 'Select a Compose project to check.' >&2; exit 1; }
 	@$(if $(filter $(CHECKED_PROJECT),$(OTHER_PROJECTS)),echo 'The Compose project must be distinct from both $(firstword $(OTHER_ENVIRONMENTS)) and $(lastword $(OTHER_ENVIRONMENTS)).' | tr '[:upper:]' '[:lower:]' >&2; exit 1,true)
 
-rm-dev rm-prod rm-ephemeral:
+rm-prod rm-ephemeral:
 	@$(MAKE) check-project CHECKED_ENV="$(CHECKED_ENV)"
 	@$(RM_PRECHECK) $(RM_STATE_WRAPPER) $(COMPOSE) --profile '*' down -v --remove-orphans
-	@$(RM_DEPENDENCY_CACHE)
 
 logs-prod: ## Follow recent production logs
 

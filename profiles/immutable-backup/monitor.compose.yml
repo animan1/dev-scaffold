@@ -1,0 +1,7 @@
+services:
+  monitor:
+    profiles: ["monitoring"]
+    environment:
+      BACKUP_STATUS_DIR: /backup-status
+    volumes:
+      - "backup_status:/backup-status:ro"

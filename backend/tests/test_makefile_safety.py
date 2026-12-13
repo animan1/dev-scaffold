@@ -112,14 +112,35 @@ def test_down_preserves_development_volumes() -> None:
 def test_rm_dev_requires_explicit_confirmation() -> None:
     result = _make("rm-dev", check=False)
     assert result.returncode != 0
-    assert "make rm-dev CONFIRM=rm-dev" in result.stderr
+    assert (
+        'make rm-dev CONFIRM="containers volumes env sqlite legacy-backups caches"' in result.stderr
+    )
+    assert _make("rm-dev", "CONFIRM=volumes", check=False).returncode != 0
+    assert _make("rm-dev", "CONFIRM=containers typo", check=False).returncode != 0
 
 
 def test_confirmed_rm_dev_removes_development_volumes_and_cache() -> None:
-    output = _make("--dry-run", "rm-dev", "CONFIRM=rm-dev", "DEV_ENV_FILE=").stdout
+    output = _make(
+        "--dry-run", "rm-dev", "CONFIRM=containers volumes caches", "DEV_ENV_FILE="
+    ).stdout
     assert (
         "docker compose --project-directory deploy -f deploy/docker-compose.dev.yml --profile '*' down -v"
         in output
     )
     assert output.index("down -v --remove-orphans") < output.index("frontend/node_modules")
     assert output.index("down -v --remove-orphans") < output.index("frontend/coverage")
+    assert "db.sqlite3" not in output
+    assert ".local/backups-dev" not in output
+
+
+def test_rm_dev_clears_checkout_state_and_preserves_custom_config() -> None:
+    items = "CONFIRM=env sqlite legacy-backups"
+    default = _make("--dry-run", "rm-dev", items, "DEV_COMPOSE_PROFILES=").stdout
+    custom = _make("--dry-run", "rm-dev", items, "DEV_ENV_FILE=/custom/dev.env").stdout
+    assert "rm -f -- deploy/.env.dev" in default
+    assert "rm -f -- /custom/dev.env" not in custom
+    assert "rm -f -- deploy/.env.dev" not in custom
+    for path in ("backend/src/app/db.sqlite3", ".local/backups-dev", ".local/recovery-dev.env"):
+        assert path in default
+    assert "down " not in default
+    assert "frontend/node_modules" not in default

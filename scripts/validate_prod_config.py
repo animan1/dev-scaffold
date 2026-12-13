@@ -14,6 +14,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from ipaddress import IPv6Address, ip_address
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
@@ -136,7 +137,17 @@ def prepare_backup_group(values, *, path, interactive=False, runtime_gid=None):
             else ["groupadd", name]
         )
         run_host_command(command, privileged=True, interactive=interactive)
-        group = grp.getgrnam(name)
+        for attempt in range(3):
+            try:
+                group = grp.getgrnam(name)
+                break
+            except KeyError:
+                if attempt == 2:
+                    raise ConfigurationError(
+                        f"Host group {name} was created but is not visible yet. "
+                        "Rerun the prepare command."
+                    ) from None
+                time.sleep(1)
     if os.geteuid() != 0:
         operator = pwd.getpwuid(os.getuid())
         if (
@@ -276,9 +287,18 @@ def save_prod_input(name, value, *, path):
     else:
         encoded = json.dumps(value.replace("$", "$$"), ensure_ascii=False)
     try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW)
-        with os.fdopen(descriptor, "a", encoding="utf-8") as private:
-            private.write(f"\n{name}={encoded}\n")
+        descriptor = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
+        with os.fdopen(descriptor, "r+", encoding="utf-8", newline="") as private:
+            original = private.read()
+            assignment = f"{name}={encoded}"
+            blank = rf"""(?m)^{re.escape(name)}=[ \t]*(?:""|'')?[ \t]*(?=\r?$)"""
+            updated, replacements = re.subn(blank, lambda _: assignment, original, count=1)
+            if replacements:
+                private.seek(0)
+                private.write(updated)
+                private.truncate()
+            else:
+                private.write(f"\n{assignment}\n")
     except OSError:
         raise ConfigurationError(
             f"Unable to save {name} in the private configuration"
@@ -588,8 +608,15 @@ def prepare_backup_paths(config, *, fix=True, interactive=False):
                 if not stat.S_ISDIR(existing.st_mode):
                     raise ConfigurationError("Backup preparation requires directories")
                 if existing.st_gid != gid and any(path.iterdir()):
+                    setting = (
+                        "BACKUP_PUBLICATION_PATH"
+                        if mount["target"] == "/publication"
+                        else "BACKUP_LOCAL_PATH"
+                    )
                     raise ConfigurationError(
-                        "Nonempty backup paths need an explicit ownership migration"
+                        f"{setting} points to {path}, a nonempty directory with GID "
+                        f"{existing.st_gid}. BACKUP_RUNTIME_GID requires GID {gid}. "
+                        "An explicit ownership migration is required."
                     )
                 actual = (
                     existing.st_uid,
@@ -792,6 +819,9 @@ class ConfigurationPreparation:
         values = read_prod_inputs(self.path)
         backup = self.backup_enabled(values)
         config = self.validate_settings(values, backup=backup)
+        if self.dev and self.fix and not backup and not values.get("BACKUP_PUBLICATION_PATH", "").strip():
+            publication = Path.home() / ".local/share" / config["name"] / "backups-publication"
+            save_prod_input("BACKUP_PUBLICATION_PATH", str(publication), path=self.path)
         self.prepare_environment(config, values, backup=backup)
 
 

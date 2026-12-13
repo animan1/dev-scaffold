@@ -72,9 +72,9 @@ def test_server_rendered_teardown_is_safe_and_removal_is_guarded() -> None:
 
     removal = _make("rm-dev", check=False)
     assert removal.returncode != 0
-    assert "make rm-dev CONFIRM=rm-dev" in removal.stderr
+    assert 'make rm-dev CONFIRM="containers volumes' in removal.stderr
 
-    confirmed = _make("--dry-run", "rm-dev", "CONFIRM=rm-dev").stdout
+    confirmed = _make("--dry-run", "rm-dev", "CONFIRM=containers volumes caches").stdout
     assert "down -v --remove-orphans" in confirmed
     assert "node_modules" not in confirmed
     assert " up " not in confirmed
