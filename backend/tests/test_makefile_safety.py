@@ -54,7 +54,7 @@ def test_ephemeral_refuses_to_mutate_a_persistent_project(
 def test_rm_prod_requires_a_distinct_project(environment: str) -> None:
     result = _make(
         "rm-prod",
-        "CONFIRM=rm-prod",
+        "CONFIRM=containers",
         "DEV_COMPOSE_PROJECT=existing-dev",
         "EPHEMERAL_COMPOSE_PROJECT=existing-ephemeral",
         f"PROD_COMPOSE_PROJECT=existing-{environment}",
@@ -164,19 +164,20 @@ def test_rm_dev_with_backups_skips_publication_bind(tmp_path: Path) -> None:
 def test_rm_dev_removes_publication_only_when_selected() -> None:
     items = "CONFIRM=containers volumes env published-backups"
     output = _make("--dry-run", "rm-dev", items, "DEV_ENV_FILE=deploy/.env.dev").stdout
-    assert output.index("down -v --remove-orphans") < output.index("remove_dev_publication.py")
-    assert output.index("remove_dev_publication.py") < output.index("rm -f -- deploy/.env.dev")
+    assert output.index("down -v --remove-orphans") < output.index("remove_publication.py")
+    assert output.index("remove_publication.py") < output.index("rm -f -- deploy/.env.dev")
     preserve = _make("--dry-run", "rm-dev", "CONFIRM=containers volumes env").stdout
-    assert "remove_dev_publication.py" not in preserve
+    assert "remove_publication.py" not in preserve
 
 
 @pytest.mark.parametrize("shared_with_prod", [False, True])
-def test_dev_publication_cleanup_preserves_prod(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shared_with_prod: bool
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+def test_publication_cleanup_preserves_other_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shared_with_prod: bool, environment: str
 ) -> None:
     scripts = _repository_root() / "scripts"
     monkeypatch.syspath_prepend(str(scripts))
-    namespace = runpy.run_path(str(scripts / "remove_dev_publication.py"))
+    namespace = runpy.run_path(str(scripts / "remove_publication.py"))
     remove = namespace["remove_publication"]
     dev_env, prod_env = tmp_path / ".env.dev", tmp_path / ".env.prod"
     dev_env.touch()
@@ -191,10 +192,12 @@ def test_dev_publication_cleanup_preserves_prod(
         "read_prod_inputs",
         lambda env: {"BACKUP_PUBLICATION_PATH": str(dev if env == dev_env else prod)},
     )
+    selected_env, other_env = (dev_env, prod_env) if environment == "dev" else (prod_env, dev_env)
+    selected, other = (dev, prod) if environment == "dev" else (prod, dev)
     if shared_with_prod:
-        with pytest.raises(namespace["ConfigurationError"], match="overlaps production"):
-            remove(dev_env, prod_env, "dev-scaffold-dev")
+        with pytest.raises(namespace["ConfigurationError"], match="overlaps the other environment"):
+            remove(selected_env, other_env, f"dev-scaffold-{environment}", environment=environment)
     else:
-        remove(dev_env, prod_env, "dev-scaffold-dev")
-        assert not dev.exists()
-    assert (prod / "config").is_file()
+        remove(selected_env, other_env, f"dev-scaffold-{environment}", environment=environment)
+        assert not selected.exists()
+    assert (other / "config").is_file()

@@ -135,9 +135,11 @@ def checkout_release_records():
     return [Path(name) for name in files if re.fullmatch(f"{release_file}|{source_check}", name)]
 
 
-def remove_environment(directory, command):
-    files = checkout_release_records() if directory.name == "prod" else []
+def remove_environment(directory, command, *, clear_records=True):
+    files = checkout_release_records() if clear_records and directory.name == "prod" else []
     subprocess.run(command, check=True)
+    if not clear_records:
+        return
     for path in files:
         path.unlink(missing_ok=True)
     for name in ("deployments", "releases"):
@@ -327,6 +329,7 @@ def main():
     parser.add_argument("--promotion-services", nargs=2, metavar=("BACKEND", "WEB"))
     parser.add_argument("--deploy", nargs=argparse.REMAINDER)
     parser.add_argument("--environment", choices=("prod", "ephemeral"), default="prod")
+    parser.add_argument("--keep-release-records", action="store_true")
     parser.add_argument("--remove", nargs=argparse.REMAINDER)
     options = parser.parse_args()
     try:
@@ -337,7 +340,9 @@ def main():
             verify_deployment_state(directory)
             with (directory / "deployment.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                remove_environment(directory, options.remove)
+                remove_environment(
+                    directory, options.remove, clear_records=not options.keep_release_records
+                )
         elif options.deploy or options.promotion_services:
             if not (options.manifest and options.compose_project):
                 parser.error("production preflight requires --manifest and --compose-project")

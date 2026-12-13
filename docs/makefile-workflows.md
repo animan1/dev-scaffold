@@ -358,6 +358,18 @@ follows only after successful restore. Infra directs traffic to
 the replacement after verification. Database writes after the selected snapshot
 are not recovered by this workflow.
 
+### Production cleanup
+
+`make rm-prod CONFIRM="containers release-records"` removes the production
+containers and local release history, retained artifacts, manifests, and
+validation evidence. It preserves the database and backup repositories.
+
+Add `volumes` to also remove the Compose volumes, including the database and
+working backup repository. Add `published-backups` to remove the entire Restic
+repository at `BACKUP_PUBLICATION_PATH` in the production env file. Use this
+only for a publication repository dedicated to this project. Either item
+requires `containers` in the list.
+
 ## Service-level operations
 
 Examples using the dummy project's Compose service names, run independently:
