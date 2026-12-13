@@ -208,14 +208,16 @@ have recorded release revision and image identity tags.
 development app reloads source changes after `make up-dev`. The checkout can
 have uncommitted changes, so the recorded commit may describe only part of the
 source the app was running.
-`make rm-dev CONFIRM="containers volumes env sqlite legacy-backups caches"`
-removes the entire development stack and its checkout-local state. List only
+`make rm-dev CONFIRM="containers volumes env sqlite legacy-backups published-backups caches"`
+removes the entire development stack, checkout-local state, and configured
+development publication repository. List only
 the items you want to remove. `volumes` requires `containers` and includes
 the Compose database and working backup repository. `env` removes the
 default `deploy/.env.dev`. `sqlite`, `legacy-backups`, and `caches` remove
 the checkout SQLite files, legacy backup artifacts, and generated dependency
-caches respectively. Save the env file with any dev repository you keep for
-recovery. Custom env files and host publication repositories are preserved.
+caches respectively. Omit `published-backups` to keep the host repository.
+Save the env file with any repository you keep for recovery. Custom env files
+are preserved.
 
 Run `make backup-prod` against the running production backup worker. It uses the
 same release metadata and repository as a scheduled backup.

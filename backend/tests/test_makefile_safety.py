@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import runpy
 import subprocess
 from pathlib import Path
 
@@ -113,7 +114,8 @@ def test_rm_dev_requires_explicit_confirmation() -> None:
     result = _make("rm-dev", check=False)
     assert result.returncode != 0
     assert (
-        'make rm-dev CONFIRM="containers volumes env sqlite legacy-backups caches"' in result.stderr
+        'CONFIRM="containers volumes env sqlite legacy-backups published-backups caches"'
+        in result.stderr
     )
     assert _make("rm-dev", "CONFIRM=volumes", check=False).returncode != 0
     assert _make("rm-dev", "CONFIRM=containers typo", check=False).returncode != 0
@@ -144,3 +146,55 @@ def test_rm_dev_clears_checkout_state_and_preserves_custom_config() -> None:
         assert path in default
     assert "down " not in default
     assert "frontend/node_modules" not in default
+
+
+def test_rm_dev_with_backups_skips_publication_bind(tmp_path: Path) -> None:
+    env = tmp_path / ".env.dev"
+    env.write_text(
+        "DEV_COMPOSE_PROFILES=--profile backup\nDATABASE_URL=postgresql://app:app@db:5432/app\n"
+    )
+    output = _make(
+        "--dry-run", "rm-dev", "CONFIRM=containers volumes", f"DEV_ENV_FILE={env}"
+    ).stdout
+    assert "profiles/immutable-backup/compose.yml" in output
+    assert "profiles/immutable-backup/publication.compose.yml" not in output
+    assert "down -v --remove-orphans" in output
+
+
+def test_rm_dev_removes_publication_only_when_selected() -> None:
+    items = "CONFIRM=containers volumes env published-backups"
+    output = _make("--dry-run", "rm-dev", items, "DEV_ENV_FILE=deploy/.env.dev").stdout
+    assert output.index("down -v --remove-orphans") < output.index("remove_dev_publication.py")
+    assert output.index("remove_dev_publication.py") < output.index("rm -f -- deploy/.env.dev")
+    preserve = _make("--dry-run", "rm-dev", "CONFIRM=containers volumes env").stdout
+    assert "remove_dev_publication.py" not in preserve
+
+
+@pytest.mark.parametrize("shared_with_prod", [False, True])
+def test_dev_publication_cleanup_preserves_prod(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shared_with_prod: bool
+) -> None:
+    scripts = _repository_root() / "scripts"
+    monkeypatch.syspath_prepend(str(scripts))
+    namespace = runpy.run_path(str(scripts / "remove_dev_publication.py"))
+    remove = namespace["remove_publication"]
+    dev_env, prod_env = tmp_path / ".env.dev", tmp_path / ".env.prod"
+    dev_env.touch()
+    prod_env.touch()
+    dev = tmp_path / "dev"
+    prod = dev if shared_with_prod else tmp_path / "prod"
+    for repository in {dev, prod}:
+        (repository / "snapshots").mkdir(parents=True)
+        (repository / "config").touch()
+    monkeypatch.setitem(
+        remove.__globals__,
+        "read_prod_inputs",
+        lambda env: {"BACKUP_PUBLICATION_PATH": str(dev if env == dev_env else prod)},
+    )
+    if shared_with_prod:
+        with pytest.raises(namespace["ConfigurationError"], match="overlaps production"):
+            remove(dev_env, prod_env, "dev-scaffold-dev")
+    else:
+        remove(dev_env, prod_env, "dev-scaffold-dev")
+        assert not dev.exists()
+    assert (prod / "config").is_file()

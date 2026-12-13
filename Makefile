@@ -404,13 +404,15 @@ ps-ephemeral: ## List ephemeral containers
 down-prod: ## Stop production services while preserving volumes
 
 .PHONY: rm-dev rm-prod rm-ephemeral check-project
-RM_DEV_ITEMS := containers volumes env sqlite legacy-backups caches
+RM_DEV_ITEMS := containers volumes env sqlite legacy-backups published-backups caches
 rm-dev: CHECKED_ENV = DEV
 rm-dev: ## Remove selected development resources listed in CONFIRM
 	@$(if $(and $(strip $(CONFIRM)),$(if $(filter-out $(RM_DEV_ITEMS),$(CONFIRM)),,yes)),true,echo 'Run make rm-dev CONFIRM="$(RM_DEV_ITEMS)" or list only the items to remove.' >&2; exit 1)
 	@$(if $(and $(filter volumes,$(CONFIRM)),$(if $(filter containers,$(CONFIRM)),,yes)),echo 'Include containers in CONFIRM when removing volumes.' >&2; exit 1,true)
+	@$(if $(and $(filter published-backups,$(CONFIRM)),$(if $(filter containers,$(CONFIRM)),,yes)),echo 'Include containers in CONFIRM when removing published-backups.' >&2; exit 1,true)
 	@$(MAKE) check-project CHECKED_ENV="$(CHECKED_ENV)"
 	@$(if $(filter containers,$(CONFIRM)),$(COMPOSE_DEV) --profile '*' down $(if $(filter volumes,$(CONFIRM)),-v )--remove-orphans)
+	@$(if $(filter published-backups,$(CONFIRM)),python3 "$(SCAFFOLD_ROOT)scripts/remove_dev_publication.py" "$(DEV_ENV_FILE)" "$(PROD_ENV_FILE)" "$(DEV_COMPOSE_PROJECT)")
 	@$(if $(filter caches,$(CONFIRM)),$(RM_DEPENDENCY_CACHE))
 	@$(if $(filter sqlite,$(CONFIRM)),rm -f -- backend/src/app/db.sqlite3 backend/src/app/db.sqlite3-journal backend/src/app/db.sqlite3-wal backend/src/app/db.sqlite3-shm)
 	@$(if $(filter legacy-backups,$(CONFIRM)),if [ ! -L .local ]; then rm -rf -- .local/backups-dev .local/backups-dev.password .local/recovery-dev.env; fi)
