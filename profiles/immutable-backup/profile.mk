@@ -267,6 +267,12 @@ logs-prod-backup: ## Show recent scheduled backup worker logs
 	$(COMPOSE_PROD) logs --tail=200 $(BACKUP_SERVICE)
 
 .PHONY: restore-prod restore-dev
+.PHONY: recover-dev recover-prod
+recover-dev: ## Restore and deploy the newest published dev snapshot; requires CONFIRM=recover-dev
+recover-prod: ## Restore and deploy the newest published prod snapshot; requires CONFIRM=recover-prod
+recover-dev recover-prod:
+	@python3 "$(SCAFFOLD_ROOT)scripts/deploy_environment.py" "$(@:recover-%=%)" "$(MAKE_COMMAND)" --recover --confirm="$(CONFIRM)"
+
 .PHONY: .check-rollback-snapshot
 .check-rollback-snapshot:
 	$(COMPOSE_PROD) run --rm --no-deps --pull never --entrypoint sh \

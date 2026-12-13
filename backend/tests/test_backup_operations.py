@@ -94,6 +94,65 @@ def _script() -> str:
     return (_repository_root() / "profiles/immutable-backup/backup.sh").read_text()
 
 
+@pytest.mark.parametrize(
+    ("environment", "recover"),
+    [
+        ("dev", False),
+        ("prod", False),
+        ("dev", True),
+        ("prod", True),
+    ],
+)
+def test_deploy_environment_runs_the_ordered_make_workflow(
+    tmp_path: Path, environment: str, recover: bool
+) -> None:
+    revision = "a" * 40
+    identity = "b" * 64
+    snapshot = "c" * 64
+    git = tmp_path / "git"
+    git.write_text(
+        "#!/bin/sh\n"
+        f'case "$1" in rev-parse) echo {revision} ;; status) ;; '
+        'switch) echo "$*" >> calls ;; *) exit 1 ;; esac\n'
+    )
+    make = tmp_path / "make"
+    make.write_text(
+        "#!/bin/sh\n"
+        'echo "$1" >> calls\n'
+        'case "$1" in snapshots-*) mkdir -p .local; '
+        f"printf '%s\\n' 'export RELEASE_REVISION={revision}' 'export RELEASE_IDENTITY={identity}' "
+        f"'export BACKUP_SNAPSHOT={snapshot}' > .local/recovery.env ;; "
+        'restore-*) test "$3" = BACKUP_REPOSITORY=/publication && '
+        f'test "$4" = BACKUP_SNAPSHOT={snapshot} ;; '
+        f'download) test "${{RELEASE_IDENTITY:-}}" = "{identity if recover else ""}" ;; esac\n'
+    )
+    git.chmod(0o755)
+    make.chmod(0o755)
+    command = [
+        "python3",
+        str(_repository_root() / "scripts/deploy_environment.py"),
+        environment,
+        str(make),
+    ]
+    expected = []
+    if recover:
+        command += ["--recover", f"--confirm=recover-{environment}"]
+        expected += [f"snapshots-{environment}", f"switch --detach {revision}"]
+    expected += ["download", "image-check"] if environment == "prod" else ["setup"]
+    if recover:
+        expected.append(f"restore-{environment}")
+    expected += [f"up-{environment}", f"verify-{environment}"]
+    result = subprocess.run(
+        command,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"},
+    )
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "calls").read_text().splitlines() == expected
+
+
 def _operation(start: str, end: str) -> str:
     return _script().split(start, 1)[1].split(end, 1)[0]
 

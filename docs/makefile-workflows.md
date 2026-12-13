@@ -214,6 +214,9 @@ make restore-dev BACKUP_REPOSITORY=/publication BACKUP_SNAPSHOT="$BACKUP_SNAPSHO
 
 If the selected revision predates `restore-dev`, switch to that revision
 after the database restore and before starting the application.
+For a snapshot whose revision has the restore target, `make recover-dev
+CONFIRM=recover-dev` selects, restores, starts, and verifies it in one command.
+Use `make deploy-dev` to set up, start, and verify the current checkout.
 `make backup-dev` records the checkout's `HEAD` at capture time because the running
 development app reloads source changes after `make up-dev`. The checkout can
 have uncommitted changes, so the recorded commit may describe only part of the
@@ -331,19 +334,17 @@ Keep traffic and writers on the old host fenced off before cutover.
 Point `BACKUP_PUBLICATION_PATH` at the recovered Restic repository and supply
 its original password. Keep the working repository in its Docker volume.
 
-Select the newest backup once and use its recorded revision, not the latest
-published release. Run in order, stopping at the first failure:
+Recover the newest backup using its recorded revision and image identity.
+Start from a clean checkout with the recovery target.
 
 ```sh
-make snapshots-prod SELECT=newest ENV_FILE=.local/recovery.env
-. .local/recovery.env
-git switch --detach "$RELEASE_REVISION"
-make download
-make image-check
-make restore-prod BACKUP_REPOSITORY=/publication BACKUP_SNAPSHOT="$BACKUP_SNAPSHOT" CONFIRM=restore-prod
-make up-prod
-make verify-prod
+make recover-prod CONFIRM=recover-prod
 ```
+
+The command writes `.local/recovery.env`, checks out the recorded revision,
+downloads and checks its images, restores the database from publication
+storage, then starts and verifies prod. `make deploy-prod` runs the download,
+image check, startup, and verification for the current checkout.
 
 Snapshot discovery requires neither the lost host nor its deployment history.
 Missing release metadata or unavailable matching artifacts stop recovery rather

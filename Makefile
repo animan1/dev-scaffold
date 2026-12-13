@@ -127,6 +127,12 @@ build: ## Build and record production images and prepare pinned runtime dependen
 			$(if $(RELEASE_PLATFORM),--platform $(RELEASE_PLATFORM)) --output $(RELEASE_FILE)
 
 .PHONY: download download-latest
+.PHONY: deploy-dev deploy-prod
+deploy-dev: ## Set up, start, and verify development at the current revision
+deploy-prod: ## Download, validate, start, and verify the current production revision
+deploy-dev deploy-prod:
+	@python3 "$(SCAFFOLD_ROOT)scripts/deploy_environment.py" "$(@:deploy-%=%)" "$(MAKE_COMMAND)"
+
 download: ## Obtain the recorded release for the exact revision without changing the checkout
 	@python3 "$(SCAFFOLD_ROOT)scripts/download_release.py" "$(RELEASE_REVISION)" "$(SCAFFOLD_PROFILE)" \
 		"$(RELEASE_FILE)" --state "$(DEPLOYMENT_STATE_DIR)" --project "$(PROJECT_NAME)" \
