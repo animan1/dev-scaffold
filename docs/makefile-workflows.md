@@ -360,9 +360,10 @@ are not recovered by this workflow.
 
 ### Production cleanup
 
-`make rm-prod CONFIRM="containers release-records"` removes the production
-containers and local release history, retained artifacts, manifests, and
-validation evidence. It preserves the database and backup repositories.
+`make rm-prod CONFIRM="containers release-records env"` removes the production
+containers, local release records, and default `deploy/.env.prod`. It
+preserves custom env files, the database, and backup repositories. Omit
+`env` to keep the default configuration for the next startup or recovery.
 
 Add `volumes` to also remove the Compose volumes, including the database and
 working backup repository. Add `published-backups` to remove the entire Restic

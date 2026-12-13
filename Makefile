@@ -411,7 +411,7 @@ down-prod: ## Stop production services while preserving volumes
 
 .PHONY: rm-dev rm-prod rm-ephemeral check-project
 RM_DEV_ITEMS := containers volumes env sqlite legacy-backups published-backups caches
-RM_PROD_DEFAULT_ITEMS := containers release-records
+RM_PROD_DEFAULT_ITEMS := containers release-records env
 RM_PROD_ITEMS := $(RM_PROD_DEFAULT_ITEMS) volumes published-backups
 RM_PROD_HELP := https://github.com/animan1/dev-scaffold/blob/main/docs/makefile-workflows.md\#production-cleanup
 rm-dev: CHECKED_ENV = DEV
@@ -423,6 +423,7 @@ rm-dev: ## Remove selected development resources listed in CONFIRM
 
 RM_STATE_COMMAND = python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --environment "$(@:rm-%=%)"
 RM_DOWN = $(COMPOSE) --profile '*' down $(if $(filter volumes,$(CONFIRM)),-v )--remove-orphans
+RM_DEFAULT_ENV = deploy/.env.$(@:rm-%=%)
 rm-prod: CHECKED_ENV = PROD
 rm-prod: COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
 rm-prod: RM_ITEMS = $(RM_PROD_ITEMS)
@@ -441,7 +442,7 @@ rm-dev rm-prod:
 	@$(if $(filter caches,$(CONFIRM)),$(RM_DEPENDENCY_CACHE))
 	@$(if $(filter sqlite,$(CONFIRM)),rm -f -- backend/src/app/db.sqlite3 backend/src/app/db.sqlite3-journal backend/src/app/db.sqlite3-wal backend/src/app/db.sqlite3-shm)
 	@$(if $(filter legacy-backups,$(CONFIRM)),if [ ! -L .local ]; then rm -rf -- .local/backups-dev .local/backups-dev.password .local/recovery-dev.env; fi)
-	@$(if $(and $(filter env,$(CONFIRM)),$(filter $(abspath deploy/.env.dev),$(abspath $(DEV_ENV_FILE)))),rm -f -- deploy/.env.dev)
+	@$(if $(and $(filter env,$(CONFIRM)),$(filter $(abspath $(RM_DEFAULT_ENV)),$(abspath $($(CHECKED_ENV)_ENV_FILE)))),rm -f -- $(RM_DEFAULT_ENV))
 
 rm-ephemeral: CHECKED_ENV = EPHEMERAL
 rm-ephemeral: COMPOSE = $(RELEASE_CONFIG_IMAGES) $(COMPOSE_EPHEMERAL_BASE)
