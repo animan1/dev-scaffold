@@ -204,6 +204,16 @@ the development working volume has been removed.
 Run `make snapshots-dev SELECT=newest ENV_FILE=.local/recovery.env` to
 write recovery inputs for the newest development snapshot. The snapshot must
 have recorded release revision and image identity tags.
+From a checkout with the restore command, source the recovery file and restore
+the development database from that snapshot.
+
+```sh
+. .local/recovery.env
+make restore-dev BACKUP_REPOSITORY=/publication BACKUP_SNAPSHOT="$BACKUP_SNAPSHOT" CONFIRM=restore-dev
+```
+
+If the selected revision predates `restore-dev`, switch to that revision
+after the database restore and before starting the application.
 `make backup-dev` records the checkout's `HEAD` at capture time because the running
 development app reloads source changes after `make up-dev`. The checkout can
 have uncommitted changes, so the recorded commit may describe only part of the

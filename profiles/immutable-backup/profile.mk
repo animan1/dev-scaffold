@@ -266,7 +266,7 @@ down-prod-backup: ## Stop only the backup worker
 logs-prod-backup: ## Show recent scheduled backup worker logs
 	$(COMPOSE_PROD) logs --tail=200 $(BACKUP_SERVICE)
 
-.PHONY: restore-prod
+.PHONY: restore-prod restore-dev
 .PHONY: .check-rollback-snapshot
 .check-rollback-snapshot:
 	$(COMPOSE_PROD) run --rm --no-deps --pull never --entrypoint sh \
@@ -276,16 +276,24 @@ logs-prod-backup: ## Show recent scheduled backup worker logs
 		"any(.[]; .id == \$$id)" >/dev/null'
 
 restore-prod: ## Replace the configured database from BACKUP_SNAPSHOT; requires CONFIRM=restore-prod
-	@if [[ "$(CONFIRM)" != "restore-prod" ]]; then \
+restore-prod: BACKUP_COMPOSE = $(COMPOSE_PROD)
+restore-dev: ## Replace the development database from BACKUP_SNAPSHOT; requires CONFIRM=restore-dev
+restore-dev: BACKUP_COMPOSE = $(COMPOSE_DEV)
+restore-dev: BACKUP_BUILD = $(MAKE) .build-backup-image-dev
+restore-dev: BACKUP_WRITER_SERVICES = $(APPLICATION_SERVICE) $(BACKUP_SERVICE)
+restore-dev: .check-dev-backups
+restore-dev restore-prod:
+	@if [[ "$(CONFIRM)" != "$@" ]]; then \
 		echo "Refusing to replace the configured database."; \
-		echo "Run: make restore-prod CONFIRM=restore-prod BACKUP_SNAPSHOT=$(BACKUP_SNAPSHOT)"; \
+		echo "Run: make $@ CONFIRM=$@ BACKUP_SNAPSHOT=$(BACKUP_SNAPSHOT)"; \
 		exit 1; \
 	fi
+	$(if $(filter restore-dev,$@),$(MAKE) check-project CHECKED_ENV=DEV)
 	$(BACKUP_BUILD)
-	$(MAKE) backup-storage-ready-prod
-	$(COMPOSE_PROD) stop $(BACKUP_WRITER_SERVICES)
-	$(MAKE) backup-database-ready-prod
-	$(COMPOSE_PROD) run --rm --no-deps \
+	$(MAKE) backup-storage-ready-$(@:restore-%=%)
+	$(BACKUP_COMPOSE) stop $(BACKUP_WRITER_SERVICES)
+	$(MAKE) backup-database-ready-$(@:restore-%=%)
+	$(BACKUP_COMPOSE) run --rm --no-deps \
 		-e BACKUP_RESTORE_CONFIRMATION=$(BACKUP_RESTORE_CONFIRM_VALUE) \
 		-e BACKUP_RESTORE_SNAPSHOT=$(BACKUP_SNAPSHOT) $(BACKUP_SERVICE) restore
 	@echo "Database restore complete; run the consuming project's migration, startup, and smoke procedures."

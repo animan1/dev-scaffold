@@ -675,6 +675,28 @@ def test_restore_stops_configured_writers_before_destructive_container() -> None
     assert "BACKUP_RESTORE_CONFIRMATION=restore-production-database" in output
 
 
+@pytest.mark.parametrize(
+    ("profile", "service"), [("react-vite", "backend"), ("server-rendered-django", "app")]
+)
+def test_restore_dev_uses_development_project(profile: str, service: str) -> None:
+    output = _make(
+        f"SCAFFOLD_PROFILE={profile}",
+        "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
+        "PROJECT_NAME=dev-scaffold",
+        "DEV_COMPOSE_PROFILES=--profile backup",
+        "restore-dev",
+        "CONFIRM=restore-dev",
+        "BACKUP_REPOSITORY=/publication",
+        "BACKUP_SNAPSHOT=selected-snapshot",
+    ).stdout
+    assert "check-project CHECKED_ENV=DEV" in output
+    assert "COMPOSE_PROJECT_NAME=dev-scaffold-dev" in output
+    assert "COMPOSE_PROJECT_NAME=dev-scaffold-prod" not in output
+    assert f"stop {service} backup" in output
+    assert output.index(f"stop {service} backup") < output.index("backup restore")
+    assert "BACKUP_RESTORE_SNAPSHOT=selected-snapshot" in output
+
+
 def test_backup_configuration_boundaries_remain_project_owned() -> None:
     compose = (_repository_root() / "profiles/immutable-backup/compose.yml").read_text()
 
