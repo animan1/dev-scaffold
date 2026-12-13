@@ -378,8 +378,8 @@ verify-dev: .verify-http ## Check development health, static delivery, and homep
 verify-prod: .verify-http ## Check production health, static delivery, and homepage over HTTPS
 .verify-http: wait
 	$(CURL_CMD) "$(URL_ROOT)/api/healthz" >/dev/null
-	$(CURL_CMD) "$(URL_ROOT)/static/smoketest.txt" >/dev/null
-	$(CURL_CMD) "$(URL_ROOT)/" | grep -qi '$(SMOKE_HOME_PATTERN)'
+	$(CURL_CMD) --retry 5 --retry-delay 1 "$(URL_ROOT)/static/smoketest.txt" >/dev/null
+	$(CURL_CMD) --retry 5 --retry-delay 1 "$(URL_ROOT)/" | grep -qi '$(SMOKE_HOME_PATTERN)'
 
 restart-dev: ENV := dev
 restart-prod: ENV := prod
