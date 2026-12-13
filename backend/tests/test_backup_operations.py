@@ -17,9 +17,11 @@ def _repository_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.parametrize("newest_has_metadata", [True, False])
+@pytest.mark.parametrize(
+    ("newest_has_metadata", "list_only"), [(True, False), (False, False), (False, True)]
+)
 def test_disaster_recovery_selects_the_newest_snapshot(
-    tmp_path: Path, newest_has_metadata: bool
+    tmp_path: Path, newest_has_metadata: bool, list_only: bool
 ) -> None:
     state = tmp_path / ".local"
     state.mkdir()
@@ -63,7 +65,7 @@ def test_disaster_recovery_selects_the_newest_snapshot(
         [
             "python3",
             str(_repository_root() / "scripts/select_recovery_snapshot.py"),
-            str(output),
+            "--list" if list_only else f"--output={output}",
             "restic/restic@sha256:" + "f" * 64,
             "printf",
             "%s",
@@ -74,9 +76,13 @@ def test_disaster_recovery_selects_the_newest_snapshot(
         text=True,
         env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"},
     )
-    assert (result.returncode == 0) == newest_has_metadata, result.stderr
-    assert output.exists() == newest_has_metadata
+    assert (result.returncode == 0) == (newest_has_metadata or list_only), result.stderr
     assert "private-fixture" not in result.stdout + result.stderr
+    if list_only:
+        assert json.loads(result.stdout) == snapshots
+        assert output.read_text() == "stale"
+        return
+    assert output.exists() == newest_has_metadata
     if newest_has_metadata:
         assert f"export BACKUP_SNAPSHOT={'d' * 64}\n" in output.read_text()
         assert output.stat().st_mode & 0o777 == 0o600
@@ -419,11 +425,11 @@ def test_development_backup_uses_shared_worker_and_separate_store(
     assert f' --env-file "{env_file}"' in result
     assert "BACKUP_PASSWORD=test-only" not in result
     assert "profiles/immutable-backup/publication.compose.yml" in result
-    assert ".build-backup-image-dev" in result
     assert "backup-storage-ready-dev" in result
     assert "backup-database-ready-dev" in result
     assert "backup once" in result
-    assert "backup snapshots" in result
+    assert "select_recovery_snapshot.py" in result and "--list" in result
+    assert "backup snapshots" not in result
     assert "COMPOSE_PROJECT_NAME=dev-scaffold-prod" not in result
 
 

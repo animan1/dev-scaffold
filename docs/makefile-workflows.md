@@ -199,7 +199,8 @@ make snapshots-<env>
 ```
 
 Development uses a Compose-managed working repository under its own project.
-Run `make backup-dev` before listing snapshots from a fresh working repository.
+`make snapshots-dev` reads the host publication repository, including after
+the development working volume has been removed.
 `make backup-dev` records the checkout's `HEAD` at capture time because the running
 development app reloads source changes after `make up-dev`. The checkout can
 have uncommitted changes, so the recorded commit may describe only part of the

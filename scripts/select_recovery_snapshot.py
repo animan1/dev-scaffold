@@ -1,4 +1,4 @@
-"""Read the newest compatible snapshot from recovered backup storage."""
+"""List published snapshots or write recovery inputs for the newest one."""
 
 import argparse
 import json
@@ -16,7 +16,7 @@ def publication_inputs(command):
     mount = next(item for item in backup["volumes"] if item["target"] == "/publication")
     require(
         mount["type"] == "bind" and Path(mount["source"]).is_dir(),
-        "configure BACKUP_PUBLICATION_PATH to the recovered repository",
+        "configure BACKUP_PUBLICATION_PATH to an existing publication repository",
     )
     return (
         mount["source"],
@@ -29,15 +29,20 @@ def publication_inputs(command):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("output")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--output")
+    mode.add_argument("--list", action="store_true")
     parser.add_argument("image")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     options = parser.parse_args()
     try:
-        select(
-            options.output,
-            lambda: repository_snapshots(options.image, *publication_inputs(options.command)),
-        )
+        def snapshots():
+            return repository_snapshots(options.image, *publication_inputs(options.command))
+
+        if options.list:
+            print(json.dumps(snapshots(), indent=2))
+        else:
+            select(options.output, snapshots)
     except (
         OSError,
         ValueError,
