@@ -175,9 +175,14 @@ backup-database-ready-dev backup-storage-ready-dev backup-dev: BACKUP_COMPOSE = 
 backup-dev: BACKUP_RELEASE_TAGS = -e BACKUP_RELEASE_REVISION="$(shell git rev-parse HEAD)" -e BACKUP_BACKEND_IMAGE="$$image"
 backup-dev: ## Back up the running development database
 .PHONY: snapshots-dev
+snapshots-dev: SNAPSHOT_COMPOSE = $(COMPOSE_DEV)
 snapshots-dev: .check-dev-backups ## List snapshots in the development host publication repository
-	@python3 "$(SCAFFOLD_ROOT)scripts/select_recovery_snapshot.py" --list "$(BACKUP_RESTIC_IMAGE)" \
-		env $(COMPOSE_DEV) config --format json
+
+PUBLICATION_SNAPSHOTS = python3 "$(SCAFFOLD_ROOT)scripts/select_recovery_snapshot.py" \
+	$(if $(filter newest,$(SELECT)),--output="$(ENV_FILE)",--list) "$(BACKUP_RESTIC_IMAGE)" \
+	env $(SNAPSHOT_COMPOSE) config --format json
+snapshots-dev:
+	@$(PUBLICATION_SNAPSHOTS)
 
 .PHONY: .check-dev-backups
 backup-storage-ready-dev: .check-dev-backups
@@ -229,9 +234,9 @@ inspect-backup-%: .force-backup-ready
 snapshots-prod: ## List restorable database snapshots without creating a repository
 ifeq ($(SELECT),newest)
 .PHONY: snapshots-prod
+snapshots-prod: SNAPSHOT_COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
 snapshots-prod:
-	@python3 "$(SCAFFOLD_ROOT)scripts/select_recovery_snapshot.py" --output="$(ENV_FILE)" "$(BACKUP_RESTIC_IMAGE)" \
-		env $(COMPOSE_PROD_WITHOUT_MANIFEST) config --format json
+	@$(PUBLICATION_SNAPSHOTS)
 endif
 
 snapshots-%: .force-backup-ready

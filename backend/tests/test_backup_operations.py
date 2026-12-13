@@ -431,6 +431,18 @@ def test_development_backup_uses_shared_worker_and_separate_store(
     assert "select_recovery_snapshot.py" in result and "--list" in result
     assert "backup snapshots" not in result
     assert "COMPOSE_PROJECT_NAME=dev-scaffold-prod" not in result
+    selection = _make(
+        f"SCAFFOLD_PROFILE={profile}",
+        "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
+        "PROJECT_NAME=dev-scaffold",
+        f"DEV_ENV_FILE={env_file}",
+        "snapshots-dev",
+        "SELECT=newest",
+        "ENV_FILE=.local/recovery.env",
+    ).stdout
+    assert '--output=".local/recovery.env"' in selection
+    assert "--list" not in selection
+    assert "COMPOSE_PROJECT_NAME=dev-scaffold-dev" in selection
 
 
 def test_setup_builds_and_up_dev_checks_the_configured_backup_image(tmp_path: Path) -> None:
