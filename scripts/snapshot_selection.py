@@ -5,6 +5,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -28,7 +29,7 @@ def run_restic(image, repository, password, user, args):
         "use the pinned Restic image",
     )
     require("," not in repository, "backup path cannot contain a comma")
-    return subprocess.check_output(
+    result = subprocess.run(
         [
             "docker",
             "run",
@@ -50,8 +51,18 @@ def run_restic(image, repository, password, user, args):
             *args,
         ],
         text=True,
+        capture_output=True,
         env={**os.environ, "RESTIC_PASSWORD": password},
     )
+    if result.stderr:
+        sys.stderr.write(result.stderr)
+    result.check_returncode()
+    require(
+        "failed to load snapshot" not in result.stderr.lower(),
+        "Restic skipped unreadable snapshots. Repair or replace the publication repository "
+        "before selecting a recovery point.",
+    )
+    return result.stdout
 
 
 def repository_snapshots(image, repository, password, user, host, tag):

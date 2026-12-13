@@ -133,9 +133,11 @@ def check_release(manifest, options, platform, *, prefix=None):
     require(commit == options.revision, "checkout changed during release download")
     expected_identity = os.environ.get("RELEASE_IDENTITY")
     if expected_identity:
+        actual_identity = release_identity(references)
         require(
-            release_identity(references) == expected_identity,
-            "release images differ from the selected backup's release identity",
+            actual_identity == expected_identity,
+            "release images differ from the selected backup's release identity "
+            f"(expected {expected_identity}, found {actual_identity})",
         )
     if prefix:
         require(values["RELEASE_IMAGE_PREFIX"] == prefix, "release manifest repository mismatch")
@@ -259,6 +261,7 @@ def stage_retained_release(work, options, platform):
 
 
 def select_release(work, options, platform):
+    local_failures = []
     if not os.environ.get("SCAFFOLD_DOWNLOAD_RUN_ID"):
         local_release = False
         try:
@@ -266,20 +269,28 @@ def select_release(work, options, platform):
             local_release = True
             prepare(work, options.files, platform, pull=False)
             return None
-        except UNUSABLE_RELEASE:
-            pass
+        except UNUSABLE_RELEASE as error:
+            local_failures.append(f"checkout release: {error}")
         try:
             retained = stage_retained_release(work, options, platform)
             if retained:
                 return retained
-        except UNUSABLE_RELEASE:
-            pass
+        except UNUSABLE_RELEASE as error:
+            local_failures.append(f"retained release: {error}")
         if local_release:
             return None
     stage = work / "publication"
-    prefix = fetch_publication(stage, options.revision, platform)
-    manifest = stage / f"{options.revision}.env"
-    check_release(manifest, options, platform, prefix=prefix)
+    try:
+        prefix = fetch_publication(stage, options.revision, platform)
+        manifest = stage / f"{options.revision}.env"
+        check_release(manifest, options, platform, prefix=prefix)
+    except UNUSABLE_RELEASE as error:
+        if not local_failures:
+            raise
+        details = "\n".join([*local_failures, f"published release: {error}"])
+        raise Rejected(
+            f"No usable recorded release for {options.revision}\n{details}"
+        ) from None
     return manifest
 
 

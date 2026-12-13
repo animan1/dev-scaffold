@@ -18,10 +18,11 @@ def _repository_root() -> Path:
 
 
 @pytest.mark.parametrize(
-    ("newest_has_metadata", "list_only"), [(True, False), (False, False), (False, True)]
+    ("newest_has_metadata", "list_only", "unreadable"),
+    [(True, False, False), (False, False, False), (False, True, False), (True, False, True)],
 )
 def test_disaster_recovery_selects_the_newest_snapshot(
-    tmp_path: Path, newest_has_metadata: bool, list_only: bool
+    tmp_path: Path, newest_has_metadata: bool, list_only: bool, unreadable: bool
 ) -> None:
     state = tmp_path / ".local"
     state.mkdir()
@@ -43,6 +44,11 @@ def test_disaster_recovery_selects_the_newest_snapshot(
         '*"target=/publication,readonly "*"-r /publication --no-cache snapshots "*) ;; '
         "*) exit 2 ;; esac\n"
         f"echo '{json.dumps(snapshots)}'\n"
+        + (
+            "echo 'Ignoring snapshot: failed to load snapshot: ciphertext verification failed' >&2\n"
+            if unreadable
+            else ""
+        )
     )
     docker.chmod(0o755)
     config = {
@@ -76,7 +82,13 @@ def test_disaster_recovery_selects_the_newest_snapshot(
         text=True,
         env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"},
     )
-    assert (result.returncode == 0) == (newest_has_metadata or list_only), result.stderr
+    assert (result.returncode == 0) == (not unreadable and (newest_has_metadata or list_only)), (
+        result.stderr
+    )
+    if unreadable:
+        assert "Restic skipped unreadable snapshots" in result.stderr
+        assert not output.exists()
+        return
     assert "private-fixture" not in result.stdout + result.stderr
     if list_only:
         assert json.loads(result.stdout) == snapshots
