@@ -69,6 +69,7 @@ HOST_UID ?= $(shell id -u)
 HOST_GID ?= $(shell id -g)
 INGRESS_PORT_PROD = $(HOST_INGRESS_PORT)
 INGRESS_PORT_EPHEMERAL = $(HTTP_PORT_EPHEMERAL)
+COMPOSE_MODE = $(if $(filter PROD EPHEMERAL,$(SELECTED_ENV)),release)
 COMPOSE_CONTEXT = $(or $(SELECTED_ENV),$(TOOLING_CONTEXT))
 COMPOSE_ENV_FILE = $(ENV_FILE_$(COMPOSE_CONTEXT))
 COMPOSE_PRIVATE_INPUT = --env-file "$(or $(COMPOSE_ENV_FILE),$(error Set ENV_FILE_$(COMPOSE_CONTEXT) to a prepared env file))"
@@ -81,7 +82,7 @@ COMPOSE_COMMAND = $(if $(COMPOSE_PROJECT_$(COMPOSE_CONTEXT)),,$(error Select a s
 	$(if $(INGRESS_PORT_$(SELECTED_ENV)),HOST_INGRESS_PORT=$(INGRESS_PORT_$(SELECTED_ENV))) \
 	$(if $(CERTS_PATH_$(SELECTED_ENV)),INGRESS_CERTS_PATH="$(CERTS_PATH_$(SELECTED_ENV))") \
 	$(if $(COMPOSE_ENV_FILE),ENV_FILE=$(abspath $(COMPOSE_ENV_FILE))) \
-	docker compose --project-directory $(COMPOSE_PROJECT_DIR) $(addprefix -f ,$(COMPOSE_FILES_$(COMPOSE_CONTEXT)))$(COMPOSE_PROFILE_FLAGS) $(COMPOSE_PRIVATE_INPUT)$(COMPOSE_RELEASE_INPUT)
+	docker compose --project-directory $(COMPOSE_PROJECT_DIR) $(addprefix -f ,$(if $(filter .remove-%,$@),$(filter-out profiles/immutable-backup/publication.compose.yml,$(COMPOSE_FILES_$(COMPOSE_CONTEXT))),$(COMPOSE_FILES_$(COMPOSE_CONTEXT))))$(COMPOSE_PROFILE_FLAGS) $(COMPOSE_PRIVATE_INPUT)$(COMPOSE_RELEASE_INPUT)
 COMPOSE_PROJECT_TOOLING = $(COMPOSE_PROJECT_DEV)
 ENV_FILE_TOOLING = $(ENV_FILE_DEV)
 COMPOSE_FILES_TOOLING = $(SOURCE_COMPOSE_FILES)
@@ -230,7 +231,6 @@ deploy-release: initialize-release ## Deploy the recorded images through normal 
 rollback-release: deploy-release ## Deploy a previously recorded release manifest
 
 .PHONY: .rollback
-rollback-prod: SELECTED_ENV = PROD
 rollback-prod: ## Restore the previous production release and snapshot; requires CONFIRM=rollback-prod
 rollback-%: .rollback ;
 .rollback:
@@ -351,31 +351,30 @@ deps-lock: ## Refresh the selected package locks and image digest pins
 	python3 scripts/lock_dependencies.py --python-project $(PYTHON_PROJECT_DIR) \
 		$(if $(FRONTEND_DIR),--frontend $(FRONTEND_DIR)) Makefile $(DEPENDENCY_IMAGE_FILES)
 
+%-dev: SELECTED_ENV = DEV
+%-prod: SELECTED_ENV = PROD
+%-ephemeral: SELECTED_ENV = EPHEMERAL
+%-dev-db %-dev-monitor: SELECTED_ENV = DEV
+%-prod-db %-prod-monitor: SELECTED_ENV = PROD
+%-ephemeral-db %-ephemeral-monitor: SELECTED_ENV = EPHEMERAL
+.dev-compose-config: SELECTED_ENV = DEV
+.prod-compose-config: SELECTED_ENV = PROD
+
 COMPOSE = $(COMPOSE_COMMAND)
+HISTORY_ENV = $*
+REMOVE_ENV = $*
 URL_ROOT ?= $(URL_ROOT_$(SELECTED_ENV))
 CURL_CMD = curl -fsS $(if $(HTTPS_ONLY_$(SELECTED_ENV)),--proto '=https' --proto-redir '=https' -L) \
 	$(if $(HTTPS_CA_$(SELECTED_ENV)),--cacert '$(HTTPS_CA_$(SELECTED_ENV))') \
 	$(if $(SMOKE_HOST_$(SELECTED_ENV)),-H 'Host: $(SMOKE_HOST_$(SELECTED_ENV))') \
-	$(if $(FORWARDED_PROTO_$(SELECTED_ENV)),-H 'X-Forwarded-Proto: $(FORWARDED_PROTO_$(SELECTED_ENV))') $(SMOKE_FLAGS)
+	$(if $(FORWARDED_PROTO_$(SELECTED_ENV)),-H 'X-Forwarded-Proto: $(FORWARDED_PROTO_$(SELECTED_ENV))') $(if $(filter DEV,$(SELECTED_ENV)),$(CURL_FLAGS))
 HTTPS_ONLY_PROD := 1
-down-dev rm-dev logs-dev ps-dev wait-dev verify-dev .dev-compose-config: SELECTED_ENV = DEV
 setup-backend precommit-backend coverage-backend lint-backend typecheck-backend test-backend format format-check-backend django-check migrations migrations-check: TOOLING_CONTEXT = TOOLING
-shell-dev up-dev migrate-dev superuser-dev django-shell-dev: SELECTED_ENV = DEV
-monitor-check-dev monitor-check-external-dev logs-dev-monitor: SELECTED_ENV = DEV
-monitor-check-ephemeral monitor-check-external-ephemeral logs-ephemeral-monitor: SELECTED_ENV = EPHEMERAL
-monitor-check-ephemeral monitor-check-external-ephemeral logs-ephemeral-monitor: COMPOSE_MODE = release
 coverage-backend migrations-check: RUN_FLAGS = $(SOURCE_CHECK_ARGS)
 lint-backend typecheck-backend: RUN_FLAGS = --no-deps
 test-backend: RUN_FLAGS = --env PYTEST_ADDOPTS
-wait-dev verify-dev: SMOKE_FLAGS = $(CURL_FLAGS)
-down-prod rm-prod logs-prod ps-prod wait-prod verify-prod .prod-compose-config: SELECTED_ENV = PROD
-down-ephemeral rm-ephemeral logs-ephemeral ps-ephemeral wait-ephemeral verify-ephemeral integration-test-ephemeral restart-ephemeral: SELECTED_ENV = EPHEMERAL
-down-prod rm-prod down-ephemeral rm-ephemeral .prod-compose-config: COMPOSE_MODE = config
-logs-prod ps-prod wait-prod verify-prod logs-ephemeral ps-ephemeral wait-ephemeral verify-ephemeral integration-test-ephemeral: COMPOSE_MODE = release
-shell-prod monitor-check-prod monitor-check-external-prod logs-prod-monitor restart-prod .check-restart-prod initialize-prod migrate-prod up-prod up-prod-db: SELECTED_ENV = PROD
-shell-prod monitor-check-prod monitor-check-external-prod logs-prod-monitor restart-prod .check-restart-prod initialize-prod migrate-prod up-prod up-prod-db: COMPOSE_MODE = release
-initialize-ephemeral migrate-ephemeral up-ephemeral verify-monitoring-config-ephemeral: SELECTED_ENV = EPHEMERAL
-initialize-ephemeral migrate-ephemeral up-ephemeral verify-monitoring-config-ephemeral restart-ephemeral: COMPOSE_MODE = release
+.prod-compose-config: COMPOSE_MODE = config
+.down-% .remove-%: COMPOSE_MODE = $(if $(filter PROD EPHEMERAL,$(SELECTED_ENV)),config)
 
 .PHONY: .force
 .SECONDARY:
@@ -414,7 +413,8 @@ verify-prod: ## Check production health, static delivery, and homepage over HTTP
 	$(CURL_CMD) "$(URL_ROOT)/static/smoketest.txt" >/dev/null
 	$(CURL_CMD) "$(URL_ROOT)/" | grep -qi '$(SMOKE_HOME_PATTERN)'
 
-restart-dev: SELECTED_ENV = DEV
+up-dev up-ephemeral restart-dev restart-ephemeral .check-restart-dev .check-restart-ephemeral: PROMOTION_REQUIRED = 0
+up-prod restart-prod .check-restart-prod: PROMOTION_REQUIRED = 1
 restart-dev: ## Restart development services
 restart-prod: ## Restart production services
 restart-ephemeral: ## Restart the disposable release
@@ -424,10 +424,9 @@ restart-%: .restart-% ;
 	$(MAKE) up-$*
 
 .check-restart-%: .force
-	@$(RESTART_TLS_CHECK)
-	@$(RESTART_CHECK)
+	@$(if $(filter 1,$(PROMOTION_REQUIRED)),$(CHECK_RELEASE_TLS))
+	@$(if $(filter 1,$(PROMOTION_REQUIRED)),$(RECORDED_HISTORY) $(PROMOTION_FLAGS),$(if $(filter release,$(COMPOSE_MODE)),set -o pipefail; $(RELEASE_RUNTIME_IMAGES) >/dev/null,$(BACKUP_IMAGE_CHECK)))
 
-up-dev: DEPLOY_COMMAND = env $(COMPOSE) up -d --build
 up-dev: ## Build and start development services
 
 down-dev: ## Stop development services and orphans while preserving volumes
@@ -441,7 +440,7 @@ ps-ephemeral: ## List ephemeral containers
 down-prod: ## Stop production services while preserving volumes
 
 .PHONY: check-project
-rm-dev: CHECKED_ENV = DEV
+rm-prod: RM_EXTRA_DEFAULT_ITEMS =
 rm-dev: RM_EXTRA_DEFAULT_ITEMS = volumes sqlite legacy-backups
 rm-dev: ## Remove selected development resources listed in CONFIRM
 
@@ -449,10 +448,11 @@ HISTORY_COMMAND = python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEP
 RM_STATE_COMMAND = $(HISTORY_COMMAND) --environment "$(REMOVE_ENV)"
 RM_DOWN = $(COMPOSE) --profile '*' down $(if $(filter volumes,$(CONFIRM)),-v )--remove-orphans
 RM_DEFAULT_ENV = $(DEFAULT_ENV_FILE_$(SELECTED_ENV))
-rm-prod: CHECKED_ENV = PROD
 RM_DEFAULT_ITEMS = containers release-records env caches $(RM_EXTRA_DEFAULT_ITEMS)
 RM_ITEMS = $(RM_DEFAULT_ITEMS)
+rm-dev rm-ephemeral: RM_ITEMS = $(RM_DEFAULT_ITEMS)
 rm-prod: RM_ITEMS = $(RM_DEFAULT_ITEMS) volumes
+rm-dev rm-ephemeral: RM_HELP =
 rm-prod: RM_HELP = https://github.com/animan1/dev-scaffold/blob/main/docs/makefile-workflows.md\#production-cleanup
 rm-prod: ## Remove selected production resources listed in CONFIRM
 
@@ -468,12 +468,9 @@ rm-%: .remove-% ;
 	@$(if $(filter legacy-backups,$(CONFIRM)),if [ ! -L .local ]; then rm -rf -- .local/backups-dev .local/backups-dev.password .local/recovery-dev.env; fi)
 	@$(if $(and $(filter env,$(CONFIRM)),$(filter $(abspath $(RM_DEFAULT_ENV)),$(abspath $(ENV_FILE_$(CHECKED_ENV))))),rm -f -- $(RM_DEFAULT_ENV))
 
-rm-ephemeral: CHECKED_ENV = EPHEMERAL
-rm-dev: REMOVE_ENV = dev
-rm-prod: REMOVE_ENV = prod
-rm-ephemeral: REMOVE_ENV = ephemeral
 rm-ephemeral: RM_EXTRA_DEFAULT_ITEMS = volumes
 rm-ephemeral: CONFIRM = containers volumes release-records env
+rm-dev rm-prod: CONFIRM ?=
 rm-ephemeral: ## Remove ephemeral services and disposable test volumes
 
 CHECKED_ENV ?= $(SELECTED_ENV)
@@ -494,8 +491,8 @@ RECORD_RUNTIME_CHECK = containers="$$( $(COMPOSE) ps -q $(APPLICATION_SERVICE) $
 	python3 "$(SCAFFOLD_ROOT)scripts/record_runtime_check.py" "$(RELEASE_FILE)" "$(SCAFFOLD_PROFILE)" \
 		"$(COMPOSE_PROJECT_$(SELECTED_ENV))" "$(HOST_INGRESS)" "$(APPLICATION_SERVICE)" "$(RELEASE_WEB_SERVICE)" "$(RUNTIME_CHECK_KIND)" "$$containers"
 
+verify-dev verify-prod: RUNTIME_CHECK_KIND =
 verify-ephemeral: RUNTIME_CHECK_KIND = runtime-check
-verify-ephemeral: VERIFY_EXTRA = .verify-ingress-ephemeral
 integration-test-ephemeral: RUNTIME_CHECK_KIND = integration-check
 verify-ephemeral: ## Verify the running ephemeral release in its selected ingress mode
 
@@ -545,9 +542,6 @@ endif
 	@$(RECORD_RUNTIME_CHECK)
 
 .PHONY: .verify-monitoring-profile
-verify-monitoring-config-dev: SELECTED_ENV = DEV
-verify-monitoring-config-prod: SELECTED_ENV = PROD
-verify-monitoring-config-prod: COMPOSE_MODE = release
 verify-monitoring-config-ephemeral: ## Validate the optional monitoring Compose profile
 verify-monitoring-config-%: .verify-monitoring-profile-% ;
 .verify-monitoring-profile-%: prepare-%
@@ -570,30 +564,20 @@ integration-test-%: .integration-check-% ;
 	@$(RECORD_RUNTIME_CHECK)
 
 .PHONY: .prepare-disposable
-prepare-ephemeral: SELECTED_ENV = EPHEMERAL
-prepare-ephemeral: HISTORY_ENV = ephemeral
-prepare-ephemeral: PREPARE_STORAGE = $(dir $(COMPOSE_ENV_FILE))publication
-prepare-ephemeral: PREPARE_CERTS = $(CERTS_PATH_$(SELECTED_ENV))
-prepare-ephemeral: PREPARE_TEMPLATE_INPUTS = DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,$(HOST_INGRESS_HOST) \
-	DJANGO_CSRF_TRUSTED_ORIGINS=https://$(HOST_INGRESS_HOST) BACKUP_PUBLICATION_PATH="$(PREPARE_STORAGE)" BACKUP_RUNTIME_GID="$(HOST_GID)"
-prepare-ephemeral: PREPARE_VALIDATE = $(HISTORY_COMMAND) --environment "$(HISTORY_ENV)" --prepare-state
+prepare-dev prepare-prod: PREPARE_STORAGE =
+prepare-dev prepare-prod: PREPARE_CERTS =
+prepare-ephemeral: PREPARE_STORAGE = $(dir $(ENV_FILE_EPHEMERAL))publication
+prepare-ephemeral: PREPARE_CERTS = $(CERTS_PATH_EPHEMERAL)
 prepare-ephemeral: ## Prepare isolated, non-secret release smoke-test configuration
 
-initialize-dev: SELECTED_ENV = DEV
-initialize-dev: HISTORY_ENV = dev
-initialize-dev: HISTORY_FLAGS = --migration-only
-initialize-dev: DEPLOY_COMMAND = env $(DJANGO_MANAGE) migrate
-initialize-dev: INITIALIZE_COMMAND = $(RUN_DEPLOYMENT)
-initialize-prod initialize-ephemeral: RELEASE_TARGET = initialize-release
-initialize-prod initialize-ephemeral: INITIALIZE_PREFLIGHT = set -o pipefail; $(RELEASE_RUNTIME_IMAGES) >/dev/null
-initialize-prod initialize-ephemeral: INITIALIZE_COMMAND = $(RECORDED_COMMAND)
 initialize-dev: ## Initialize the development database
 initialize-prod: ## Initialize the recorded production release
 initialize-ephemeral: ## Initialize test data through the recorded-release workflow
 initialize-%: .initialize-% ;
+.initialize-%: RELEASE_TARGET = initialize-release
 .initialize-%: prepare-% .force
-	@$(INITIALIZE_PREFLIGHT)
-	$(INITIALIZE_COMMAND)
+	@$(if $(filter release,$(COMPOSE_MODE)),set -o pipefail; $(RELEASE_RUNTIME_IMAGES) >/dev/null)
+	$(if $(filter release,$(COMPOSE_MODE)),$(RECORDED_COMMAND),$(RECORD_HISTORY) --migration-only --deploy env $(DJANGO_MANAGE) migrate)
 
 up-ephemeral: ## Start the recorded release with test-environment inputs
 
@@ -615,49 +599,29 @@ CHECK_RELEASE_TLS = if [ "$(HOST_INGRESS)" != "1" ]; then \
 	{ echo 'Install valid production TLS inputs, or set LOCAL_TLS=1 in the production env file and run make prepare-prod for the local dummy' >&2; exit 1; }; fi
 RECORD_HISTORY = $(HISTORY_COMMAND) --environment "$(HISTORY_ENV)" --compose-project "$(COMPOSE_PROJECT_$(SELECTED_ENV))" --make "$(MAKE_COMMAND)" \
 	$(if $(BACKUP_ENABLED_$(SELECTED_ENV)),--backup)
+RECORDED_CONFIG_CHECK = $(if $(filter PROD,$(SELECTED_ENV)),$(RELEASE_CONFIG_CHECK))
 RECORDED_HISTORY = set -e -o pipefail; runtime_images="$$( $(RELEASE_RUNTIME_IMAGES) $(RECORDED_CONFIG_CHECK) )"; \
 	$(RECORD_HISTORY) --manifest "$(RELEASE_FILE)" --runtime-images "$$runtime_images"
 PROMOTION_FLAGS = --promotion-services "$(APPLICATION_SERVICE)" "$(RELEASE_WEB_SERVICE)"
 # MAKE_COMMAND avoids marking the history wrapper recursive during --dry-run.
 RECORDED_COMMAND = "$(MAKE_COMMAND)" $(RELEASE_TARGET) 'COMPOSE=$(COMPOSE)' RELEASE_PULL=true
 RUN_DEPLOYMENT = $(if $(filter release,$(COMPOSE_MODE)),$(RECORDED_HISTORY),$(RECORD_HISTORY)) \
-	$(HISTORY_FLAGS) --deploy $(DEPLOY_COMMAND)
+	$(if $(filter 1,$(PROMOTION_REQUIRED)),$(PROMOTION_FLAGS))
 
-.check-restart-prod restart-prod up-prod migrate-prod: HISTORY_ENV = prod
-.check-restart-prod restart-prod up-prod migrate-prod: RECORDED_CONFIG_CHECK = $(RELEASE_CONFIG_CHECK)
-up-dev migrate-dev: HISTORY_ENV = dev
-up-ephemeral migrate-ephemeral: HISTORY_ENV = ephemeral
-.check-restart-prod restart-prod: RESTART_TLS_CHECK = $(CHECK_RELEASE_TLS)
-.check-restart-prod restart-prod: RESTART_CHECK = $(RECORDED_HISTORY) $(PROMOTION_FLAGS)
-restart-ephemeral: RESTART_CHECK = set -o pipefail; $(RELEASE_RUNTIME_IMAGES) >/dev/null
 
-migrate-dev: DEPLOY_COMMAND = env $(DJANGO_MANAGE) migrate
-migrate-prod migrate-ephemeral: DEPLOY_COMMAND = $(RECORDED_COMMAND)
-migrate-prod migrate-ephemeral: RELEASE_TARGET = .migrate-release
-migrate-dev migrate-prod migrate-ephemeral: HISTORY_FLAGS = --migration-only
 migrate-%: .migrate-% ;
+.migrate-%: RELEASE_TARGET = .migrate-release
 .migrate-%: prepare-%
-	@$(RUN_DEPLOYMENT)
+	@$(RUN_DEPLOYMENT) --migration-only --deploy $(if $(filter release,$(COMPOSE_MODE)),$(RECORDED_COMMAND),env $(DJANGO_MANAGE) migrate)
 
-up-prod up-ephemeral: DEPLOY_COMMAND = $(RECORDED_COMMAND)
-up-prod up-ephemeral: RELEASE_TARGET = deploy-release
-up-prod: HISTORY_FLAGS = $(PROMOTION_FLAGS)
 up-prod: ## Deploy the recorded production release using prepared inputs and local images
-up-prod: START_CHECK = $(CHECK_RELEASE_TLS)
-up-ephemeral: START_PREPARE = prepare-ephemeral
 up-prod-db: ## Start only the prepared production database and wait for readiness
 up-dev-db: ## Start only the configured development PostgreSQL database
 up-ephemeral-db: ## Start only the prepared disposable database and wait for readiness
 up-%-db: .start-database-% ;
-up-dev-db: SELECTED_ENV = DEV
-up-ephemeral-db: SELECTED_ENV = EPHEMERAL
-up-ephemeral-db: COMPOSE_MODE = release
-up-prod-db: DATABASE_PREFLIGHT = set -o pipefail; $(RELEASE_RUNTIME_IMAGES) $(RELEASE_CONFIG_CHECK) --only-service db >/dev/null
-up-ephemeral-db: DATABASE_PREFLIGHT = set -o pipefail; $(RELEASE_RUNTIME_IMAGES) --only-service db >/dev/null
-up-prod-db up-ephemeral-db: DATABASE_START_FLAGS = --no-build --pull never
 .start-database-%: .force
-	@$(DATABASE_PREFLIGHT)
-	$(COMPOSE) up -d --wait --no-deps $(DATABASE_START_FLAGS) db
+	@$(if $(filter release,$(COMPOSE_MODE)),set -o pipefail; $(RELEASE_RUNTIME_IMAGES) $(RECORDED_CONFIG_CHECK) --only-service db >/dev/null)
+	$(COMPOSE) up -d --wait --no-deps $(if $(filter release,$(COMPOSE_MODE)),--no-build --pull never) db
 
 history-dev: ## List recorded development deployments
 history-prod: ## List recorded production deployments
@@ -666,17 +630,16 @@ history-%: .history-% ;
 	@$(HISTORY_COMMAND) --environment "$*"
 
 prepare-dev: ## Prepare and validate private development inputs without starting services
-prepare-dev: SELECTED_ENV = DEV
-prepare-dev: PREPARE_OPTIONS = --dev
 prepare-prod: ## Prepare and validate private production inputs without starting services
-prepare-prod: SELECTED_ENV = PROD
 PREPARE_VALIDATE = mode=fix; if [ -t 0 ]; then mode=interactive; fi; \
-	python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --env-file "$(COMPOSE_ENV_FILE)" $(PREPARE_OPTIONS) --mode "$$mode"
+	python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --env-file "$(COMPOSE_ENV_FILE)" $(if $(filter DEV,$(SELECTED_ENV)),--dev) --mode "$$mode"
+DISPOSABLE_TEMPLATE_INPUTS = DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,$(HOST_INGRESS_HOST) \
+	DJANGO_CSRF_TRUSTED_ORIGINS=https://$(HOST_INGRESS_HOST) BACKUP_PUBLICATION_PATH="$(PREPARE_STORAGE)" BACKUP_RUNTIME_GID="$(HOST_GID)"
 prepare-%: .prepare-% ;
 .prepare-%: .check-project-% .force
-	@$(PREPARE_TEMPLATE_INPUTS) bash "$(SCAFFOLD_ROOT)deploy/setup-env.sh" "$(COMPOSE_ENV_FILE)" "$(SCAFFOLD_ROOT)deploy/.env.$*.example"
+	@$(if $(filter ephemeral,$*),$(DISPOSABLE_TEMPLATE_INPUTS)) bash "$(SCAFFOLD_ROOT)deploy/setup-env.sh" "$(COMPOSE_ENV_FILE)" "$(SCAFFOLD_ROOT)deploy/.env.$*.example"
 	@$(if $(PREPARE_STORAGE),install -d -m 2770 "$(PREPARE_STORAGE)")
-	@$(PREPARE_VALIDATE)
+	@$(if $(filter ephemeral,$*),$(HISTORY_COMMAND) --environment "$*" --prepare-state,$(PREPARE_VALIDATE))
 	@if [ -n "$(PREPARE_CERTS)" ]; then \
 		mkdir -p "$(PREPARE_CERTS)"; \
 		if [ ! -f "$(PREPARE_CERTS)/server.key" ] || \
@@ -725,10 +688,11 @@ down-%: .down-% ;
 logs-%: .logs-% ;
 verify-%: .verify-% ;
 .verify-%: .verify-http-%
-	$(if $(VERIFY_EXTRA),$(MAKE) $(VERIFY_EXTRA) SELECTED_ENV=$(SELECTED_ENV) COMPOSE_MODE=$(COMPOSE_MODE) RUNTIME_CHECK_KIND=$(RUNTIME_CHECK_KIND))
+	$(if $(filter ephemeral,$*),$(MAKE) .verify-ingress-$* RUNTIME_CHECK_KIND=$(RUNTIME_CHECK_KIND))
 
+.start-%: RELEASE_TARGET = deploy-release
 .start-%: .force
-	$(if $(START_PREPARE),$(MAKE) $(START_PREPARE))
-	@$(START_CHECK)
-	@$(BACKUP_IMAGE_CHECK)
-	@$(RUN_DEPLOYMENT)
+	$(if $(filter ephemeral,$*),$(MAKE) prepare-$*)
+	@$(if $(filter 1,$(PROMOTION_REQUIRED)),$(CHECK_RELEASE_TLS))
+	@$(if $(filter DEV,$(SELECTED_ENV)),$(BACKUP_IMAGE_CHECK))
+	@$(RUN_DEPLOYMENT) --deploy $(if $(filter release,$(COMPOSE_MODE)),$(RECORDED_COMMAND),env $(COMPOSE) up -d --build)

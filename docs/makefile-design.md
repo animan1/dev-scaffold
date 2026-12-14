@@ -35,6 +35,13 @@ files. Each Compose invocation requires its selected env file. A primitive may h
 `COMPOSE_PROJECT_DEV ?= $(PROJECT_NAME)-dev`. Keep the corresponding inputs
 for each environment together so their differences are directly inspectable.
 
+Environment-qualified variables and assignments on environment-qualified targets
+hold only data values, including arguments to flags. Shared code owns command
+names, subcommands, flags, and workflow decisions. Every environment variant of
+a target explicitly assigns the same set of variables. An empty value can
+represent an unset optional input, with the same meaning in every environment.
+It cannot implicitly disable a workflow step.
+
 Use one environment-neutral recipe or shared variable to assemble commands from
 these inputs. Select the environment at the target or call site. Shared Make
 variables and functions must use that selection to look up the corresponding
