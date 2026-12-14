@@ -908,11 +908,25 @@ def test_standalone_migration_checks_enabled_backups(
         assert entry["outcome"] == "succeeded"
 
 
+@pytest.fixture
+def host_ingress_env_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    development = tmp_path / ".env.dev"
+    development.write_text("HOST_INGRESS=0\n")
+    monkeypatch.setenv("ENV_FILE_DEV", str(development))
+    private = tmp_path / ".env.prod"
+    private.write_text("HOST_INGRESS=1\nLOCAL_TLS=0\n")
+    return private
+
+
 @pytest.mark.parametrize(
     ("target", "stale"), [("up-prod-db", False), ("up-prod-db", True), ("restart-prod", True)]
 )
 def test_prod_lifecycle_validates_before_changing_services(
-    target: str, stale: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    target: str,
+    stale: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    host_ingress_env_file: Path,
 ) -> None:
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     image = "sha256:" + "a" * 64
@@ -954,6 +968,7 @@ def test_prod_lifecycle_validates_before_changing_services(
             "SCAFFOLD_PROFILE=react-vite",
             "SCAFFOLD_BACKUP_PROFILE=none",
             "COMPOSE_COMMAND=docker",
+            f"ENV_FILE_PROD={host_ingress_env_file}",
             f"RELEASE_FILE={manifest}",
         ],
         cwd=ROOT,
@@ -1027,7 +1042,10 @@ def assert_same_release_starts_without_evidence(
     ],
 )
 def test_up_prod_checks_local_images_before_starting_services(
-    failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    failure: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    host_ingress_env_file: Path,
 ) -> None:
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     backend = "sha256:" + "a" * 64
@@ -1153,6 +1171,7 @@ def test_up_prod_checks_local_images_before_starting_services(
         "restart-prod" if failure == "restart-source-check" else "up-prod",
         "SCAFFOLD_PROFILE=react-vite",
         f"SCAFFOLD_BACKUP_PROFILE={'immutable-backup' if with_backup else 'none'}",
+        f"ENV_FILE_PROD={host_ingress_env_file}",
         f"RELEASE_FILE={manifest}",
         *state_args,
     ]
