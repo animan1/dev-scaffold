@@ -713,7 +713,7 @@ class ConfigurationPreparation:
         self.fix = mode != "check"
         self.interactive = mode == "interactive"
         self.target = "dev" if dev else "prod"
-        self.env_file_setting = f"{self.target.upper()}_ENV_FILE={path}"
+        self.env_file_setting = f"ENV_FILE_{self.target.upper()}={path}"
 
     def render_config(self, *settings):
         return make_config(
@@ -723,7 +723,7 @@ class ConfigurationPreparation:
     def backup_enabled(self, values):
         selected = make_config("profiles", self.env_file_setting)["selected"]
         return selected["backup"] != "none" and (
-            not self.dev or "backup" in values.get("DEV_COMPOSE_PROFILES", "").split()
+            not self.dev or "backup" in values.get("COMPOSE_PROFILES_DEV", "").split()
         )
 
     def validate_ingress_inputs(self, values):

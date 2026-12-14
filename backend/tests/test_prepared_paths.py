@@ -24,7 +24,7 @@ def test_validate_database_settings_preserves_explicit_choice(
 ) -> None:
     module = _module()
     private = tmp_path / ".env.dev"
-    settings = {"DEV_COMPOSE_PROFILES": "--profile backup"}
+    settings = {"COMPOSE_PROFILES_DEV": "backup"}
     if database_url is not None:
         settings["DATABASE_URL"] = database_url
     original = "".join(f"{key}={value}\n" for key, value in settings.items())
@@ -99,7 +99,7 @@ def test_generated_backup_password_requires_proven_new_storage(
     monkeypatch.setattr(module.getpass, "getpass", lambda prompt: "")
     production = tmp_path / ".env.prod"
     production.write_text("BACKUP_PASSWORD=production-password\n")
-    monkeypatch.setenv("PROD_ENV_FILE", str(production))
+    monkeypatch.setenv("ENV_FILE_PROD", str(production))
     if storage == "new":
         key = module.prompt_backup_input("BACKUP_PASSWORD", config=config, path=str(private))
         assert len(key) >= 64
@@ -126,7 +126,7 @@ def test_backup_groups_are_namespaced_and_reused(
     module = _module()
     private_env = tmp_path / "private.env"
     private_env.write_text("preserve=original\n")
-    monkeypatch.setenv("PROD_ENV_FILE", str(private_env))
+    monkeypatch.setenv("ENV_FILE_PROD", str(private_env))
     monkeypatch.delenv("BACKUP_RUNTIME_GID", raising=False)
     monkeypatch.setattr(module.sys, "platform", platform)
     monkeypatch.setattr(module.os, "geteuid", lambda: 1000)

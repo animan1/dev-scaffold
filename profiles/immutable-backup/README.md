@@ -44,7 +44,7 @@ Interactive `make prepare-prod` saves the selected path and default namespaced
 group, resolves its GID, and validates/prepares directory permissions. No manual
 env-file edit is required for that flow.
 For persistent unattended inputs or explicit overrides, add these non-secret
-settings to `deploy/.env.prod` (or the file selected by `PROD_ENV_FILE`):
+settings to `deploy/.env.prod` (or the file selected by `ENV_FILE_PROD`):
 
 ```dotenv
 BACKUP_PUBLICATION_PATH="/absolute/host/publication/cuplr"

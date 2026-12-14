@@ -327,8 +327,8 @@ def test_backup_operations_share_the_same_contract(
         f"SCAFFOLD_PROFILE={profile}",
         "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
         "PROJECT_NAME=dev-scaffold",
-        "DEV_COMPOSE_PROFILES=--profile backup",
-        f"{environment.upper()}_ENV_FILE={env_file}",
+        "COMPOSE_PROFILES_DEV=backup",
+        f"ENV_FILE_{environment.upper()}={env_file}",
         f"{operation}-{environment}",
     ).stdout
     invocation = next(line for line in output.splitlines() if line.endswith(f"backup {action}"))
@@ -345,10 +345,10 @@ def test_backup_operations_share_the_same_contract(
 def test_setup_builds_and_up_dev_checks_the_configured_backup_image(tmp_path: Path) -> None:
     common = ("SCAFFOLD_PROFILE=server-rendered-django", "SCAFFOLD_BACKUP_PROFILE=immutable-backup")
     env_file = tmp_path / ".env.dev"
-    env_file.write_text("DEV_COMPOSE_PROFILES=--profile backup\nBACKUP_PASSWORD=test-only\n")
-    enabled = _make(*common, f"DEV_ENV_FILE={env_file}", "up-dev").stdout
-    disabled = _make(*common, f"DEV_ENV_FILE={env_file}", "DEV_COMPOSE_PROFILES=", "up-dev").stdout
-    setup = _make(*common, f"DEV_ENV_FILE={env_file}", "setup").stdout
+    env_file.write_text("COMPOSE_PROFILES_DEV=backup\nBACKUP_PASSWORD=test-only\n")
+    enabled = _make(*common, f"ENV_FILE_DEV={env_file}", "up-dev").stdout
+    disabled = _make(*common, f"ENV_FILE_DEV={env_file}", "COMPOSE_PROFILES_DEV=", "up-dev").stdout
+    setup = _make(*common, f"ENV_FILE_DEV={env_file}", "setup").stdout
     assert "profiles/immutable-backup/development.compose.yml" in enabled
     assert "docker image inspect" in enabled
     assert "Run make setup" in enabled
@@ -366,7 +366,7 @@ def test_development_backup_renders_the_publication_mount(profile: str, tmp_path
     env_file = tmp_path / ".env.dev"
     publication = tmp_path / "publication"
     env_file.write_text(
-        "DEV_COMPOSE_PROFILES=--profile backup\n"
+        "COMPOSE_PROFILES_DEV=backup\n"
         "DATABASE_URL=postgresql://app:app@db:5432/app\n"
         "BACKUP_RUNTIME_GID=10001\n"
         f'BACKUP_PUBLICATION_PATH="{publication}"\n'
@@ -378,7 +378,7 @@ def test_development_backup_renders_the_publication_mount(profile: str, tmp_path
             f"SCAFFOLD_PROFILE={profile}",
             "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
             "PROJECT_NAME=dev-scaffold",
-            f"DEV_ENV_FILE={env_file}",
+            f"ENV_FILE_DEV={env_file}",
             ".dev-compose-config",
         ],
         cwd=_repository_root(),
@@ -414,11 +414,11 @@ def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     env_file = tmp_path / ".env.dev"
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    command = ["make", f"SCAFFOLD_PROFILE={profile}", f"DEV_ENV_FILE={env_file}", "prepare-dev"]
+    command = ["make", f"SCAFFOLD_PROFILE={profile}", f"ENV_FILE_DEV={env_file}", "prepare-dev"]
     run = subprocess.run(command, cwd=_repository_root(), capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
     prepared = env_file.read_text()
-    assert "DEV_COMPOSE_PROFILES=\n" in prepared
+    assert "COMPOSE_PROFILES_DEV=\n" in prepared
     assert prepared.count("BACKUP_PUBLICATION_PATH=") == 1
     assert 'dev-scaffold-dev/backups-publication"' in prepared
     assert env_file.stat().st_mode & 0o777 == 0o600
@@ -426,7 +426,7 @@ def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
     assert state.stat().st_mode & 0o777 == 0o700
 
     existing = (
-        "DEV_COMPOSE_PROFILES=\nHOST_INGRESS=0\nLOCAL_TLS=0\nBACKUP_PASSWORD=preserve-me\n"
+        "COMPOSE_PROFILES_DEV=\nHOST_INGRESS=0\nLOCAL_TLS=0\nBACKUP_PASSWORD=preserve-me\n"
         f"BACKUP_PUBLICATION_PATH={tmp_path}/publication\n"
     )
     env_file.write_text(existing)
@@ -453,10 +453,10 @@ def test_prepare_dev_loads_database_setting_before_rendering_backups(
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     env_file = tmp_path / ".env.dev"
     env_file.write_text(
-        f"DEV_COMPOSE_PROFILES=--profile backup\nBACKUP_PUBLICATION_PATH={tmp_path}/publication\n"
+        f"COMPOSE_PROFILES_DEV=backup\nBACKUP_PUBLICATION_PATH={tmp_path}/publication\n"
     )
     result = subprocess.run(
-        ["make", "SCAFFOLD_PROFILE=react-vite", f"DEV_ENV_FILE={env_file}", "prepare-dev"],
+        ["make", "SCAFFOLD_PROFILE=react-vite", f"ENV_FILE_DEV={env_file}", "prepare-dev"],
         cwd=_repository_root(),
         capture_output=True,
         text=True,
@@ -473,7 +473,7 @@ def test_react_can_use_postgres_without_backups(tmp_path: Path) -> None:
     common = (
         "--dry-run",
         "SCAFFOLD_PROFILE=react-vite",
-        f"DEV_ENV_FILE={env_file}",
+        f"ENV_FILE_DEV={env_file}",
         ".dev-compose-config",
     )
     enabled = _make(*common).stdout
@@ -532,7 +532,7 @@ def test_up_prod_backup_leaves_other_services_alone(
             "up-prod-backup",
             "SCAFFOLD_PROFILE=react-vite",
             "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
-            "COMPOSE_PROD=docker",
+            "compose=docker",
             f"RELEASE_FILE={manifest}",
         ],
         cwd=root,
@@ -567,7 +567,7 @@ def test_resolved_compose_contract_shares_project_scoped_monitor_status() -> Non
 def test_restore_stops_configured_writers_before_destructive_container(environment: str) -> None:
     output = _make(
         "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
-        "DEV_COMPOSE_PROFILES=--profile backup",
+        "COMPOSE_PROFILES_DEV=backup",
         f"restore-{environment}",
         f"CONFIRM=restore-{environment}",
         "BACKUP_WRITER_SERVICES=writer worker backup",
@@ -587,7 +587,7 @@ def test_restore_rejects_other_environment_confirmation(environment: str) -> Non
         f"restore-{environment}",
         f"CONFIRM=restore-{other}",
         "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
-        "DEV_COMPOSE_PROFILES=--profile backup",
+        "COMPOSE_PROFILES_DEV=backup",
         check=False,
         dry_run=False,
     )

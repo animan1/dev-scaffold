@@ -58,7 +58,7 @@ def test_monitoring_config_resolves_without_a_daemon(profile: str, tmp_path: Pat
             f"SCAFFOLD_PROFILE={profile}",
             "SCAFFOLD_BACKUP_PROFILE=none",
             "DOCKER_HOST=unix:///nonexistent",
-            f"EPHEMERAL_ENV_FILE={tmp_path / 'ephemeral.env'}",
+            f"ENV_FILE_EPHEMERAL={tmp_path / 'ephemeral.env'}",
             f"RELEASE_FILE={manifest}",
         ],
         cwd=_repository_root(),

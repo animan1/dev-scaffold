@@ -44,9 +44,9 @@ select the environment.
 
 Existing installations: changing a project name does **not** migrate its volumes.
 Keep the existing production identity with
-`PROD_COMPOSE_PROJECT=<existing-project>` on production commands.
-Use `DEV_COMPOSE_PROJECT` for an existing development identity and
-`EPHEMERAL_COMPOSE_PROJECT` for release-test coordination. Do not give dev,
+`COMPOSE_PROJECT_PROD=<existing-project>` on production commands.
+Use `COMPOSE_PROJECT_DEV` for an existing development identity and
+`COMPOSE_PROJECT_EPHEMERAL` for release-test coordination. Do not give dev,
 prod and release testing the same project name. Preserve the original private
 configuration and volumes when planning any later namespace migration.
 
@@ -76,7 +76,7 @@ reports. Run `make setup` to recreate the dependencies.
 `make prepare-prod` creates owner-only app/database configuration when missing and
 validates it on every invocation. Existing values are preserved; incomplete or
 inconsistent inputs must be corrected in the private file before continuing.
-Use `PROD_ENV_FILE=<path>` to select another private configuration file.
+Use `ENV_FILE_PROD=<path>` to select another private configuration file.
 With host ingress, preparation checks loopback TCP publication, hostname syntax,
 and HTTPS CSRF origins. An explicitly supplied `HOST_INGRESS_HOST` must be accepted
 by `DJANGO_ALLOWED_HOSTS`; otherwise the allowed-host list is the declaration.
@@ -155,7 +155,7 @@ Download that run's `release-<sha>` artifact onto the host. Keep the project's
 production configuration in `deploy/.env.prod`, then deploy without building:
 
 ```bash
-make deploy-release COMPOSE='$(COMPOSE_PROD)' RELEASE_FILE=/path/to/release-<sha>.env
+make deploy-release COMPOSE='$(call compose,PROD,release)' RELEASE_FILE=/path/to/release-<sha>.env
 ```
 
 The same workflow can run on a development laptop using production images.
@@ -165,11 +165,11 @@ Use the machine's destination platform. For this repository's existing laptop
 dummy, use the actual production workflow without a second Compose project:
 
 ```bash
-make prepare-prod HOST_INGRESS=0 LOCAL_TLS=1 PROD_COMPOSE_PROJECT=dev-scaffold
+make prepare-prod HOST_INGRESS=0 LOCAL_TLS=1 COMPOSE_PROJECT_PROD=dev-scaffold
 make build RELEASE_PLATFORM=linux/arm64
-make release-bundle-config HOST_INGRESS=0 PROD_COMPOSE_PROJECT=dev-scaffold RELEASE_BIND_ADDRESS=127.0.0.1 RELEASE_HTTP_PORT=18080 PROD_HTTPS_PORT=18443 RELEASE_CONFIG_FILE=.tmp/private-release-compose.json
-make deploy-release COMPOSE='$(COMPOSE_PROD)' HOST_INGRESS=0 PROD_COMPOSE_PROJECT=dev-scaffold RELEASE_BIND_ADDRESS=127.0.0.1 RELEASE_HTTP_PORT=18080 PROD_HTTPS_PORT=18443 RELEASE_PULL=true
-make verify-prod HOST_INGRESS=0 PROD_COMPOSE_PROJECT=dev-scaffold
+make release-bundle-config HOST_INGRESS=0 COMPOSE_PROJECT_PROD=dev-scaffold RELEASE_BIND_ADDRESS=127.0.0.1 RELEASE_HTTP_PORT=18080 HTTPS_PORT_PROD=18443 RELEASE_CONFIG_FILE=.tmp/private-release-compose.json
+make deploy-release COMPOSE='$(call compose,PROD,release)' HOST_INGRESS=0 COMPOSE_PROJECT_PROD=dev-scaffold RELEASE_BIND_ADDRESS=127.0.0.1 RELEASE_HTTP_PORT=18080 HTTPS_PORT_PROD=18443 RELEASE_PULL=true
+make verify-prod HOST_INGRESS=0 COMPOSE_PROJECT_PROD=dev-scaffold
 ```
 
 Run from the existing `dev-scaffold` checkout, with its private `deploy/.env.prod`
@@ -215,7 +215,7 @@ authenticate the host only to the GHCR packages belonging to that project.
 Rollback is selection of an older retained manifest, not a rebuild:
 
 ```bash
-make rollback-release COMPOSE='$(COMPOSE_PROD)' RELEASE_FILE=/path/to/previous-release.env
+make rollback-release COMPOSE='$(call compose,PROD,release)' RELEASE_FILE=/path/to/previous-release.env
 ```
 
 The monitoring package also includes the staged-release comparison proven in
@@ -233,7 +233,7 @@ gh attestation verify oci://ghcr.io/<owner>/<repo>-backend@<digest> \
   --repo <owner>/<repo>
 ```
 
-Set `PROD_COMPOSE_PROJECT` when a host runs multiple projects. Its default is
+Set `COMPOSE_PROJECT_PROD` when a host runs multiple projects. Its default is
 derived from the current repository directory so unrelated projects do not
 share Compose resources.
 
@@ -260,13 +260,13 @@ make down-prod
 ```
 
 `wait-prod` and `verify-prod` connect to `https://$(HOST_INGRESS_HOST)` on port 443
-with normal certificate verification. Set `PROD_HTTPS_URL` for a custom HTTPS
+with normal certificate verification. Set `URL_ROOT_PROD` for a custom HTTPS
 endpoint or port.
 
 Digest-pinned deployments use the same opt-in flag:
 
 ```bash
-make deploy-release COMPOSE='$(COMPOSE_PROD)' HOST_INGRESS=1 HOST_INGRESS_PORT=18080 \
+make deploy-release COMPOSE='$(call compose,PROD,release)' HOST_INGRESS=1 HOST_INGRESS_PORT=18080 \
   RELEASE_FILE=/path/to/release-<sha>.env
 ```
 

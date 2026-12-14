@@ -384,7 +384,7 @@ def test_rm_prod_can_clear_local_release_records_without_a_manifest() -> None:
         "rm-prod",
         "CONFIRM=containers release-records env",
         "PROJECT_NAME=tenant",
-        "PROD_ENV_FILE=deploy/.env.prod",
+        "ENV_FILE_PROD=deploy/.env.prod",
         "RELEASE_FILE=/nonexistent/release.env",
     )
     assert "COMPOSE_PROJECT_NAME=tenant-prod" in output
@@ -819,7 +819,7 @@ def test_build_checks_revision_and_uses_committed_context(
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 def test_normal_release_keeps_native_build_and_pull_behavior(profile: str) -> None:
     assert "--platform" not in dry_run(profile, "build", "RELEASE_PLATFORM=")
-    output = dry_run(profile, "deploy-release", "COMPOSE=$(COMPOSE_PROD)")
+    output = dry_run(profile, "deploy-release", "COMPOSE=$(call compose,PROD,release)")
     assert "pull " in output
     assert output.index("pull ") < output.index("up -d")
 
@@ -874,7 +874,7 @@ def test_standalone_migration_checks_enabled_backups(
             "migrate" if environment == "dev" else "migrate-prod",
             "SCAFFOLD_PROFILE=react-vite",
             f"SCAFFOLD_BACKUP_PROFILE={profile}",
-            f"DEV_COMPOSE_PROFILES={'--profile backup' if backup != 'disabled' else ''}",
+            f"COMPOSE_PROFILES_DEV={'backup' if backup != 'disabled' else ''}",
             "PROJECT_NAME=migration-test",
             f"DEPLOYMENT_STATE_DIR={state}",
             f"RELEASE_FILE={manifest}",
@@ -947,7 +947,7 @@ def test_prod_lifecycle_validates_before_changing_services(
             target,
             "SCAFFOLD_PROFILE=react-vite",
             "SCAFFOLD_BACKUP_PROFILE=none",
-            "COMPOSE_PROD=docker",
+            "compose=docker",
             f"RELEASE_FILE={manifest}",
         ],
         cwd=ROOT,
@@ -1252,7 +1252,7 @@ def test_shared_deploy_requires_an_explicit_compose_command() -> None:
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 def test_runtime_inventory_includes_optional_services(profile: str) -> None:
-    output = dry_run(profile, "release-bundle-config", "PROD_ENV_FILE=/tmp/private-production.env")
+    output = dry_run(profile, "release-bundle-config", "ENV_FILE_PROD=/tmp/private-production.env")
     assert "--profile '*' config --format json" in output
     assert "PROD_ENV_FILE=/tmp/private-production.env" in output
 

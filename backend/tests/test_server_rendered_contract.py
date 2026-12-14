@@ -67,8 +67,8 @@ def test_server_rendered_make_contract_and_quality_gates() -> None:
 
 def test_server_rendered_diagnostics_use_selected_compose_and_help() -> None:
     help_output = _make("help").stdout
-    logs = _make("--dry-run", "logs-dev", "DEV_ENV_FILE=").stdout
-    ps = _make("--dry-run", "ps-dev", "DEV_ENV_FILE=").stdout
+    logs = _make("--dry-run", "logs-dev", "ENV_FILE_DEV=").stdout
+    ps = _make("--dry-run", "ps-dev", "ENV_FILE_DEV=").stdout
 
     assert "logs-dev" in help_output
     assert "ps-dev" in help_output
@@ -96,7 +96,7 @@ def test_prod_and_ephemeral_use_the_same_recorded_release_workflow() -> None:
         "--dry-run",
         "deploy-release",
         "HOST_INGRESS=1",
-        "COMPOSE=$(COMPOSE_PROD)",
+        "COMPOSE=$(call compose,PROD,release)",
         "RELEASE_PULL=true",
         "RELEASE_START_FLAGS=--pull never",
     ).stdout
@@ -147,7 +147,7 @@ def test_server_rendered_ephemeral_uses_local_tls_ingress() -> None:
     ).stdout
     assert "-subj '/CN=tenant.example'" in custom
     assert "docker build" not in custom
-    assert '--cacert "' in custom
+    assert "--cacert '" in custom
     assert "DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,tenant.example" in custom
     assert "DJANGO_CSRF_TRUSTED_ORIGINS=https://tenant.example" in custom
     assert "Host: tenant.example" in custom
@@ -240,7 +240,7 @@ def test_development_startup_uses_selected_port_without_migrations(
             "ps-dev",
             f"SCAFFOLD_PROFILE={profile}",
             "PROJECT_NAME=tenant",
-            "DEV_HTTP_PORT=18123",
+            "HTTP_PORT_DEV=18123",
             "APP_HOST=dev.example",
         ],
         cwd=root,

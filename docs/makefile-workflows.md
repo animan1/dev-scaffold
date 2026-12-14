@@ -181,7 +181,7 @@ to infra; these commands operate on their current host.
 
 On a host with backup storage and credentials configured, choose `prod` or
 `dev` for `<env>`. Set
-`DEV_COMPOSE_PROFILES=--profile backup` and a private `BACKUP_PASSWORD` in `deploy/.env.dev`.
+`COMPOSE_PROFILES_DEV=backup` and a private `BACKUP_PASSWORD` in `deploy/.env.dev`.
 Use `deploy/.env.dev.example` as the starting template, then run `make prepare-dev`
 and `make setup` before `make up-dev`. React/Vite can use the Compose PostgreSQL
 service independently by setting `DATABASE_URL` to its PostgreSQL URL.

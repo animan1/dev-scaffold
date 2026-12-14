@@ -303,12 +303,13 @@ def test_application_shell_is_shared(profile: str, application: str, environment
 )
 def test_production_migrations_are_shared(profile: str, application: str) -> None:
     migration = _make(f"SCAFFOLD_PROFILE={profile}", "--dry-run", "migrate-prod").stdout
-    assert "--migration-only --backup" in migration
+    assert "--migration-only" in migration
+    assert "--backup" in migration
     command = _make(
         f"SCAFFOLD_PROFILE={profile}",
         "--dry-run",
         ".migrate-release",
-        "COMPOSE=$(COMPOSE_PROD)",
+        "COMPOSE=$(call compose,PROD,release)",
         "RELEASE_START_FLAGS=--pull never",
     ).stdout
     assert f"run --rm --no-deps --pull never {application} python -m app.manage migrate" in command

@@ -9,8 +9,8 @@ RELEASE_BACKUP_IMAGE ?= local/$(PROJECT_NAME)-backup:$(shell git -C $(SCAFFOLD_R
 BACKUP_DOCKERFILE := profiles/immutable-backup/Dockerfile
 DEPENDENCY_IMAGE_FILES += $(BACKUP_DOCKERFILE) profiles/immutable-backup/profile.mk
 BACKUP_COMPOSE_FILE := profiles/immutable-backup/compose.yml
-BACKUP_PUBLICATION_FILES = -f $(BACKUP_COMPOSE_FILE) -f profiles/immutable-backup/publication.compose.yml
-BACKUP_PROD_FILES = $(BACKUP_PUBLICATION_FILES) -f profiles/immutable-backup/monitor.compose.yml
+BACKUP_PUBLICATION_FILES = $(BACKUP_COMPOSE_FILE) profiles/immutable-backup/publication.compose.yml
+BACKUP_RELEASE_FILES = $(BACKUP_PUBLICATION_FILES) profiles/immutable-backup/monitor.compose.yml
 BACKUP_EXERCISE_COMPOSE_FILE := profiles/immutable-backup/exercise.compose.yml
 BACKUP_EXERCISE_ROOT ?= $(CURDIR)/.tmp/immutable-backup-exercise
 BACKUP_EXERCISE_PROJECT ?= $(PROJECT_NAME)-backup-exercise
@@ -23,15 +23,15 @@ BACKUP_SERVICE ?= backup
 BACKUP_SNAPSHOT ?= latest
 BACKUP_RESTORE_CONFIRM_VALUE := restore-production-database
 
-PROD_COMPOSE_FILES += $(BACKUP_PROD_FILES)
-PROD_BACKUP_FLAG = --backup
+COMPOSE_FILES_PROD += $(BACKUP_RELEASE_FILES)
+BACKUP_ENABLED_PROD := 1
 ifeq ($(SCAFFOLD_PROFILE),react-vite)
-EPHEMERAL_COMPOSE_FILES += $(BACKUP_PROD_FILES)
-BACKUP_COMPOSE_CONTRACT_FILES = -f deploy/docker-compose.prod.yml $(BACKUP_PROD_FILES)
+COMPOSE_FILES_EPHEMERAL += $(BACKUP_RELEASE_FILES)
+BACKUP_COMPOSE_CONTRACT_FILES = deploy/docker-compose.prod.yml $(BACKUP_RELEASE_FILES)
 BACKUP_COMPOSE_CONTRACT_PROJECT_DIRECTORY =
 BACKUP_WRITER_SERVICES ?= backend monitor backup
 else ifeq ($(SCAFFOLD_PROFILE),server-rendered-django)
-BACKUP_COMPOSE_CONTRACT_FILES = -f $(RELEASE_COMPOSE_FILE) $(BACKUP_PROD_FILES)
+BACKUP_COMPOSE_CONTRACT_FILES = $(RELEASE_COMPOSE_FILE) $(BACKUP_RELEASE_FILES)
 BACKUP_COMPOSE_CONTRACT_PROJECT_DIRECTORY = --project-directory .
 BACKUP_WRITER_SERVICES ?= app monitor backup
 else
@@ -47,7 +47,7 @@ BACKUP_COMPOSE_CONTRACT = COMPOSE_PROJECT_NAME=$(BACKUP_COMPOSE_CONTRACT_PROJECT
 	RELEASE_WEB_IMAGE=local/backup-contract-web:test \
 	RELEASE_BACKUP_IMAGE=local/backup-contract:test \
 	docker compose $(BACKUP_COMPOSE_CONTRACT_PROJECT_DIRECTORY) \
-	$(BACKUP_COMPOSE_CONTRACT_FILES) --env-file $(BACKUP_COMPOSE_CONTRACT_ENV_FILE) \
+	$(addprefix -f ,$(BACKUP_COMPOSE_CONTRACT_FILES)) --env-file $(BACKUP_COMPOSE_CONTRACT_ENV_FILE) \
 	--profile monitoring
 
 BACKUP_RUN = run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) \
@@ -59,7 +59,7 @@ BACKUP_EXERCISE_COMPOSE = COMPOSE_PROJECT_NAME=$(BACKUP_EXERCISE_PROJECT) \
 	BACKUP_POSTGRES_IMAGE=$(BACKUP_POSTGRES_IMAGE) BACKUP_REPOSITORY=/backups \
 	BACKUP_PASSWORD=exercise-only POSTGRES_DB=backup_exercise \
 	POSTGRES_USER=backup_exercise POSTGRES_PASSWORD=exercise-only \
-	docker compose --project-directory . $(BACKUP_PUBLICATION_FILES) \
+	docker compose --project-directory . $(addprefix -f ,$(BACKUP_PUBLICATION_FILES)) \
 	-f $(BACKUP_EXERCISE_COMPOSE_FILE)
 BACKUP_EXERCISE_RUN = $(BACKUP_EXERCISE_COMPOSE) run --rm --no-deps $(BACKUP_SERVICE)
 
@@ -159,23 +159,22 @@ backup-image-versions: build-backup-image ## Print the exact tools installed in 
 	docker run --rm --entrypoint sh $(RELEASE_BACKUP_IMAGE) -c \
 		'pg_dump --version; restic version; rclone version'
 
-BACKUP_DEV_OPERATIONS := backup-test-dev inspect-backup-dev snapshots-dev restore-dev
-BACKUP_PROD_OPERATIONS := backup-test-prod inspect-backup-prod snapshots-prod restore-prod
-backup-database-ready-prod backup-storage-ready-prod backup-prod $(BACKUP_PROD_OPERATIONS): BACKUP_COMPOSE = $(COMPOSE_PROD)
-backup-database-ready-dev backup-storage-ready-dev backup-dev $(BACKUP_DEV_OPERATIONS): BACKUP_COMPOSE = $(COMPOSE_DEV)
+backup-targets = $(addsuffix -$(1),backup-test inspect-backup snapshots restore)
+backup-database-ready-prod backup-storage-ready-prod backup-prod $(call backup-targets,prod): BACKUP_COMPOSE = $(call compose,PROD,release)
+backup-database-ready-dev backup-storage-ready-dev backup-dev $(call backup-targets,dev): BACKUP_COMPOSE = $(call compose,DEV)
 
-ifneq ($(filter backup,$(DEV_COMPOSE_PROFILES)),)
-DEV_BACKUP_FLAG = --backup
-DEV_COMPOSE_FILES += $(BACKUP_PUBLICATION_FILES) -f profiles/immutable-backup/development.compose.yml
+ifneq ($(filter backup,$(COMPOSE_PROFILES_DEV)),)
+BACKUP_ENABLED_DEV := 1
+COMPOSE_FILES_DEV += $(BACKUP_PUBLICATION_FILES) profiles/immutable-backup/development.compose.yml
 setup: .build-backup-image-dev
-DEV_RUNTIME_IMAGES = docker image inspect local/$(DEV_COMPOSE_PROJECT)-backup:dev >/dev/null 2>&1 || \
+up-dev $(call backup-targets,dev): BACKUP_IMAGE_CHECK = docker image inspect local/$(COMPOSE_PROJECT_DEV)-backup:dev >/dev/null 2>&1 || \
 	{ echo 'Development backup image missing. Run make setup before make up-dev.' >&2; exit 1; }; \
-		python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --dev --env-file "$(DEV_ENV_FILE)"
+		python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --dev --env-file "$(ENV_FILE_DEV)"
 endif
-rm-dev: DEV_COMPOSE_FILES := $(subst -f profiles/immutable-backup/publication.compose.yml,,$(DEV_COMPOSE_FILES))
-rm-prod: PROD_COMPOSE_FILES := $(subst -f profiles/immutable-backup/publication.compose.yml,,$(PROD_COMPOSE_FILES))
+rm-dev: COMPOSE_FILES_DEV := $(filter-out profiles/immutable-backup/publication.compose.yml,$(COMPOSE_FILES_DEV))
+rm-prod: COMPOSE_FILES_PROD := $(filter-out profiles/immutable-backup/publication.compose.yml,$(COMPOSE_FILES_PROD))
 .PHONY: .build-backup-image-dev
-.build-backup-image-dev: RELEASE_BACKUP_IMAGE = local/$(DEV_COMPOSE_PROJECT)-backup:dev
+.build-backup-image-dev: RELEASE_BACKUP_IMAGE = local/$(COMPOSE_PROJECT_DEV)-backup:dev
 .build-backup-image-dev: build-backup-image
 backup-dev: BACKUP_RELEASE_TAGS = -e BACKUP_RELEASE_REVISION="$(shell git rev-parse HEAD)" -e BACKUP_BACKEND_IMAGE="$$image"
 backup-dev: ## Back up the running development database
@@ -183,8 +182,8 @@ backup-dev: ## Back up the running development database
 .PHONY: .check-dev-backups
 backup-storage-ready-dev: .check-dev-backups
 .check-dev-backups:
-	@test -n "$(filter backup,$(DEV_COMPOSE_PROFILES))" || \
-		{ echo 'Set DEV_COMPOSE_PROFILES=--profile backup in $(DEV_ENV_FILE) to enable development backups.' >&2; exit 1; }
+	@test -n "$(filter backup,$(COMPOSE_PROFILES_DEV))" || \
+		{ echo 'Set COMPOSE_PROFILES_DEV=backup in $(ENV_FILE_DEV) to enable development backups.' >&2; exit 1; }
 
 .PHONY: backup-database-ready-dev backup-database-ready-prod backup-storage-ready-dev backup-storage-ready-prod backup-dev backup-prod
 backup-database-ready-dev backup-database-ready-prod:
@@ -202,11 +201,10 @@ backup-dev backup-prod: backup-%: prepare-%
 		image="$$(docker container inspect --format '{{.Image}}' "$$container")";) \
 		$(BACKUP_COMPOSE) $(BACKUP_RUN) once
 
-.PHONY: $(BACKUP_DEV_OPERATIONS) $(BACKUP_PROD_OPERATIONS)
-$(BACKUP_DEV_OPERATIONS): BACKUP_IMAGE_CHECK = $(DEV_RUNTIME_IMAGES)
-$(BACKUP_PROD_OPERATIONS): BACKUP_IMAGE_CHECK = set -o pipefail; $(PROD_RUNTIME_IMAGES) --only-service backup >/dev/null
-$(BACKUP_DEV_OPERATIONS): .check-dev-backups
-$(BACKUP_DEV_OPERATIONS) $(BACKUP_PROD_OPERATIONS): RELEASE_START_FLAGS = --pull never
+.PHONY: $(call backup-targets,dev) $(call backup-targets,prod)
+$(call backup-targets,prod): BACKUP_IMAGE_CHECK = set -o pipefail; $(call RELEASE_RUNTIME_IMAGES,$(call compose,PROD,release)) --only-service backup >/dev/null
+$(call backup-targets,dev): .check-dev-backups
+$(call backup-targets,dev) $(call backup-targets,prod): RELEASE_START_FLAGS = --pull never
 
 backup-test-dev: ## Restore the latest dev backup into an isolated temporary database
 backup-test-prod: ## Restore the latest prod backup into an isolated temporary database
@@ -226,26 +224,26 @@ backup-test-dev backup-test-prod inspect-backup-dev inspect-backup-prod snapshot
 
 .PHONY: up-prod-backup down-prod-backup
 up-prod-backup: ## Start only the backup worker using the recorded release
-	@set -o pipefail; $(PROD_RUNTIME_IMAGES) --only-service backup >/dev/null
+	@set -o pipefail; $(call RELEASE_RUNTIME_IMAGES,$(call compose,PROD,release)) --only-service backup >/dev/null
 	@set -e; \
-		db="$$( $(COMPOSE_PROD) ps -q $(BACKUP_DATABASE_SERVICE) )"; \
-		init="$$( $(COMPOSE_PROD) ps --all -q backup-init )"; \
+		db="$$( $(call compose,PROD,release) ps -q $(BACKUP_DATABASE_SERVICE) )"; \
+		init="$$( $(call compose,PROD,release) ps --all -q backup-init )"; \
 		test -n "$$db" && test "$$(docker container inspect --format '{{.State.Health.Status}}' "$$db")" = healthy || \
 			{ echo 'Start the production database and wait for it to be healthy before starting the backup worker.' >&2; exit 1; }; \
 		test -n "$$init" && test "$$(docker container inspect --format '{{.State.Status}}:{{.State.ExitCode}}' "$$init")" = exited:0 || \
 			{ echo 'Run the full production startup to initialize backup storage before starting the backup worker.' >&2; exit 1; }
-	$(COMPOSE_PROD) up -d --wait --no-deps --no-build --pull never backup
+	$(call compose,PROD,release) up -d --wait --no-deps --no-build --pull never backup
 
 down-prod-backup: ## Stop only the backup worker
-	$(COMPOSE_PROD) stop backup
+	$(call compose,PROD,release) stop backup
 
 .PHONY: logs-prod-backup
 logs-prod-backup: ## Show recent scheduled backup worker logs
-	$(COMPOSE_PROD) logs --tail=200 $(BACKUP_SERVICE)
+	$(call compose,PROD,release) logs --tail=200 $(BACKUP_SERVICE)
 
 .PHONY: .check-rollback-snapshot
 .check-rollback-snapshot:
-	$(COMPOSE_PROD) run --rm --no-deps --pull never --entrypoint sh \
+	$(call compose,PROD,release) run --rm --no-deps --pull never --entrypoint sh \
 		-e BACKUP_RESTORE_SNAPSHOT=$(BACKUP_SNAPSHOT) $(BACKUP_SERVICE) -ec \
 		'restic snapshots --no-lock --json --host "$$BACKUP_HOST" --tag "$$BACKUP_TAG" \
 		--tag "$$BACKUP_TAG-rollback" | jq -e --arg id "$$BACKUP_RESTORE_SNAPSHOT" \

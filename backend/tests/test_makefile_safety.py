@@ -36,11 +36,11 @@ def test_ephemeral_refuses_to_mutate_a_persistent_project(
     private.write_text("existing configuration\n")
     result = _make(
         target,
-        "DEV_COMPOSE_PROJECT=existing-dev",
-        "PROD_COMPOSE_PROJECT=existing-prod",
-        f"EPHEMERAL_COMPOSE_PROJECT=existing-{environment}",
-        f"EPHEMERAL_ENV_FILE={private}",
-        f"COMPOSE_EPHEMERAL=sh {compose}",
+        "COMPOSE_PROJECT_DEV=existing-dev",
+        "COMPOSE_PROJECT_PROD=existing-prod",
+        f"COMPOSE_PROJECT_EPHEMERAL=existing-{environment}",
+        f"ENV_FILE_EPHEMERAL={private}",
+        f"COMPOSE=sh {compose}",
         check=False,
     )
     assert result.returncode != 0
@@ -57,9 +57,9 @@ def test_rm_requires_a_distinct_project(environment: str, collision: str) -> Non
     result = _make(
         f"rm-{environment}",
         "CONFIRM=containers",
-        f"{other.upper()}_COMPOSE_PROJECT=existing-{other}",
-        "EPHEMERAL_COMPOSE_PROJECT=existing-ephemeral",
-        f"{environment.upper()}_COMPOSE_PROJECT=existing-{collision}",
+        f"COMPOSE_PROJECT_{other.upper()}=existing-{other}",
+        "COMPOSE_PROJECT_EPHEMERAL=existing-ephemeral",
+        f"COMPOSE_PROJECT_{environment.upper()}=existing-{collision}",
         check=False,
     )
     assert result.returncode != 0
@@ -124,7 +124,7 @@ def test_rm_removes_only_selected_compose_resources(environment: str, confirm: s
         f"rm-{environment}",
         f"CONFIRM={confirm}",
         "PROJECT_NAME=tenant",
-        "DEV_COMPOSE_PROFILES=--profile backup",
+        "COMPOSE_PROFILES_DEV=backup",
         "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
     ).stdout
     assert f"COMPOSE_PROJECT_NAME=tenant-{environment}" in output
@@ -142,9 +142,9 @@ def test_confirmed_rm_dev_removes_development_volumes_and_profile_cache(profile:
         "--dry-run",
         "rm-dev",
         "CONFIRM=containers volumes caches",
-        "DEV_ENV_FILE=",
-        "DEV_COMPOSE_PROFILES=",
-        "DEV_DATABASE_URL=",
+        "ENV_FILE_DEV=",
+        "COMPOSE_PROFILES_DEV=",
+        "DATABASE_URL_DEV=",
         f"SCAFFOLD_PROFILE={profile}",
     ).stdout
     assert "down -v --remove-orphans" in output
@@ -174,7 +174,7 @@ def test_rm_env_only_removes_the_default_file(environment: str) -> None:
         "--dry-run",
         target,
         "CONFIRM=env",
-        f"{environment.upper()}_ENV_FILE=/custom/{environment}.env",
+        f"ENV_FILE_{environment.upper()}=/custom/{environment}.env",
     ).stdout
     assert f"rm -f -- deploy/.env.{environment}" in default
     assert "rm -f" not in custom

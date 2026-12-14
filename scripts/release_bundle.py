@@ -35,9 +35,9 @@ def environment():
         "MAKEFILES",
         "COMPOSE_FILE",
         "COMPOSE_PROFILES",
-        "DEV_COMPOSE_PROJECT",
-        "PROD_COMPOSE_PROJECT",
-        "EPHEMERAL_COMPOSE_PROJECT",
+        "COMPOSE_PROJECT_DEV",
+        "COMPOSE_PROJECT_PROD",
+        "COMPOSE_PROJECT_EPHEMERAL",
         "RELEASE_BACKEND_IMAGE",
         "RELEASE_WEB_IMAGE",
     ):
@@ -114,9 +114,9 @@ def build_hotfix(root, source, rev, target, selected, values, env, spec):
     check_values = {
         **build_values,
         "PROJECT_NAME": check_project,
-        "DEV_COMPOSE_PROJECT": check_project + "-dev",
-        "PROD_COMPOSE_PROJECT": check_project + "-prod",
-        "EPHEMERAL_COMPOSE_PROJECT": check_project + "-ephemeral",
+        "COMPOSE_PROJECT_DEV": check_project + "-dev",
+        "COMPOSE_PROJECT_PROD": check_project + "-prod",
+        "COMPOSE_PROJECT_EPHEMERAL": check_project + "-ephemeral",
     }
     for check in spec["check_targets"]:
         make(source, check, check_values, env)
@@ -144,8 +144,8 @@ def build_hotfix(root, source, rev, target, selected, values, env, spec):
 
 def options(data, settings, manifest):
     require(
-        "PROD_COMPOSE_PROJECT" not in settings["variables"]
-        or settings["variables"]["PROD_COMPOSE_PROJECT"] == settings["project"],
+        "COMPOSE_PROJECT_PROD" not in settings["variables"]
+        or settings["variables"]["COMPOSE_PROJECT_PROD"] == settings["project"],
         "production wrapper project must equal explicit project",
     )
     return {
@@ -154,8 +154,8 @@ def options(data, settings, manifest):
         "RELEASE_REVISION": data["revision"],
         "RELEASE_PLATFORM": data["platform"],
         "RELEASE_FILE": str(manifest),
-        "PROD_ENV_FILE": settings["env_file"],
-        "PROD_COMPOSE_PROJECT": settings["project"],
+        "ENV_FILE_PROD": settings["env_file"],
+        "COMPOSE_PROJECT_PROD": settings["project"],
     }
 
 
@@ -163,7 +163,7 @@ def compose(root, values, env):
     # Never print resolved configuration: Compose embeds credentials here.
     config = json.loads(make(root, "release-bundle-config", values, env, output=True))
     require(
-        config.get("name") == values["PROD_COMPOSE_PROJECT"],
+        config.get("name") == values["COMPOSE_PROJECT_PROD"],
         "Compose project mismatch",
     )
     require(config.get("services"), "empty runtime topology")
@@ -360,7 +360,7 @@ def inputs(path):
                 "RELEASE_REVISION",
                 "RELEASE_FILE",
                 "RELEASE_PLATFORM",
-                "PROD_ENV_FILE",
+                "ENV_FILE_PROD",
             },
             "reserved input variable",
         )
@@ -373,9 +373,9 @@ def inputs(path):
                 "MONITORING",
                 "RELEASE_HTTP_PORT",
                 "RELEASE_BIND_ADDRESS",
-                "PROD_HTTPS_PORT",
+                "HTTPS_PORT_PROD",
                 "RELEASE_HOST",
-                "PROD_COMPOSE_PROJECT",
+                "COMPOSE_PROJECT_PROD",
                 "PRODUCTION_HTTP_PORT",
                 "PRODUCTION_SMOKE_HOST",
             },

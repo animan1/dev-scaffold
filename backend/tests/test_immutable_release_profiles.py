@@ -34,14 +34,16 @@ def test_react_release_path_remains_selected_by_the_react_profile() -> None:
     verify = _make("react-vite", "--dry-run", "up-ephemeral", "verify-ephemeral", "HOST_INGRESS=0")
     integration = _make("react-vite", "--dry-run", "integration-test-ephemeral", "HOST_INGRESS=0")
     logs = _make("react-vite", "--dry-run", "logs-ephemeral", "HOST_INGRESS=0")
-    initialize = _make("react-vite", "--dry-run", "initialize-release", "COMPOSE=$(COMPOSE_PROD)")
+    initialize = _make(
+        "react-vite", "--dry-run", "initialize-release", "COMPOSE=$(call compose,PROD,release)"
+    )
 
     assert 'backend/Dockerfile" --target prod' in build
     assert 'docker build -f "$context/deploy/nginx/Dockerfile"' in build
     assert "profiles/server-rendered-django" not in build
     assert "deploy/docker-compose.release.yml" in verify
     assert "--env-file deploy/releases/" in verify
-    assert "HOST_INGRESS_PORT=18082 PROD_HTTPS_PORT=18445" in verify
+    assert "HOST_INGRESS_PORT=18082" in verify
     assert "https://127.0.0.1:18445/api/healthz" in verify
     assert '"runtime-check"' in verify
     write_probe = integration.index("exec -T backend python -m app.manage test_deployment")
@@ -95,11 +97,11 @@ def test_release_configuration_resolves_production_project_and_volumes(
                 "-s",
                 "release-bundle-config",
                 "PROJECT_NAME=tenant",
-                f"PROD_COMPOSE_PROJECT={project}",
+                f"COMPOSE_PROJECT_PROD={project}",
                 "SCAFFOLD_BACKUP_PROFILE=none",
                 f"HOST_INGRESS={host_ingress}",
-                "PROD_HTTPS_PORT=28043",
-                f"PROD_ENV_FILE={os.path.relpath(private, _repository_root())}",
+                "HTTPS_PORT_PROD=28043",
+                f"ENV_FILE_PROD={os.path.relpath(private, _repository_root())}",
                 f"RELEASE_FILE={manifest}",
             )
         )
@@ -148,14 +150,14 @@ def test_release_configuration_resolves_production_project_and_volumes(
             profile,
             "-s",
             "release-bundle-config",
-            "COMPOSE_PROD=$(COMPOSE_EPHEMERAL)",
+            "COMPOSE=$(call compose,EPHEMERAL,release)",
             "SCAFFOLD_BACKUP_PROFILE=none",
-            "EPHEMERAL_COMPOSE_PROJECT=tenant-ephemeral",
-            f"EPHEMERAL_ENV_FILE={os.path.relpath(private, _repository_root())}",
+            "COMPOSE_PROJECT_EPHEMERAL=tenant-ephemeral",
+            f"ENV_FILE_EPHEMERAL={os.path.relpath(private, _repository_root())}",
             f"RELEASE_FILE={manifest}",
-            "EPHEMERAL_HTTP_PORT=28081",
-            "EPHEMERAL_HTTPS_PORT=28044",
-            "PROD_HTTPS_PORT=28043",
+            "HTTP_PORT_EPHEMERAL=28081",
+            "HTTPS_PORT_EPHEMERAL=28044",
+            "HTTPS_PORT_PROD=28043",
             f"HOST_INGRESS={host_ingress}",
         )
     )
@@ -215,7 +217,7 @@ def test_verify_dev_uses_configured_http_endpoint(profile: str) -> None:
         assert "Host: 127.0.0.1" in default_dev
         assert "Host: localhost" not in default_dev
     custom_port = _make(
-        profile, "--dry-run", "verify-dev", "DEV_HTTP_PORT=18123", "APP_HOST=dev.example"
+        profile, "--dry-run", "verify-dev", "HTTP_PORT_DEV=18123", "APP_HOST=dev.example"
     )
     assert "http://127.0.0.1:18123/api/healthz" in custom_port
     assert "Host: dev.example" in custom_port
@@ -228,8 +230,8 @@ def test_verify_prod_uses_configured_https_endpoint(profile: str) -> None:
         "--dry-run",
         "PROJECT_NAME=tenant",
         "wait-prod",
-        "DEV_URL_ROOT=http://dev.example",
-        "PROD_HTTPS_URL=https://tenant.example:9443",
+        "URL_ROOT_DEV=http://dev.example",
+        "URL_ROOT_PROD=https://tenant.example:9443",
     )
     assert "COMPOSE_PROJECT_NAME=tenant-prod" in waiting
     assert "tenant-dev" not in waiting
@@ -270,14 +272,14 @@ def test_verify_prod_uses_configured_https_endpoint(profile: str) -> None:
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 def test_verify_ephemeral_checks_both_ingress_modes(profile: str) -> None:
     standalone = _make(
-        profile, "--dry-run", "verify-ephemeral", "HOST_INGRESS=0", "EPHEMERAL_HTTP_PORT=28081"
+        profile, "--dry-run", "verify-ephemeral", "HOST_INGRESS=0", "HTTP_PORT_EPHEMERAL=28081"
     )
     assert "http://127.0.0.1:28081/" in standalone
     assert "location: https://127.0.0.1:" in standalone
     assert "/admin/login/\\?next=/admin/" in standalone
     assert "set-cookie: csrftoken=.*; secure" in standalone
     origin = _make(
-        profile, "--dry-run", "verify-ephemeral", "HOST_INGRESS=1", "EPHEMERAL_HTTP_PORT=28081"
+        profile, "--dry-run", "verify-ephemeral", "HOST_INGRESS=1", "HTTP_PORT_EPHEMERAL=28081"
     )
     assert "http://127.0.0.1:28081/api/healthz" in origin
     assert "Django admin slash redirect was not routed" in origin
@@ -297,10 +299,9 @@ def test_restart_aborts_before_startup_when_teardown_fails(profile: str, environ
             "make",
             "--no-print-directory",
             f"SCAFFOLD_PROFILE={profile}",
-            "COMPOSE_DEV=false",
-            "COMPOSE_PROD_WITHOUT_MANIFEST=false",
-            "CHECK_PROD_TLS=true",
-            "PROD_RELEASE_HISTORY=true",
+            "COMPOSE=false",
+            "CHECK_RELEASE_TLS=true",
+            "recorded-history=true",
             f"restart-{environment}",
         ],
         cwd=_repository_root(),
@@ -327,7 +328,7 @@ def test_smoke_requires_static_delivery_in_both_profiles(
     log = tmp_path / "requests"
     scheme = "http" if environment == "dev" else "https"
     url_root = f"{scheme}://smoke.test"
-    url_variable = "DEV_URL_ROOT" if environment == "dev" else "PROD_HTTPS_URL"
+    url_variable = "URL_ROOT_DEV" if environment == "dev" else "URL_ROOT_PROD"
     curl.write_text(
         "#!/bin/sh\n"
         "for url; do :; done\n"
@@ -435,15 +436,19 @@ def test_server_rendered_release_preserves_manifest_deploy_and_rollback_contract
     (
         (
             "up-ephemeral",
-            ("EPHEMERAL_ENV_FILE={ci_env_file}", "RELEASE_FILE={release_file}"),
+            ("ENV_FILE_EPHEMERAL={ci_env_file}", "RELEASE_FILE={release_file}"),
             False,
         ),
         (
             "up-ephemeral",
-            ("EPHEMERAL_ENV_FILE={ci_env_file}", "RELEASE_FILE={release_file}"),
+            ("ENV_FILE_EPHEMERAL={ci_env_file}", "RELEASE_FILE={release_file}"),
             True,
         ),
-        ("deploy-release", ("RELEASE_FILE={release_file}", "COMPOSE=$(COMPOSE_PROD)"), False),
+        (
+            "deploy-release",
+            ("RELEASE_FILE={release_file}", "COMPOSE=$(call compose,PROD,release)"),
+            False,
+        ),
     ),
 )
 def test_failed_migration_never_starts_a_persistent_application(
@@ -507,7 +512,7 @@ def test_failed_migration_never_starts_a_persistent_application(
             "--no-print-directory",
             "SCAFFOLD_PROFILE=server-rendered-django",
             "SCAFFOLD_BACKUP_PROFILE=none",
-            f"PROD_ENV_FILE={prod_file}",
+            f"ENV_FILE_PROD={prod_file}",
             target,
             *arguments,
         ],
