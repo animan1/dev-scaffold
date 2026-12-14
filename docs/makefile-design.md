@@ -36,7 +36,12 @@ files. A primitive may have a computed default, for example
 for each environment together so their differences are directly inspectable.
 
 Use one environment-neutral recipe or Make function to assemble commands from
-these inputs. A complete command such as `COMPOSE_DEV` is outside the convention. The same rule applies in profile includes. Changes to
+these inputs. Select the environment at the target or call site. Shared Make
+variables and functions must use that selection to look up the corresponding
+inputs. This applies to direct references and to calls that already select an
+environment. For example, both `COMPOSE_DEV` and a shared
+`COMPOSE_MONITOR = $(call compose,PROD,release)` are outside the convention.
+The same rule applies in profile includes. Changes to
 behavior across environments require agreement under the
 [environment carve-outs](makefile-environment-carve-outs.md).
 
