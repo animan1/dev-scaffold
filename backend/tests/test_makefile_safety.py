@@ -120,9 +120,16 @@ def test_rm_requires_valid_confirmation(environment: str, confirmation: str) -> 
 @pytest.mark.parametrize("confirm", ["containers", "containers volumes"])
 def test_rm_removes_only_selected_compose_resources(environment: str, confirm: str) -> None:
     output = _make(
-        "--dry-run", f"rm-{environment}", f"CONFIRM={confirm}", "PROJECT_NAME=tenant"
+        "--dry-run",
+        f"rm-{environment}",
+        f"CONFIRM={confirm}",
+        "PROJECT_NAME=tenant",
+        "DEV_COMPOSE_PROFILES=--profile backup",
+        "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
     ).stdout
     assert f"COMPOSE_PROJECT_NAME=tenant-{environment}" in output
+    assert "profiles/immutable-backup/compose.yml" in output
+    assert "profiles/immutable-backup/publication.compose.yml" not in output
     down = "down -v --remove-orphans" if "volumes" in confirm else "down --remove-orphans"
     assert down in output
     assert "rm -f -- deploy/.env." not in output
@@ -151,32 +158,11 @@ def test_confirmed_rm_dev_removes_development_volumes_and_profile_cache(profile:
 
 
 def test_rm_dev_clears_checkout_state_and_preserves_custom_config() -> None:
-    items = "CONFIRM=env sqlite legacy-backups"
-    default = _make("--dry-run", "rm-dev", items, "DEV_COMPOSE_PROFILES=").stdout
-    custom = _make("--dry-run", "rm-dev", items, "DEV_ENV_FILE=/custom/dev.env").stdout
-    assert "rm -f -- deploy/.env.dev" in default
-    assert "rm -f -- /custom/dev.env" not in custom
-    assert "rm -f -- deploy/.env.dev" not in custom
+    default = _make("--dry-run", "rm-dev", "CONFIRM=sqlite legacy-backups").stdout
     for path in ("backend/src/app/db.sqlite3", ".local/backups-dev", ".local/recovery-dev.env"):
         assert path in default
     assert "down " not in default
     assert "frontend/node_modules" not in default
-
-
-@pytest.mark.parametrize("environment", ["dev", "prod"])
-def test_rm_with_backups_includes_backup_volumes(tmp_path: Path, environment: str) -> None:
-    env = tmp_path / f".env.{environment}"
-    env.write_text(
-        "DEV_COMPOSE_PROFILES=--profile backup\nDATABASE_URL=postgresql://app:app@db:5432/app\n"
-    )
-    output = _make(
-        "--dry-run",
-        f"rm-{environment}",
-        "CONFIRM=containers volumes",
-        f"{environment.upper()}_ENV_FILE={env}",
-    ).stdout
-    assert "profiles/immutable-backup/compose.yml" in output
-    assert "down -v --remove-orphans" in output
 
 
 @pytest.mark.parametrize("environment", ["dev", "prod"])

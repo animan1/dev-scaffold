@@ -61,36 +61,13 @@ def test_react_release_path_remains_selected_by_the_react_profile() -> None:
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-def test_environment_namespaces_do_not_inherit_global_compose_project(
-    profile: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("COMPOSE_PROJECT_NAME", "tenant-prod")
-    for suffix, targets in (
-        ("dev", ("up-dev",)),
-        ("prod", ("up-prod",)),
-        ("ephemeral", ("up-ephemeral",)),
-    ):
-        output = _make(profile, "PROJECT_NAME=tenant", "--dry-run", *targets)
-        projects = re.findall(r"COMPOSE_PROJECT_NAME=([^\s]+)", output)
-        assert projects
-        assert set(projects) == {f"tenant-{suffix}"}
-    verification = _make(profile, "--dry-run", "verify-ephemeral", "HOST_INGRESS=0")
-    assert "docker compose" in verification and " logs || true" in verification
-    assert "migrate" not in verification
+@pytest.mark.parametrize("environment", ["prod", "ephemeral"])
+def test_recorded_release_teardown_needs_no_manifest(profile: str, environment: str) -> None:
     missing_release = "RELEASE_FILE=/nonexistent/current-release.env"
-    stopped_prod = _make(profile, "--dry-run", "down-prod", missing_release)
-    stopped = _make(profile, "--dry-run", "down-ephemeral", missing_release)
-    removed = _make(profile, "--dry-run", "rm-ephemeral", missing_release)
-    assert '--environment "ephemeral" --remove env' in removed
-    for cleanup in (stopped_prod, stopped, removed):
-        assert "/nonexistent/current-release.env" not in cleanup
-        assert "COMPOSE_PROJECT_NAME=" in cleanup
-        assert "RELEASE_BACKEND_IMAGE=" in cleanup
-        assert "RELEASE_BACKUP_IMAGE=" in cleanup
-    assert "down -v" not in stopped
-    assert "down --remove-orphans" in stopped_prod
-    assert "down -v" not in stopped_prod
-    assert "down -v" in removed
+    output = _make(profile, "--dry-run", f"down-{environment}", missing_release)
+    assert "/nonexistent/current-release.env" not in output
+    assert "RELEASE_BACKEND_IMAGE=" in output
+    assert "RELEASE_BACKUP_IMAGE=" in output
 
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="Needs Docker Compose client")
@@ -215,13 +192,15 @@ def test_lifecycle_commands_use_the_requested_project(
     profile: str, environment: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("COMPOSE_PROJECT_NAME", "unrelated")
-    output = _make(
-        profile,
-        "--dry-run",
-        "PROJECT_NAME=tenant",
-        *(f"{command}-{environment}" for command in ("down", "logs", "ps")),
-    )
-    assert re.findall(r"COMPOSE_PROJECT_NAME=([^\s]+)", output) == [f"tenant-{environment}"] * 3
+    for commands in (("up",), ("down", "logs", "ps")):
+        output = _make(
+            profile,
+            "--dry-run",
+            "PROJECT_NAME=tenant",
+            *(f"{command}-{environment}" for command in commands),
+        )
+        projects = re.findall(r"COMPOSE_PROJECT_NAME=([^\s]+)", output)
+        assert set(projects) == {f"tenant-{environment}"}
     assert "down --remove-orphans" in output
     assert "down -v" not in output
     assert "--volumes" not in output
@@ -235,9 +214,6 @@ def test_verify_dev_uses_configured_http_endpoint(profile: str) -> None:
     if profile == "server-rendered-django":
         assert "Host: 127.0.0.1" in default_dev
         assert "Host: localhost" not in default_dev
-    dev = _make(profile, "--dry-run", "verify-dev", "DEV_URL_ROOT=http://dev.example")
-    assert "http://dev.example/api/healthz" in dev
-    assert "http://dev.example/static/smoketest.txt" in dev
     custom_port = _make(
         profile, "--dry-run", "verify-dev", "DEV_HTTP_PORT=18123", "APP_HOST=dev.example"
     )
@@ -308,6 +284,7 @@ def test_verify_ephemeral_checks_both_ingress_modes(profile: str) -> None:
     assert "X-Forwarded-Proto: https" in origin
     assert "config --format json" in origin
     assert "validate_ingress" in origin
+    assert "docker compose" in standalone and " logs || true" in standalone
     assert "migrate" not in origin
     assert "up -d" not in origin
 

@@ -116,8 +116,6 @@ def rollback(options):
             *release,
             snapshot_arg,
             "CONFIRM=restore-prod",
-            "BACKUP_BUILD=true",
-            "RELEASE_START_FLAGS=--pull never",
         )
         write_json_atomic(marker, {**restore, "outcome": "restored"})
     run(options.make, "up-prod", *release)

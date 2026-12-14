@@ -334,8 +334,8 @@ COMPOSE ?= $(COMPOSE_DEV)
 URL_ROOT ?= $(DEV_URL_ROOT)
 CURL_CMD = curl $(CURL_FLAGS) -fsS
 ENV ?= dev
-down-dev logs-dev ps-dev wait-dev: COMPOSE = $(COMPOSE_DEV)
-down-prod: COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
+down-dev rm-dev logs-dev ps-dev wait-dev: COMPOSE = $(COMPOSE_DEV)
+down-prod rm-prod: COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
 logs-prod ps-prod wait-prod verify-prod: COMPOSE = $(COMPOSE_PROD)
 wait-prod verify-prod: URL_ROOT = $(PROD_HTTPS_URL)
 wait-prod verify-prod: CURL_CMD = curl $(PROD_HTTPS_CURL_FLAGS) -fsS
@@ -404,24 +404,18 @@ ps-ephemeral: ## List ephemeral containers
 down-prod: ## Stop production services while preserving volumes
 
 .PHONY: rm-dev rm-prod rm-ephemeral check-project
-RM_DEV_ITEMS := containers volumes env sqlite legacy-backups caches
-RM_PROD_DEFAULT_ITEMS := containers release-records env
-RM_PROD_ITEMS := $(RM_PROD_DEFAULT_ITEMS) volumes
-RM_PROD_HELP := https://github.com/animan1/dev-scaffold/blob/main/docs/makefile-workflows.md\#production-cleanup
 rm-dev: CHECKED_ENV = DEV
-rm-dev: COMPOSE = $(COMPOSE_DEV)
-rm-dev: RM_ITEMS = $(RM_DEV_ITEMS)
-rm-dev: RM_DEFAULT_ITEMS = $(RM_DEV_ITEMS)
+rm-dev: RM_DEFAULT_ITEMS = containers volumes env sqlite legacy-backups caches
 rm-dev: ## Remove selected development resources listed in CONFIRM
 
 RM_STATE_COMMAND = python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --environment "$(@:rm-%=%)"
 RM_DOWN = $(COMPOSE) --profile '*' down $(if $(filter volumes,$(CONFIRM)),-v )--remove-orphans
 RM_DEFAULT_ENV = deploy/.env.$(@:rm-%=%)
 rm-prod: CHECKED_ENV = PROD
-rm-prod: COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
-rm-prod: RM_ITEMS = $(RM_PROD_ITEMS)
-rm-prod: RM_DEFAULT_ITEMS = $(RM_PROD_DEFAULT_ITEMS)
-rm-prod: RM_HELP = $(RM_PROD_HELP)
+RM_ITEMS = $(RM_DEFAULT_ITEMS)
+rm-prod: RM_DEFAULT_ITEMS = containers release-records env
+rm-prod: RM_ITEMS = $(RM_DEFAULT_ITEMS) volumes
+rm-prod: RM_HELP = https://github.com/animan1/dev-scaffold/blob/main/docs/makefile-workflows.md\#production-cleanup
 rm-prod: RM_STATE_WRAPPER = $(RM_STATE_COMMAND) $(if $(filter release-records,$(CONFIRM)),,--keep-release-records) --remove env
 rm-prod: ## Remove selected production resources listed in CONFIRM
 

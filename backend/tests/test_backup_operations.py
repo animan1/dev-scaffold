@@ -25,9 +25,11 @@ def _operation(start: str, end: str) -> str:
     return _script().split(start, 1)[1].split(end, 1)[0]
 
 
-def _make(*arguments: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+def _make(
+    *arguments: str, check: bool = True, dry_run: bool = True
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["make", "--no-print-directory", "--dry-run", *arguments],
+        ["make", "--no-print-directory", *(["--dry-run"] if dry_run else []), *arguments],
         cwd=_repository_root(),
         check=check,
         capture_output=True,
@@ -578,17 +580,13 @@ def test_restore_stops_configured_writers_before_destructive_container(environme
 @pytest.mark.parametrize("environment", ["dev", "prod"])
 def test_restore_rejects_other_environment_confirmation(environment: str) -> None:
     other = "dev" if environment == "prod" else "prod"
-    result = subprocess.run(
-        [
-            "make",
-            "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
-            "DEV_COMPOSE_PROFILES=--profile backup",
-            f"restore-{environment}",
-            f"CONFIRM=restore-{other}",
-        ],
-        cwd=_repository_root(),
-        capture_output=True,
-        text=True,
+    result = _make(
+        f"restore-{environment}",
+        f"CONFIRM=restore-{other}",
+        "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
+        "DEV_COMPOSE_PROFILES=--profile backup",
+        check=False,
+        dry_run=False,
     )
     assert result.returncode != 0
     assert "Refusing to replace the configured database" in result.stdout
