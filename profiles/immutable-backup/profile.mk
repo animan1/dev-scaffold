@@ -24,9 +24,9 @@ BACKUP_SNAPSHOT ?= latest
 BACKUP_RESTORE_CONFIRM_VALUE := restore-production-database
 
 COMPOSE_FILES_PROD += $(BACKUP_RELEASE_FILES)
+COMPOSE_FILES_EPHEMERAL += $(BACKUP_RELEASE_FILES)
 BACKUP_ENABLED_PROD := 1
 ifeq ($(SCAFFOLD_PROFILE),react-vite)
-COMPOSE_FILES_EPHEMERAL += $(BACKUP_RELEASE_FILES)
 BACKUP_COMPOSE_CONTRACT_FILES = deploy/docker-compose.prod.yml $(BACKUP_RELEASE_FILES)
 BACKUP_COMPOSE_CONTRACT_PROJECT_DIRECTORY =
 BACKUP_WRITER_SERVICES ?= backend monitor backup
@@ -160,21 +160,23 @@ backup-image-versions: build-backup-image ## Print the exact tools installed in 
 		'pg_dump --version; restic version; rclone version'
 
 backup-targets = $(addsuffix -$(1),backup-test inspect-backup snapshots restore)
-backup-database-ready-prod backup-storage-ready-prod backup-prod $(call backup-targets,prod): BACKUP_COMPOSE = $(call compose,PROD,release)
-backup-database-ready-dev backup-storage-ready-dev backup-dev $(call backup-targets,dev): BACKUP_COMPOSE = $(call compose,DEV)
+backup-database-ready-prod backup-storage-ready-prod backup-prod $(call backup-targets,prod): SELECTED_ENV = PROD
+backup-database-ready-prod backup-storage-ready-prod backup-prod $(call backup-targets,prod): COMPOSE_MODE = release
+backup-database-ready-dev backup-storage-ready-dev backup-dev up-dev .build-backup-image-dev $(call backup-targets,dev): SELECTED_ENV = DEV
+BACKUP_COMPOSE = $(call compose,$(SELECTED_ENV),$(COMPOSE_MODE))
 
 ifneq ($(filter backup,$(COMPOSE_PROFILES_DEV)),)
 BACKUP_ENABLED_DEV := 1
 COMPOSE_FILES_DEV += $(BACKUP_PUBLICATION_FILES) profiles/immutable-backup/development.compose.yml
 setup: .build-backup-image-dev
-up-dev $(call backup-targets,dev): BACKUP_IMAGE_CHECK = docker image inspect local/$(COMPOSE_PROJECT_DEV)-backup:dev >/dev/null 2>&1 || \
+up-dev $(call backup-targets,dev): BACKUP_IMAGE_CHECK = docker image inspect local/$(COMPOSE_PROJECT_$(SELECTED_ENV))-backup:dev >/dev/null 2>&1 || \
 	{ echo 'Development backup image missing. Run make setup before make up-dev.' >&2; exit 1; }; \
 		python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --dev --env-file "$(ENV_FILE_DEV)"
 endif
 rm-dev: COMPOSE_FILES_DEV := $(filter-out profiles/immutable-backup/publication.compose.yml,$(COMPOSE_FILES_DEV))
 rm-prod: COMPOSE_FILES_PROD := $(filter-out profiles/immutable-backup/publication.compose.yml,$(COMPOSE_FILES_PROD))
 .PHONY: .build-backup-image-dev
-.build-backup-image-dev: RELEASE_BACKUP_IMAGE = local/$(COMPOSE_PROJECT_DEV)-backup:dev
+.build-backup-image-dev: RELEASE_BACKUP_IMAGE = local/$(COMPOSE_PROJECT_$(SELECTED_ENV))-backup:dev
 .build-backup-image-dev: build-backup-image
 backup-dev: BACKUP_RELEASE_TAGS = -e BACKUP_RELEASE_REVISION="$(shell git rev-parse HEAD)" -e BACKUP_BACKEND_IMAGE="$$image"
 backup-dev: ## Back up the running development database
@@ -202,7 +204,7 @@ backup-dev backup-prod: backup-%: prepare-%
 		$(BACKUP_COMPOSE) $(BACKUP_RUN) once
 
 .PHONY: $(call backup-targets,dev) $(call backup-targets,prod)
-$(call backup-targets,prod): BACKUP_IMAGE_CHECK = set -o pipefail; $(call RELEASE_RUNTIME_IMAGES,$(call compose,PROD,release)) --only-service backup >/dev/null
+$(call backup-targets,prod): BACKUP_IMAGE_CHECK = set -o pipefail; $(call RELEASE_RUNTIME_IMAGES,$(BACKUP_COMPOSE)) --only-service backup >/dev/null
 $(call backup-targets,dev): .check-dev-backups
 $(call backup-targets,dev) $(call backup-targets,prod): RELEASE_START_FLAGS = --pull never
 

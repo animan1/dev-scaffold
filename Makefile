@@ -24,8 +24,6 @@ ENV_FILE_EPHEMERAL ?= $(CURDIR)/.tmp/ephemeral.env
 DATABASE_URL_DEV := $(DATABASE_URL)
 -include $(ENV_FILE_PROD)
 DEPLOYMENT_STATE_DIR ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/dev-scaffold
-COMPOSE_MONITOR = MONITOR_SECRETS_DIR="$(abspath deploy/secrets)" $(call compose,PROD,release) \
-	-f $(if $(MONITORING_COMPOSE_FILE),$(MONITORING_COMPOSE_FILE),deploy/docker-compose.external-monitoring.yml) --profile monitoring
 RELEASE_PULL ?= $(COMPOSE) pull $(APPLICATION_SERVICE) $(RELEASE_WEB_SERVICE)$(if $(BACKUP_BUILD_COMMAND), backup)
 RUN_RELEASE = $(COMPOSE) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) $(APPLICATION_SERVICE)
 MIGRATE_RELEASE = $(RUN_RELEASE) python -m app.manage migrate
@@ -79,9 +77,9 @@ compose = $(if $(filter config,$(2)),$(RELEASE_CONFIG_IMAGES) )COMPOSE_PROJECT_N
 	$(if $(CERTS_PATH_$(1)),INGRESS_CERTS_PATH="$(CERTS_PATH_$(1))") \
 	$(if $(ENV_FILE_$(1)),PROD_ENV_FILE=$(abspath $(ENV_FILE_$(1)))) \
 	docker compose --project-directory $(COMPOSE_PROJECT_DIR) $(addprefix -f ,$(COMPOSE_FILES_$(1)))$(if $(COMPOSE_PROFILES_$(1)), $(addprefix --profile ,$(COMPOSE_PROFILES_$(1))))$(if $(or $(ENV_FILE_REQUIRED_$(1)),$(wildcard $(ENV_FILE_$(1)))), --env-file "$(ENV_FILE_$(1))")$(if $(filter release,$(2)), --env-file $(RELEASE_FILE))
-RUN_BACKEND_MAKE = $(call compose,DEV) run --rm --workdir /workspace/backend --env REPO_DIR=/workspace $(1) \
+RUN_BACKEND_MAKE = $(call compose,$(1)) run --rm --workdir /workspace/backend --env REPO_DIR=/workspace $(2) \
 	$(APPLICATION_SERVICE) make --no-print-directory -f /workspace/Makefile SCAFFOLD_PROFILE=$(SCAFFOLD_PROFILE)
-DJANGO_MANAGE = $(call compose,DEV) run --rm$(if $(1), $(1)) --workdir $(CONTAINER_PYTHON_PROJECT_DIR) \
+DJANGO_MANAGE = $(call compose,$(1)) run --rm$(if $(2), $(2)) --workdir $(CONTAINER_PYTHON_PROJECT_DIR) \
 	$(APPLICATION_SERVICE) $(UV_RUN) python -m app.manage
 
 include $(SCAFFOLD_ROOT)profiles/$(SCAFFOLD_PROFILE)/profile.mk
@@ -93,7 +91,7 @@ setup-backend:
 	$(call compose,DEV) build $(APPLICATION_SERVICE)
 
 .PHONY: build
-RELEASE_RUNTIME_FILES = $(sort $(COMPOSE_FILES_PROD) $(COMPOSE_FILES_EPHEMERAL) $(STANDALONE_COMPOSE_FILE))
+runtime-files = $(sort $(foreach environment,$(1),$(COMPOSE_FILES_$(environment))) $(STANDALONE_COMPOSE_FILE))
 build: ## Build and record production images and prepare pinned runtime dependencies
 	@set -e -o pipefail; \
 		head="$$(git rev-parse --verify HEAD)"; \
@@ -110,7 +108,7 @@ build: ## Build and record production images and prepare pinned runtime dependen
 			--label org.opencontainers.image.revision="$$head" "$$context"; \
 		$(if $(BACKUP_BUILD_COMMAND),$(call BACKUP_BUILD_COMMAND,"$$context",$$head);) \
 		python3 scripts/pull_runtime_images.py "$$context" \
-			$(if $(RELEASE_PLATFORM),--platform "$(RELEASE_PLATFORM)") $(RELEASE_RUNTIME_FILES); \
+			$(if $(RELEASE_PLATFORM),--platform "$(RELEASE_PLATFORM)") $(call runtime-files,PROD EPHEMERAL); \
 		python3 scripts/record_local_release.py --revision "$$head" \
 			--profile $(SCAFFOLD_PROFILE) --prefix $(RELEASE_IMAGE_PREFIX) \
 			--backend $(RELEASE_BACKEND_TAG) --web $(RELEASE_WEB_TAG) \
@@ -123,7 +121,7 @@ build: ## Build and record production images and prepare pinned runtime dependen
 download: ## Obtain the recorded release for the exact revision without changing the checkout
 	@python3 "$(SCAFFOLD_ROOT)scripts/download_release.py" "$(RELEASE_REVISION)" "$(SCAFFOLD_PROFILE)" \
 		"$(RELEASE_FILE)" --state "$(DEPLOYMENT_STATE_DIR)" --project "$(PROJECT_NAME)" \
-		--compose-project "$(COMPOSE_PROJECT_PROD)" $(if $(BACKUP_BUILD_COMMAND),--backup) $(RELEASE_RUNTIME_FILES)
+		--compose-project "$(COMPOSE_PROJECT_PROD)" $(if $(BACKUP_BUILD_COMMAND),--backup) $(call runtime-files,PROD EPHEMERAL)
 
 download-latest: ## Check out the newest successful main release and download its recorded images
 	@python3 "$(SCAFFOLD_ROOT)scripts/download_release.py" --latest "$(MAKE_COMMAND)"
@@ -230,7 +228,7 @@ shell-prod: ## Shell into the production application container
 	$(call compose,PROD,release) exec $(APPLICATION_SERVICE) bash
 
 migrate-prod: prepare-prod ## Apply migrations with a backup when configured
-	@$(call RUN_RECORDED_RELEASE,.migrate-release,--migration-only)
+	@$(call RUN_RECORDED_RELEASE,PROD,.migrate-release,--migration-only)
 
 .PHONY: .migrate-release
 .migrate-release: COMPOSE =
@@ -242,7 +240,9 @@ monitor-check-prod: ## Run operational checks once and report their state
 	$(call compose,PROD,release) run --rm $(APPLICATION_SERVICE) python -m app.manage monitor_operational_integrity
 
 monitor-check-external-prod: ## Run checks once through the external monitoring profile
-	$(COMPOSE_MONITOR) run --rm monitor python -m app.manage monitor_operational_integrity
+	MONITOR_SECRETS_DIR="$(abspath deploy/secrets)" $(call compose,PROD,release) \
+		-f $(if $(MONITORING_COMPOSE_FILE),$(MONITORING_COMPOSE_FILE),deploy/docker-compose.external-monitoring.yml) --profile monitoring \
+		run --rm monitor python -m app.manage monitor_operational_integrity
 
 logs-prod-monitor: ## Follow the unattended production monitor
 	$(call compose,PROD,release) --profile monitoring logs -f monitor
@@ -252,7 +252,7 @@ logs-prod-monitor: ## Follow the unattended production monitor
 SOURCE_CHECK_ARGS := --no-deps --env DATABASE_URL=
 coverage: coverage-backend ## Run tests and enforce coverage in Docker
 coverage-backend:
-	$(call RUN_BACKEND_MAKE,$(SOURCE_CHECK_ARGS)) \
+	$(call RUN_BACKEND_MAKE,DEV,$(SOURCE_CHECK_ARGS)) \
 		DIFF_BASE="$(DIFF_BASE)" coverage-in-container
 
 coverage-in-container:
@@ -276,7 +276,7 @@ django-check: ## Run Django's production deployment checks
 .PHONY: lint lint-backend lint-backend-in-container
 lint: lint-backend ## Run lint checks in Docker
 lint-backend:
-	$(call RUN_BACKEND_MAKE,--no-deps) lint-backend-in-container
+	$(call RUN_BACKEND_MAKE,DEV,--no-deps) lint-backend-in-container
 
 lint-backend-in-container:
 	$(UV_RUN) python /workspace/backend/scripts/check_no_any.py
@@ -285,7 +285,7 @@ lint-backend-in-container:
 .PHONY: typecheck typecheck-backend typecheck-backend-in-container
 typecheck: typecheck-backend ## Run type checks in Docker
 typecheck-backend:
-	$(call RUN_BACKEND_MAKE,--no-deps) typecheck-backend-in-container
+	$(call RUN_BACKEND_MAKE,DEV,--no-deps) typecheck-backend-in-container
 
 typecheck-backend-in-container:
 	$(UV_RUN) mypy --config-file /workspace/backend/pyproject.toml .
@@ -293,21 +293,21 @@ typecheck-backend-in-container:
 .PHONY: test test-in-container test-backend test-backend-in-container
 test: test-backend ## Run tests in Docker
 test-backend:
-	$(call RUN_BACKEND_MAKE,--env PYTEST_ADDOPTS) test-backend-in-container
+	$(call RUN_BACKEND_MAKE,DEV,--env PYTEST_ADDOPTS) test-backend-in-container
 
 test-in-container: test-backend-in-container
 test-backend-in-container:
 	cd "$(SCAFFOLD_ROOT)backend" && $(UV_RUN) pytest -q -c "$(SCAFFOLD_ROOT)$(PYTHON_PROJECT_DIR)/pyproject.toml"
 
 .PHONY: format format-check format-check-backend
-RUFF = $(call compose,DEV) run --rm --no-deps --workdir /workspace/backend $(APPLICATION_SERVICE) $(UV_RUN) ruff
+RUFF = $(call compose,$(1)) run --rm --no-deps --workdir /workspace/backend $(APPLICATION_SERVICE) $(UV_RUN) ruff
 format: ## Apply Python lint fixes and formatting in Docker
-	$(RUFF) check --config /workspace/backend/pyproject.toml --fix .
-	$(RUFF) format --config /workspace/backend/pyproject.toml .
+	$(call RUFF,DEV) check --config /workspace/backend/pyproject.toml --fix .
+	$(call RUFF,DEV) format --config /workspace/backend/pyproject.toml .
 
 format-check: format-check-backend ## Check formatting in Docker without source fixes
 format-check-backend:
-	$(RUFF) format --config /workspace/backend/pyproject.toml --check .
+	$(call RUFF,DEV) format --config /workspace/backend/pyproject.toml --check .
 
 .PHONY: help help-verbose
 help: ## List available commands
@@ -322,24 +322,23 @@ deps-lock: ## Refresh the selected package locks and image digest pins
 	python3 scripts/lock_dependencies.py --python-project $(PYTHON_PROJECT_DIR) \
 		$(if $(FRONTEND_DIR),--frontend $(FRONTEND_DIR)) Makefile $(DEPENDENCY_IMAGE_FILES)
 
-COMPOSE ?= $(call compose,DEV)
-URL_ROOT ?= $(URL_ROOT_DEV)
+COMPOSE = $(call compose,$(SELECTED_ENV),$(COMPOSE_MODE))
+URL_ROOT ?= $(URL_ROOT_$(SELECTED_ENV))
 smoke-curl = curl -fsS $(if $(HTTPS_ONLY_$(1)),--proto '=https' --proto-redir '=https' -L) \
 	$(if $(HTTPS_CA_$(1)),--cacert '$(HTTPS_CA_$(1))') \
 	$(if $(SMOKE_HOST_$(1)),-H 'Host: $(SMOKE_HOST_$(1))') \
 	$(if $(FORWARDED_PROTO_$(1)),-H 'X-Forwarded-Proto: $(FORWARDED_PROTO_$(1))') $(2)
 HTTPS_ONLY_PROD := 1
-CURL_CMD = $(call smoke-curl,DEV,$(CURL_FLAGS))
+CURL_CMD = $(call smoke-curl,$(SELECTED_ENV),$(SMOKE_FLAGS))
 ENV ?= dev
-down-dev rm-dev logs-dev ps-dev wait-dev: COMPOSE = $(call compose,DEV)
-down-prod rm-prod: COMPOSE = $(call compose,PROD,config)
-logs-prod ps-prod wait-prod verify-prod: COMPOSE = $(call compose,PROD,release)
-wait-prod verify-prod: URL_ROOT = $(URL_ROOT_PROD)
-wait-prod verify-prod: CURL_CMD = $(call smoke-curl,PROD)
-down-ephemeral: COMPOSE = $(call compose,EPHEMERAL,config)
-logs-ephemeral ps-ephemeral: COMPOSE = $(call compose,EPHEMERAL,release)
+down logs ps wait down-dev rm-dev logs-dev ps-dev wait-dev verify-dev .dev-compose-config: SELECTED_ENV = DEV
+wait wait-dev verify-dev: SMOKE_FLAGS = $(CURL_FLAGS)
+down-prod rm-prod logs-prod ps-prod wait-prod verify-prod .prod-compose-config: SELECTED_ENV = PROD
+down-ephemeral rm-ephemeral logs-ephemeral ps-ephemeral verify-ephemeral integration-test-ephemeral: SELECTED_ENV = EPHEMERAL
+down-prod rm-prod down-ephemeral rm-ephemeral .prod-compose-config: COMPOSE_MODE = config
+logs-prod ps-prod wait-prod verify-prod logs-ephemeral ps-ephemeral verify-ephemeral integration-test-ephemeral: COMPOSE_MODE = release
 
-.PHONY: down logs ps wait restart restart-dev restart-prod ps-prod ps-ephemeral wait-dev wait-prod
+.PHONY: down logs ps wait .wait restart restart-dev restart-prod ps-prod ps-ephemeral wait-dev wait-prod
 down down-dev down-prod down-ephemeral:
 	$(COMPOSE) down --remove-orphans
 
@@ -349,7 +348,8 @@ logs logs-dev logs-prod logs-ephemeral:
 ps ps-dev ps-prod ps-ephemeral:
 	$(COMPOSE) ps
 
-wait:
+wait wait-dev wait-prod: .wait
+.wait:
 	@echo "Waiting for backend on $(URL_ROOT)/api/healthz ..."
 	@for i in $$(seq 1 60); do \
 		if $(CURL_CMD) "$(URL_ROOT)/api/healthz" >/dev/null; then \
@@ -361,13 +361,13 @@ wait:
 	$(COMPOSE) logs || true; \
 	exit 1
 
-wait-dev: wait ## Wait for development health
-wait-prod: wait ## Wait for production health
+wait-dev: ## Wait for development health
+wait-prod: ## Wait for production health
 
 .PHONY: .verify-http verify-dev verify-prod
 verify-dev: .verify-http ## Check development health, static delivery, and homepage
 verify-prod: .verify-http ## Check production health, static delivery, and homepage over HTTPS
-.verify-http: wait
+.verify-http: .wait
 	$(CURL_CMD) "$(URL_ROOT)/api/healthz" >/dev/null
 	$(CURL_CMD) "$(URL_ROOT)/static/smoketest.txt" >/dev/null
 	$(CURL_CMD) "$(URL_ROOT)/" | grep -qi '$(SMOKE_HOME_PATTERN)'
@@ -428,7 +428,6 @@ rm-dev rm-prod:
 	@$(if $(and $(filter env,$(CONFIRM)),$(filter $(abspath $(RM_DEFAULT_ENV)),$(abspath $(ENV_FILE_$(CHECKED_ENV))))),rm -f -- $(RM_DEFAULT_ENV))
 
 rm-ephemeral: CHECKED_ENV = EPHEMERAL
-rm-ephemeral: COMPOSE = $(call compose,EPHEMERAL,config)
 rm-ephemeral: ## Remove ephemeral services and disposable test volumes
 
 CHECKED_PROJECT = $(COMPOSE_PROJECT_$(CHECKED_ENV))
@@ -452,14 +451,11 @@ $(DISPOSABLE_TARGETS): CHECKED_ENV = EPHEMERAL
 $(DISPOSABLE_TARGETS): check-project
 CERTS_PATH_EPHEMERAL := $(dir $(abspath $(ENV_FILE_EPHEMERAL)))certs
 SMOKE_HOST_EPHEMERAL = $(HOST_INGRESS_HOST)
-RECORD_RUNTIME_CHECK = containers="$$( $(call compose,EPHEMERAL,release) ps -q $(APPLICATION_SERVICE) $(RELEASE_WEB_SERVICE) )" && \
+RECORD_RUNTIME_CHECK = containers="$$( $(COMPOSE) ps -q $(APPLICATION_SERVICE) $(RELEASE_WEB_SERVICE) )" && \
 	python3 "$(SCAFFOLD_ROOT)scripts/record_runtime_check.py" "$(RELEASE_FILE)" "$(SCAFFOLD_PROFILE)" \
-		"$(COMPOSE_PROJECT_EPHEMERAL)" "$(HOST_INGRESS)" "$(APPLICATION_SERVICE)" "$(RELEASE_WEB_SERVICE)" "$(1)" "$$containers"
+		"$(COMPOSE_PROJECT_$(SELECTED_ENV))" "$(HOST_INGRESS)" "$(APPLICATION_SERVICE)" "$(RELEASE_WEB_SERVICE)" "$(1)" "$$containers"
 
 .PHONY: verify-ephemeral
-verify-ephemeral integration-test-ephemeral: COMPOSE = $(call compose,EPHEMERAL,release)
-verify-ephemeral integration-test-ephemeral: URL_ROOT = $(URL_ROOT_EPHEMERAL)
-verify-ephemeral integration-test-ephemeral: CURL_CMD = $(call smoke-curl,EPHEMERAL)
 verify-ephemeral: .verify-http ## Verify the running ephemeral release in its selected ingress mode
 
 ifeq ($(HOST_INGRESS),1)
@@ -512,7 +508,7 @@ verify-monitoring-config: prepare-ephemeral ## Validate the optional monitoring 
 	$(call compose,EPHEMERAL,release) $(if $(MONITORING_COMPOSE_FILE),-f $(MONITORING_COMPOSE_FILE)) --profile monitoring config --quiet
 
 .PHONY: integration-test-ephemeral
-integration-test-ephemeral: wait ## Check database writes and file delivery in the ephemeral release
+integration-test-ephemeral: .wait ## Check database writes and file delivery in the ephemeral release
 	$(call compose,EPHEMERAL,release) exec -T $(APPLICATION_SERVICE) python -m app.manage test_deployment
 	$(if $(MEDIA_SMOKE_EPHEMERAL),$(call compose,EPHEMERAL,release) exec -T $(APPLICATION_SERVICE) \
 		sh -c "printf 'MEDIA_OK\\n' > $(MEDIA_SMOKE_EPHEMERAL)")
@@ -582,13 +578,13 @@ recorded-history = set -e -o pipefail; runtime_images="$$( $(call RELEASE_RUNTIM
 	$(call history,$(1)) --manifest "$(RELEASE_FILE)" --runtime-images "$$runtime_images"
 PROMOTION_FLAGS = --promotion-services "$(APPLICATION_SERVICE)" "$(RELEASE_WEB_SERVICE)"
 # MAKE_COMMAND avoids marking the history wrapper recursive during --dry-run.
-RUN_RECORDED_RELEASE = $(call recorded-history,PROD) \
-		$(2) --deploy "$(MAKE_COMMAND)" $(1) \
-		'COMPOSE=$(call compose,PROD,release)' RELEASE_PULL=true
+RUN_RECORDED_RELEASE = $(call recorded-history,$(1)) \
+		$(3) --deploy "$(MAKE_COMMAND)" $(2) \
+		'COMPOSE=$(call compose,$(1),release)' RELEASE_PULL=true
 
 up-prod: ## Deploy the recorded production release using prepared inputs and local images
 	@$(CHECK_RELEASE_TLS)
-	@$(call RUN_RECORDED_RELEASE,deploy-release,$(PROMOTION_FLAGS))
+	@$(call RUN_RECORDED_RELEASE,PROD,deploy-release,$(PROMOTION_FLAGS))
 
 .PHONY: up-prod-db
 up-prod-db: ## Start only the prepared production database and wait for readiness
@@ -615,26 +611,24 @@ prepare-dev prepare-prod:
 		python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --env-file "$(PREPARE_ENV_FILE)" $(PREPARE_OPTIONS) --mode "$$mode"
 
 .PHONY: .dev-compose-config .prod-compose-config
-.dev-compose-config: COMPOSE = $(call compose,DEV)
-.prod-compose-config: COMPOSE = $(call compose,PROD,config)
 .dev-compose-config .prod-compose-config:
 	@$(COMPOSE) config --format json
 
 .PHONY: migrations migrations-check migrate superuser shell
 migrations: ## Create migrations for intentional model changes
-	$(DJANGO_MANAGE) makemigrations
+	$(call DJANGO_MANAGE,DEV) makemigrations
 
 migrations-check: ## Reject model changes without migrations
-	$(call DJANGO_MANAGE,$(SOURCE_CHECK_ARGS)) makemigrations --check --dry-run
+	$(call DJANGO_MANAGE,DEV,$(SOURCE_CHECK_ARGS)) makemigrations --check --dry-run
 
 migrate: ## Apply development database migrations
-	$(call history,DEV) --environment dev --migration-only --deploy env $(DJANGO_MANAGE) migrate
+	$(call history,DEV) --environment dev --migration-only --deploy env $(call DJANGO_MANAGE,DEV) migrate
 
 superuser: migrate ## Migrate, then create an interactive Django superuser (development only)
-	$(DJANGO_MANAGE) createsuperuser
+	$(call DJANGO_MANAGE,DEV) createsuperuser
 
 shell: ## Open the Django shell (development only)
-	$(DJANGO_MANAGE) shell
+	$(call DJANGO_MANAGE,DEV) shell
 
 ifneq ($(SCAFFOLD_BACKUP_PROFILE),none)
 include $(SCAFFOLD_ROOT)profiles/$(SCAFFOLD_BACKUP_PROFILE)/profile.mk

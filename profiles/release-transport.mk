@@ -3,7 +3,8 @@
 # RELEASE_PULL=true and supplying an immutable, no-pull COMPOSE command.
 .PHONY: release-bundle-config
 RELEASE_CONFIG_FILE ?=
-release-bundle-config: COMPOSE = $(call compose,PROD,release)
+release-bundle-config: SELECTED_ENV = PROD
+release-bundle-config: COMPOSE_MODE = release
 release-bundle-config: ## Resolve every runtime image, including optional services (stdout JSON)
 ifneq ($(RELEASE_CONFIG_FILE),)
 	@umask 077; mkdir -p $(dir $(RELEASE_CONFIG_FILE)); \
