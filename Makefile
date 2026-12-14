@@ -409,7 +409,6 @@ wait-prod: ## Wait for production health
 
 verify-dev: ## Check development health, static delivery, and homepage
 verify-prod: ## Check production health, static delivery, and homepage over HTTPS
-.SECONDEXPANSION:
 .verify-http-%: .wait-%
 	$(CURL_CMD) "$(URL_ROOT)/api/healthz" >/dev/null
 	$(CURL_CMD) "$(URL_ROOT)/static/smoketest.txt" >/dev/null
@@ -424,10 +423,8 @@ restart-%: .restart-% ;
 	$(MAKE) down-$*
 	$(MAKE) up-$*
 
-.PHONY: .check-release-tls
-.check-release-tls:
-	@$(CHECK_RELEASE_TLS)
-.check-restart-%: .force $$(RESTART_PREREQUISITES)
+.check-restart-%: .force
+	@$(RESTART_TLS_CHECK)
 	@$(RESTART_CHECK)
 
 up-dev: DEPLOY_COMMAND = env $(COMPOSE) up -d --build
@@ -505,7 +502,7 @@ verify-ephemeral: ## Verify the running ephemeral release in its selected ingres
 ifeq ($(HOST_INGRESS),1)
 URL_ROOT_EPHEMERAL = http://127.0.0.1:$(HTTP_PORT_EPHEMERAL)
 FORWARDED_PROTO_EPHEMERAL := https
-.verify-ingress-%: .verify-http-% .check-project-%
+.verify-ingress-%: .check-project-%
 	@set -o pipefail; $(COMPOSE) config --format json | \
 		python3 "$(SCAFFOLD_ROOT)scripts/validate_ingress.py" "$(APPLICATION_SERVICE)" "$(HOST_INGRESS_HOST)"
 	@location="$$(curl -fsS -D - -o /dev/null \
@@ -534,7 +531,7 @@ FORWARDED_PROTO_EPHEMERAL := https
 else
 URL_ROOT_EPHEMERAL = https://127.0.0.1:$(HTTPS_PORT_EPHEMERAL)
 HTTPS_CA_EPHEMERAL = $(CERTS_PATH_EPHEMERAL)/server.crt
-.verify-ingress-%: .verify-http-% .check-project-%
+.verify-ingress-%: .check-project-%
 	@curl -fsSI -H 'Host: $(HOST_INGRESS_HOST)' \
 		'http://127.0.0.1:$(HTTP_PORT_$(SELECTED_ENV))/' \
 		| grep -Eiq '^location: https://$(HOST_INGRESS_HOST):$(HTTPS_PORT_$(SELECTED_ENV))/'
@@ -630,7 +627,7 @@ RUN_DEPLOYMENT = $(if $(filter release,$(COMPOSE_MODE)),$(RECORDED_HISTORY),$(RE
 .check-restart-prod restart-prod up-prod migrate-prod: RECORDED_CONFIG_CHECK = $(RELEASE_CONFIG_CHECK)
 up-dev migrate-dev: HISTORY_ENV = dev
 up-ephemeral migrate-ephemeral: HISTORY_ENV = ephemeral
-.check-restart-prod restart-prod: RESTART_PREREQUISITES = .check-release-tls
+.check-restart-prod restart-prod: RESTART_TLS_CHECK = $(CHECK_RELEASE_TLS)
 .check-restart-prod restart-prod: RESTART_CHECK = $(RECORDED_HISTORY) $(PROMOTION_FLAGS)
 restart-ephemeral: RESTART_CHECK = set -o pipefail; $(RELEASE_RUNTIME_IMAGES) >/dev/null
 
@@ -646,8 +643,8 @@ up-prod up-ephemeral: DEPLOY_COMMAND = $(RECORDED_COMMAND)
 up-prod up-ephemeral: RELEASE_TARGET = deploy-release
 up-prod: HISTORY_FLAGS = $(PROMOTION_FLAGS)
 up-prod: ## Deploy the recorded production release using prepared inputs and local images
-.start-prod: START_PREREQUISITES = .check-release-tls
-.start-ephemeral: START_PREREQUISITES = prepare-ephemeral
+up-prod: START_CHECK = $(CHECK_RELEASE_TLS)
+up-ephemeral: START_PREPARE = prepare-ephemeral
 up-prod-db: ## Start only the prepared production database and wait for readiness
 up-dev-db: ## Start only the configured development PostgreSQL database
 up-ephemeral-db: ## Start only the prepared disposable database and wait for readiness
@@ -726,8 +723,12 @@ monitor-check-%: .monitor-check-% ;
 up-%: .start-% ;
 down-%: .down-% ;
 logs-%: .logs-% ;
-verify-%: .verify-http-% $$(VERIFY_EXTRA) ;
+verify-%: .verify-% ;
+.verify-%: .verify-http-%
+	$(if $(VERIFY_EXTRA),$(MAKE) $(VERIFY_EXTRA) SELECTED_ENV=$(SELECTED_ENV) COMPOSE_MODE=$(COMPOSE_MODE) RUNTIME_CHECK_KIND=$(RUNTIME_CHECK_KIND))
 
-.start-%: .force $$(START_PREREQUISITES)
+.start-%: .force
+	$(if $(START_PREPARE),$(MAKE) $(START_PREPARE))
+	@$(START_CHECK)
 	@$(BACKUP_IMAGE_CHECK)
 	@$(RUN_DEPLOYMENT)

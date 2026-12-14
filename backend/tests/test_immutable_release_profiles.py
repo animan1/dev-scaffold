@@ -493,7 +493,7 @@ def test_failed_migration_never_starts_a_persistent_application(
         'printf "%s %s\\n" "${COMPOSE_PROJECT_NAME:-build}" "$*" >> "$DOCKER_LOG"\n'
         'case "$*" in\n'
         + config_check
-        + '  *" config --format json") printf "%s\\n" "$COMPOSE_JSON" ;;\n'
+        + '  *" config --format json") test -f "$ENV_FILE" || exit 24; printf "%s\\n" "$COMPOSE_JSON" ;;\n'
         f"  image*) echo linux/arm64 {image} ;;\n"
         '  *"run --rm --no-deps app python -m app.manage migrate"*) exit 23 ;;\n'
         "esac\n"
