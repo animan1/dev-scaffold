@@ -196,7 +196,7 @@ def write_retained_archive(
 
 
 @pytest.mark.parametrize(
-    "source", ["cached", "retained", "archived", "published", "wrong-platform", "identity-mismatch"]
+    "source", ["cached", "retained", "archived", "published", "wrong-platform"]
 )
 def test_download_prepares_the_exact_revision(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
@@ -213,7 +213,7 @@ def test_download_prepares_the_exact_revision(
     image = "sha256:" + hashlib.sha256(config).hexdigest()
     descriptor = json.dumps({"config": {"digest": image}, "layers": []}).encode()
     digest = "sha256:" + hashlib.sha256(descriptor).hexdigest()
-    manifest = (dest if source in ("cached", "identity-mismatch") else artifact) / f"{commit}.env"
+    manifest = (dest if source == "cached" else artifact) / f"{commit}.env"
     manifest.write_text(
         f"SCAFFOLD_PROFILE=react-vite\nRELEASE_REVISION={commit}\nRELEASE_IMAGE_PREFIX={prefix}\n"
         f"RELEASE_BACKEND_IMAGE={prefix}-backend@{digest}\n"
@@ -265,7 +265,6 @@ def test_download_prepares_the_exact_revision(
         'case "$*" in\n'
         '  "repo view "*) echo owner/tenant ;;\n'
         '  "api "*"/workflows/"*) '
-        'if [ "$DOWNLOAD_TEST_SOURCE" = identity-mismatch ]; then echo \'{"workflow_runs":[]}\'; exit; fi; '
         f"""echo '{{"workflow_runs":[{{"id":1,"head_sha":"{commit}","head_branch":"main","event":"push","status":"completed","conclusion":"success"}}]}}' ;;\n"""
         '  "api "*"/artifacts"*) '
         f"""echo '{{"artifacts":[{{"name":"release-{commit}","expired":false}}]}}' ;;\n"""
@@ -296,13 +295,12 @@ def test_download_prepares_the_exact_revision(
     monkeypatch.setenv("GH_LOG", str(log))
     local = source in ("cached", "retained", "archived")
     monkeypatch.setenv("DOWNLOAD_TEST_SOURCE", "cached" if source == "retained" else source)
-    if source == "identity-mismatch":
+    if source == "cached":
         monkeypatch.setenv("RELEASE_IDENTITY", "0" * 64)
     docker_log = tmp_path / "docker.log"
     monkeypatch.setenv("DOCKER_LOG", str(docker_log))
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     selected = dest / f"{commit}.env"
-    previous_manifest = selected.read_bytes() if selected.exists() else None
     result = subprocess.run(
         [
             "make",
@@ -317,18 +315,7 @@ def test_download_prepares_the_exact_revision(
         capture_output=True,
         text=True,
     )
-    assert (result.returncode == 0) == (source not in ("wrong-platform", "identity-mismatch")), (
-        result.stderr
-    )
-    if source == "identity-mismatch":
-        assert (
-            "checkout release: release images differ from the selected backup's release identity"
-            in result.stderr
-        )
-        assert "published release: no successful main release" in result.stderr
-        assert selected.read_bytes() == previous_manifest
-        assert log.exists()
-        return
+    assert (result.returncode == 0) == (source != "wrong-platform"), result.stderr
     assert selected.is_file() == (source != "wrong-platform")
     assert log.exists() == (not local)
     if log.exists():

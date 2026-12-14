@@ -104,7 +104,6 @@ def select(output, snapshots):
     values = {
         "BACKUP_SNAPSHOT": snapshot,
         "RELEASE_REVISION": snapshot_metadata(selected, "release-revision:", 40),
-        "RELEASE_IDENTITY": snapshot_metadata(selected, "release-identity:", 64),
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:

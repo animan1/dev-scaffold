@@ -203,7 +203,7 @@ Development uses a Compose-managed working repository under its own project.
 the development working volume has been removed.
 Run `make snapshots-dev SELECT=newest ENV_FILE=.local/recovery.env` to
 write recovery inputs for the newest development snapshot. The snapshot must
-have recorded release revision and image identity tags.
+have a recorded release revision.
 From a checkout with the restore command, source the recovery file and restore
 the development database from that snapshot.
 
@@ -336,7 +336,7 @@ Keep traffic and writers on the old host fenced off before cutover.
 Point `BACKUP_PUBLICATION_PATH` at the recovered Restic repository and supply
 its original password. Keep the working repository in its Docker volume.
 
-Recover the newest backup using its recorded revision and image identity.
+Recover the newest backup using its recorded Git revision.
 Start from a clean checkout with the recovery target.
 
 ```sh
@@ -344,8 +344,9 @@ make recover-prod CONFIRM=recover-prod
 ```
 
 The command writes `.local/recovery.env`, checks out the recorded revision,
-downloads and checks its images, restores the database from publication
-storage, then starts and verifies prod. `make deploy-prod` runs the download,
+finds or downloads a verified release of that revision for the recovery host,
+restores the database from publication storage, then starts and verifies prod.
+`make deploy-prod` runs the download,
 image check, startup, and verification for the current checkout.
 
 Snapshot discovery requires neither the lost host nor its deployment history.

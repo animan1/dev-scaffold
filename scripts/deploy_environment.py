@@ -23,7 +23,6 @@ def recovery_inputs():
     )
     for field, length in (
         ("RELEASE_REVISION", 40),
-        ("RELEASE_IDENTITY", 64),
         ("BACKUP_SNAPSHOT", 64),
     ):
         require(
@@ -36,6 +35,7 @@ def recovery_inputs():
 def deploy(options):
     target = options.environment
     environment = os.environ.copy()
+    # Older snapshot revisions may still check this legacy exported field.
     environment.pop("RELEASE_IDENTITY", None)
 
     def make(*arguments):
@@ -51,7 +51,6 @@ def deploy(options):
         make(f"snapshots-{target}", "SELECT=newest", f"ENV_FILE={RECOVERY_FILE}")
         inputs = recovery_inputs()
         snapshot = inputs["BACKUP_SNAPSHOT"]
-        environment["RELEASE_IDENTITY"] = inputs["RELEASE_IDENTITY"]
         subprocess.run(
             ["git", "switch", "--detach", inputs["RELEASE_REVISION"]], check=True
         )

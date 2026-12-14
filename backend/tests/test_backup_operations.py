@@ -28,7 +28,7 @@ def test_disaster_recovery_selects_the_newest_snapshot(
     state.mkdir()
     output = state / "recovery.env"
     output.write_text("stale")
-    tags = ["release-revision:" + "a" * 40, "release-identity:" + "b" * 64]
+    tags = ["release-revision:" + "a" * 40]
     snapshots = [
         {"id": "c" * 64, "time": "2026-12-05T00:00:00+00:00", "tags": tags},
         {
@@ -119,7 +119,6 @@ def test_deploy_environment_runs_the_ordered_make_workflow(
     tmp_path: Path, environment: str, recover: bool
 ) -> None:
     revision = "a" * 40
-    identity = "b" * 64
     snapshot = "c" * 64
     git = tmp_path / "git"
     git.write_text(
@@ -132,11 +131,11 @@ def test_deploy_environment_runs_the_ordered_make_workflow(
         "#!/bin/sh\n"
         'echo "$1" >> calls\n'
         'case "$1" in snapshots-*) mkdir -p .local; '
-        f"printf '%s\\n' 'export RELEASE_REVISION={revision}' 'export RELEASE_IDENTITY={identity}' "
+        f"printf '%s\\n' 'export RELEASE_REVISION={revision}' "
         f"'export BACKUP_SNAPSHOT={snapshot}' > .local/recovery.env ;; "
         'restore-*) test "$3" = BACKUP_REPOSITORY=/publication && '
         f'test "$4" = BACKUP_SNAPSHOT={snapshot} ;; '
-        f'download) test "${{RELEASE_IDENTITY:-}}" = "{identity if recover else ""}" ;; esac\n'
+        'download) test -z "${RELEASE_IDENTITY:-}" ;; esac\n'
     )
     git.chmod(0o755)
     make.chmod(0o755)
@@ -159,7 +158,11 @@ def test_deploy_environment_runs_the_ordered_make_workflow(
         cwd=tmp_path,
         capture_output=True,
         text=True,
-        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"},
+        env={
+            **os.environ,
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "RELEASE_IDENTITY": "b" * 64,
+        },
     )
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "calls").read_text().splitlines() == expected
