@@ -323,9 +323,11 @@ def test_download_prepares_the_exact_revision(
 
 
 @pytest.mark.parametrize("compose_succeeds", [True, False])
-@pytest.mark.parametrize("environment", ["prod", "ephemeral"])
+@pytest.mark.parametrize(
+    ("environment", "keep_records"), [("prod", False), ("ephemeral", False), ("prod", True)]
+)
 def test_remove_environment_clears_only_owned_release_state(
-    tmp_path: Path, compose_succeeds: bool, environment: str
+    tmp_path: Path, compose_succeeds: bool, environment: str, keep_records: bool
 ) -> None:
     checkout = tmp_path / "checkout"
     checkout.mkdir()
@@ -359,6 +361,7 @@ def test_remove_environment_clears_only_owned_release_state(
             "tenant",
             "--environment",
             environment,
+            *(["--keep-release-records"] if keep_records else []),
             "--remove",
             "true" if compose_succeeds else "false",
         ],
@@ -367,10 +370,9 @@ def test_remove_environment_clears_only_owned_release_state(
         text=True,
     )
     assert (result.returncode == 0) == compose_succeeds, result.stderr
-    assert all(path.exists() != compose_succeeds for path in removed)
-    assert all(
-        path.exists() == (environment != "prod" or not compose_succeeds) for path in evidence
-    )
+    records_removed = compose_succeeds and not keep_records
+    assert all(path.exists() != records_removed for path in removed)
+    assert all(path.exists() == (environment != "prod" or not records_removed) for path in evidence)
     assert all(path.exists() for path in kept)
 
 
@@ -379,17 +381,28 @@ def test_rm_prod_requires_confirmation_and_uses_production_compose() -> None:
         ["make", "rm-prod", "CONFIRM="], cwd=ROOT, capture_output=True, text=True
     )
     assert rejected.returncode != 0
-    assert "make rm-prod CONFIRM=rm-prod" in rejected.stderr
+    assert 'make rm-prod CONFIRM="containers release-records env"' in rejected.stderr
+    assert "makefile-workflows.md#production-cleanup" in rejected.stderr
     output = dry_run(
         "react-vite",
         "rm-prod",
-        "CONFIRM=rm-prod",
+        "CONFIRM=containers release-records env",
         "PROJECT_NAME=tenant",
+        "PROD_ENV_FILE=deploy/.env.prod",
         "RELEASE_FILE=/nonexistent/release.env",
     )
     assert "COMPOSE_PROJECT_NAME=tenant-prod" in output
-    assert "down -v --remove-orphans" in output
+    assert "down --remove-orphans" in output
+    assert "down -v" not in output
+    assert "remove_publication.py" not in output
+    assert "rm -f -- deploy/.env.prod" in output
     assert "/nonexistent/release.env" not in output
+    custom = dry_run("react-vite", "rm-prod", "CONFIRM=env", "PROD_ENV_FILE=/custom/prod.env")
+    assert "rm -f" not in custom
+    explicit = dry_run("react-vite", "rm-prod", "CONFIRM=containers volumes published-backups")
+    assert "--keep-release-records --remove" in explicit
+    assert "down -v --remove-orphans" in explicit
+    assert 'scripts/remove_publication.py" prod' in explicit
 
 
 def test_build_prepares_each_missing_pinned_runtime_dependency_once(

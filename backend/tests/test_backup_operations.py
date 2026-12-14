@@ -316,17 +316,60 @@ def test_active_make_targets_dispatch_through_selected_backup_container() -> Non
         )
         backup = _make(*common, "backup-prod").stdout
         verification = _make(*common, "backup-test-prod").stdout
-        snapshots = _make(*common, "snapshots-prod").stdout
+        snapshots = _make(*common, "snapshots-prod", "STORE=working").stdout
 
         for output in (backup, verification, snapshots):
             assert primary_compose in output
             assert "profiles/immutable-backup/compose.yml" in output
-            assert "run --rm --no-deps backup" in output
+        assert "run --rm --no-deps backup" in backup
+        assert "run --rm --no-deps --pull never backup snapshots" in snapshots
+        assert "run --rm --no-deps --pull never backup verify" in verification
         assert "backup once" in backup
         assert "build-backup-image" not in backup
         assert "docker build" not in backup
         assert "backup verify" in verification
         assert "backup snapshots" in snapshots
+
+
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+@pytest.mark.parametrize(
+    ("operation", "action"),
+    [("backup-test", "verify"), ("inspect-backup", "inspect"), ("snapshots", "snapshots")],
+)
+def test_backup_read_operations_share_the_same_contract(
+    environment: str, operation: str, action: str
+) -> None:
+    output = _make(
+        "SCAFFOLD_PROFILE=react-vite",
+        "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
+        "PROJECT_NAME=dev-scaffold",
+        "DEV_COMPOSE_PROFILES=--profile backup",
+        f"{operation}-{environment}",
+        "STORE=working",
+    ).stdout
+    container = f"run --rm --no-deps --pull never backup {action}"
+    invocation = next(line for line in output.splitlines() if container in line)
+    assert f"COMPOSE_PROJECT_NAME=dev-scaffold-{environment}" in invocation
+    assert output.index(f"backup-storage-ready-{environment}") < output.index(container)
+    assert (f"backup-database-ready-{environment}" in output) == (action == "verify")
+    assert "build-backup-image" not in output
+
+
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+def test_snapshot_listing_uses_publication_without_preparing_working_storage(
+    environment: str,
+) -> None:
+    output = _make(
+        "SCAFFOLD_PROFILE=react-vite",
+        "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
+        "PROJECT_NAME=dev-scaffold",
+        "DEV_COMPOSE_PROFILES=--profile backup",
+        f"snapshots-{environment}",
+    ).stdout
+    assert "publication_snapshots.py" in output
+    assert f"COMPOSE_PROJECT_NAME=dev-scaffold-{environment}" in output
+    assert "backup-storage-ready-" not in output
+    assert "build-backup-image" not in output
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
@@ -348,11 +391,11 @@ def test_development_backup_uses_shared_worker_and_separate_store(
     assert f' --env-file "{env_file}"' in result
     assert "BACKUP_PASSWORD=test-only" not in result
     assert "profiles/immutable-backup/publication.compose.yml" in result
-    assert ".build-backup-image-dev" in result
+    assert "build-backup-image" not in result
     assert "backup-storage-ready-dev" in result
     assert "backup-database-ready-dev" in result
     assert "backup once" in result
-    assert "backup snapshots" in result
+    assert "publication_snapshots.py" in result
     assert "COMPOSE_PROJECT_NAME=dev-scaffold-prod" not in result
 
 
@@ -574,16 +617,41 @@ def test_resolved_compose_contract_shares_project_scoped_monitor_status() -> Non
     assert '$project + "_backup_status"' in output
 
 
-def test_restore_stops_configured_writers_before_destructive_container() -> None:
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+def test_restore_stops_configured_writers_before_destructive_container(environment: str) -> None:
     output = _make(
         "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
-        "restore-prod",
-        "CONFIRM=restore-prod",
+        "DEV_COMPOSE_PROFILES=--profile backup",
+        f"restore-{environment}",
+        f"CONFIRM=restore-{environment}",
         "BACKUP_WRITER_SERVICES=writer worker backup",
     ).stdout
 
     assert output.index("stop writer worker backup") < output.index("backup restore")
+    assert f'check-project CHECKED_ENV="{environment.upper()}"' in output
+    assert "run --rm --no-deps --pull never" in output
+    assert "build-backup-image" not in output
     assert "BACKUP_RESTORE_CONFIRMATION=restore-production-database" in output
+
+
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+def test_restore_rejects_other_environment_confirmation(environment: str) -> None:
+    other = "dev" if environment == "prod" else "prod"
+    result = subprocess.run(
+        [
+            "make",
+            "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
+            "DEV_COMPOSE_PROFILES=--profile backup",
+            f"restore-{environment}",
+            f"CONFIRM=restore-{other}",
+        ],
+        cwd=_repository_root(),
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "Refusing to replace the configured database" in result.stdout
+    assert "backup-storage-ready-" not in result.stdout
 
 
 def test_backup_configuration_boundaries_remain_project_owned() -> None:
@@ -640,7 +708,9 @@ def test_routine_teardown_preserves_all_persistent_volume_classes() -> None:
 def test_non_root_storage_is_prepared_without_initializing_restic() -> None:
     compose = (_repository_root() / "profiles/immutable-backup/compose.yml").read_text()
     initialization = compose.split("  backup-init:", 1)[1].split("  backup:", 1)[0]
-    snapshots = _make("SCAFFOLD_BACKUP_PROFILE=immutable-backup", "snapshots-prod").stdout
+    snapshots = _make(
+        "SCAFFOLD_BACKUP_PROFILE=immutable-backup", "snapshots-prod", "STORE=working"
+    ).stdout
 
     assert 'user: "0:0"' in initialization
     assert "install -d" in initialization

@@ -9,7 +9,8 @@ RELEASE_BACKUP_IMAGE ?= local/$(PROJECT_NAME)-backup:$(shell git -C $(SCAFFOLD_R
 BACKUP_DOCKERFILE := profiles/immutable-backup/Dockerfile
 DEPENDENCY_IMAGE_FILES += $(BACKUP_DOCKERFILE) profiles/immutable-backup/profile.mk
 BACKUP_COMPOSE_FILE := profiles/immutable-backup/compose.yml
-BACKUP_PUBLICATION_FILES = -f $(BACKUP_COMPOSE_FILE) -f profiles/immutable-backup/publication.compose.yml
+BACKUP_PUBLICATION_FILE = -f profiles/immutable-backup/publication.compose.yml
+BACKUP_PUBLICATION_FILES = -f $(BACKUP_COMPOSE_FILE) $(BACKUP_PUBLICATION_FILE)
 BACKUP_PROD_FILES = $(BACKUP_PUBLICATION_FILES) -f profiles/immutable-backup/monitor.compose.yml
 BACKUP_EXERCISE_COMPOSE_FILE := profiles/immutable-backup/exercise.compose.yml
 BACKUP_EXERCISE_ROOT ?= $(CURDIR)/.tmp/immutable-backup-exercise
@@ -25,6 +26,7 @@ BACKUP_RESTORE_CONFIRM_VALUE := restore-production-database
 BACKUP_BUILD ?= $(MAKE) build-backup-image
 
 PROD_COMPOSE_FILES += $(BACKUP_PROD_FILES)
+rm-dev rm-prod: BACKUP_PUBLICATION_FILE =
 ifeq ($(SCAFFOLD_PROFILE),react-vite)
 EPHEMERAL_COMPOSE_FILES += $(BACKUP_PROD_FILES)
 BACKUP_COMPOSE_CONTRACT_FILES = -f deploy/docker-compose.prod.yml $(BACKUP_PROD_FILES)
@@ -51,8 +53,7 @@ BACKUP_COMPOSE_CONTRACT = COMPOSE_PROJECT_NAME=$(BACKUP_COMPOSE_CONTRACT_PROJECT
 	--profile monitoring
 
 BACKUP_RUN = run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) \
-	$(BACKUP_RELEASE_TAGS) \
-	$(if $(BACKUP_ROLLBACK_TAG),-e BACKUP_ROLLBACK_TAG -e BACKUP_PREVIOUS_ROLLBACK_TAG )$(BACKUP_SERVICE)
+	$(if $(BACKUP_RELEASE_TAGS),$(BACKUP_RELEASE_TAGS) )$(if $(BACKUP_ROLLBACK_TAG),-e BACKUP_ROLLBACK_TAG -e BACKUP_PREVIOUS_ROLLBACK_TAG )$(BACKUP_SERVICE)
 BACKUP_EXERCISE_COMPOSE = COMPOSE_PROJECT_NAME=$(BACKUP_EXERCISE_PROJECT) \
 	RELEASE_BACKUP_IMAGE=$(RELEASE_BACKUP_IMAGE) BACKUP_LOCAL_PATH=$(BACKUP_EXERCISE_ROOT)/repository \
 	BACKUP_PUBLICATION_PATH=$(BACKUP_EXERCISE_ROOT)/publication \
@@ -160,7 +161,7 @@ backup-image-versions: build-backup-image ## Print the exact tools installed in 
 	docker run --rm --entrypoint sh $(RELEASE_BACKUP_IMAGE) -c \
 		'pg_dump --version; restic version; rclone version'
 
-backup-database-ready-prod backup-storage-ready-prod backup-prod snapshots-prod backup-test-prod inspect-backup-prod: BACKUP_COMPOSE = $(COMPOSE_PROD)
+backup-database-ready-prod backup-storage-ready-prod backup-prod: BACKUP_COMPOSE = $(COMPOSE_PROD)
 
 ifneq ($(filter backup,$(DEV_COMPOSE_PROFILES)),)
 DEV_COMPOSE_FILES += $(BACKUP_PUBLICATION_FILES) -f profiles/immutable-backup/development.compose.yml
@@ -172,11 +173,9 @@ endif
 .PHONY: .build-backup-image-dev
 .build-backup-image-dev: RELEASE_BACKUP_IMAGE = local/$(DEV_COMPOSE_PROJECT)-backup:dev
 .build-backup-image-dev: build-backup-image
-backup-database-ready-dev backup-storage-ready-dev backup-dev snapshots-dev: BACKUP_COMPOSE = $(COMPOSE_DEV)
-snapshots-dev: BACKUP_BUILD = $(MAKE) .build-backup-image-dev
+backup-database-ready-dev backup-storage-ready-dev backup-dev: BACKUP_COMPOSE = $(COMPOSE_DEV)
 backup-dev: BACKUP_RELEASE_TAGS = -e BACKUP_RELEASE_REVISION="$(shell git rev-parse HEAD)" -e BACKUP_BACKEND_IMAGE="$$image"
 backup-dev: ## Back up the running development database
-snapshots-dev: ## List snapshots in the development backup repository
 
 .PHONY: .check-dev-backups
 backup-storage-ready-dev: .check-dev-backups
@@ -187,14 +186,14 @@ backup-storage-ready-dev: .check-dev-backups
 .PHONY: .force-backup-ready
 .force-backup-ready:
 
-backup-database-ready-%: .force-backup-ready
+backup-database-ready-dev backup-database-ready-prod: backup-database-ready-%: .force-backup-ready
 	$(BACKUP_COMPOSE) up -d --wait$(if $(RELEASE_START_FLAGS), --no-build $(RELEASE_START_FLAGS)) $(BACKUP_DATABASE_SERVICE)
 
-backup-storage-ready-%: prepare-% .force-backup-ready
+backup-storage-ready-dev backup-storage-ready-prod: backup-storage-ready-%: prepare-% .force-backup-ready
 	$(BACKUP_COMPOSE) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) backup-init
 
 backup-prod: ## Create, retain, prune, and integrity-check an encrypted database backup
-backup-%: prepare-% .force-backup-ready
+backup-dev backup-prod: backup-%: prepare-% .force-backup-ready
 	$(MAKE) -o prepare-$* backup-storage-ready-$*
 	$(MAKE) backup-database-ready-$*
 	@set -e; \
@@ -202,24 +201,49 @@ backup-%: prepare-% .force-backup-ready
 		image="$$(docker container inspect --format '{{.Image}}' "$$container")";) \
 		$(BACKUP_COMPOSE) $(BACKUP_RUN) once
 
-backup-test-prod: ## Restore the latest backup into an isolated temporary database
-backup-test-%: .force-backup-ready
-	$(BACKUP_BUILD)
-	$(MAKE) backup-storage-ready-$*
-	$(MAKE) backup-database-ready-$*
+.PHONY: backup-test-dev backup-test-prod inspect-backup-dev inspect-backup-prod snapshots-dev snapshots-prod
+BACKUP_DEV_OPERATIONS := backup-test-dev inspect-backup-dev snapshots-dev restore-dev
+BACKUP_PROD_OPERATIONS := backup-test-prod inspect-backup-prod snapshots-prod restore-prod
+$(BACKUP_DEV_OPERATIONS): BACKUP_COMPOSE = $(COMPOSE_DEV)
+$(BACKUP_PROD_OPERATIONS): BACKUP_COMPOSE = $(COMPOSE_PROD)
+$(BACKUP_DEV_OPERATIONS): BACKUP_IMAGE_CHECK = $(DEV_RUNTIME_IMAGES)
+$(BACKUP_PROD_OPERATIONS): BACKUP_IMAGE_CHECK = set -o pipefail; $(PROD_RUNTIME_IMAGES) --only-service backup >/dev/null
+$(BACKUP_DEV_OPERATIONS): .check-dev-backups
+$(BACKUP_DEV_OPERATIONS) $(BACKUP_PROD_OPERATIONS): RELEASE_START_FLAGS = --pull never
+
+backup-test-dev: ## Restore the latest dev backup into an isolated temporary database
+backup-test-prod: ## Restore the latest prod backup into an isolated temporary database
+backup-test-dev backup-test-prod:
+	@$(BACKUP_IMAGE_CHECK)
+	$(MAKE) backup-storage-ready-$(@:backup-test-%=%) RELEASE_START_FLAGS="--pull never"
+	$(MAKE) backup-database-ready-$(@:backup-test-%=%) RELEASE_START_FLAGS="--pull never"
 	$(BACKUP_COMPOSE) $(BACKUP_RUN) verify
 
-inspect-backup-prod: ## Refresh backup freshness from the existing repository
-inspect-backup-%: .force-backup-ready
-	$(BACKUP_BUILD)
-	$(MAKE) backup-storage-ready-$*
+inspect-backup-dev: ## Refresh dev backup freshness from the existing repository
+inspect-backup-prod: ## Refresh prod backup freshness from the existing repository
+inspect-backup-dev inspect-backup-prod:
+	@$(BACKUP_IMAGE_CHECK)
+	$(MAKE) backup-storage-ready-$(@:inspect-backup-%=%) RELEASE_START_FLAGS="--pull never"
 	$(BACKUP_COMPOSE) $(BACKUP_RUN) inspect
 
-snapshots-prod: ## List restorable database snapshots without creating a repository
-snapshots-%: .force-backup-ready
-	$(BACKUP_BUILD)
-	$(MAKE) backup-storage-ready-$*
+snapshots-dev: ## List published dev snapshots; use STORE=working for the working repository
+snapshots-prod: ## List published prod snapshots; use STORE=working for the working repository
+.PHONY: .check-snapshot-store
+snapshots-dev snapshots-prod: .check-snapshot-store
+.check-snapshot-store:
+	@$(if $(filter-out publication working,$(STORE)),echo 'Use STORE=publication or STORE=working.' >&2; exit 1,true)
+ifeq ($(STORE),working)
+snapshots-dev snapshots-prod:
+	@$(BACKUP_IMAGE_CHECK)
+	$(MAKE) backup-storage-ready-$(@:snapshots-%=%) RELEASE_START_FLAGS="--pull never"
 	$(BACKUP_COMPOSE) $(BACKUP_RUN) snapshots
+else
+snapshots-dev: SNAPSHOT_COMPOSE = $(COMPOSE_DEV)
+snapshots-prod: SNAPSHOT_COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
+snapshots-dev snapshots-prod:
+	@python3 "$(SCAFFOLD_ROOT)scripts/publication_snapshots.py" "$(BACKUP_RESTIC_IMAGE)" \
+		env $(SNAPSHOT_COMPOSE) config --format json
+endif
 
 .PHONY: up-prod-backup down-prod-backup
 up-prod-backup: ## Start only the backup worker using the recorded release
@@ -240,7 +264,7 @@ down-prod-backup: ## Stop only the backup worker
 logs-prod-backup: ## Show recent scheduled backup worker logs
 	$(COMPOSE_PROD) logs --tail=200 $(BACKUP_SERVICE)
 
-.PHONY: restore-prod
+.PHONY: restore-dev restore-prod
 .PHONY: .check-rollback-snapshot
 .check-rollback-snapshot:
 	$(COMPOSE_PROD) run --rm --no-deps --pull never --entrypoint sh \
@@ -250,16 +274,22 @@ logs-prod-backup: ## Show recent scheduled backup worker logs
 		"any(.[]; .id == \$$id)" >/dev/null'
 
 restore-prod: ## Replace the configured database from BACKUP_SNAPSHOT; requires CONFIRM=restore-prod
-	@if [[ "$(CONFIRM)" != "restore-prod" ]]; then \
+restore-dev: ## Replace the configured database from BACKUP_SNAPSHOT; requires CONFIRM=restore-dev
+restore-dev: BACKUP_WRITER_SERVICES = $(APPLICATION_SERVICE) $(BACKUP_SERVICE)
+restore-dev: CHECKED_ENV = DEV
+restore-prod: CHECKED_ENV = PROD
+restore-dev restore-prod:
+	@if [[ "$(CONFIRM)" != "$@" ]]; then \
 		echo "Refusing to replace the configured database."; \
-		echo "Run: make restore-prod CONFIRM=restore-prod BACKUP_SNAPSHOT=$(BACKUP_SNAPSHOT)"; \
+		echo "Run: make $@ CONFIRM=$@ BACKUP_SNAPSHOT=$(BACKUP_SNAPSHOT)"; \
 		exit 1; \
 	fi
-	$(BACKUP_BUILD)
-	$(MAKE) backup-storage-ready-prod
-	$(COMPOSE_PROD) stop $(BACKUP_WRITER_SERVICES)
-	$(MAKE) backup-database-ready-prod
-	$(COMPOSE_PROD) run --rm --no-deps \
+	$(MAKE) check-project CHECKED_ENV="$(CHECKED_ENV)"
+	@$(BACKUP_IMAGE_CHECK)
+	$(MAKE) backup-storage-ready-$(@:restore-%=%) RELEASE_START_FLAGS="--pull never"
+	$(BACKUP_COMPOSE) stop $(BACKUP_WRITER_SERVICES)
+	$(MAKE) backup-database-ready-$(@:restore-%=%) RELEASE_START_FLAGS="--pull never"
+	$(BACKUP_COMPOSE) run --rm --no-deps --pull never \
 		-e BACKUP_RESTORE_CONFIRMATION=$(BACKUP_RESTORE_CONFIRM_VALUE) \
 		-e BACKUP_RESTORE_SNAPSHOT=$(BACKUP_SNAPSHOT) $(BACKUP_SERVICE) restore
 	@echo "Database restore complete; run the consuming project's migration, startup, and smoke procedures."
