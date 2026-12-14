@@ -85,7 +85,7 @@ def test_react_profile_dependency_lock_selects_both_package_managers() -> None:
 
 def test_react_profile_exposes_django_migration_commands() -> None:
     migrations = _make("--dry-run", "migrations").stdout
-    migrate = _make("--dry-run", "migrate").stdout
+    migrate = _make("--dry-run", "migrate-dev").stdout
 
     assert "python -m app.manage makemigrations" in migrations
     assert "python -m app.manage migrate" in migrate
@@ -94,8 +94,8 @@ def test_react_profile_exposes_django_migration_commands() -> None:
 
 
 def test_react_profile_exposes_django_development_helpers() -> None:
-    superuser = _make("--dry-run", "superuser").stdout
-    shell = _make("--dry-run", "shell").stdout
+    superuser = _make("--dry-run", "superuser-dev").stdout
+    shell = _make("--dry-run", "django-shell-dev").stdout
 
     assert superuser.index("python -m app.manage migrate") < superuser.index(
         "python -m app.manage createsuperuser"
@@ -142,7 +142,7 @@ def test_confirmed_rm_dev_removes_development_volumes_and_profile_cache(profile:
         "--dry-run",
         "rm-dev",
         "CONFIRM=containers volumes caches",
-        "ENV_FILE_DEV=",
+        "ENV_FILE_DEV=/dev/null",
         "COMPOSE_PROFILES_DEV=",
         "DATABASE_URL_DEV=",
         f"SCAFFOLD_PROFILE={profile}",

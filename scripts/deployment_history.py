@@ -313,11 +313,14 @@ def main():
     parser.add_argument("--deploy", nargs=argparse.REMAINDER)
     parser.add_argument("--environment", choices=("dev", "prod", "ephemeral"), default="prod")
     parser.add_argument("--keep-release-records", action="store_true")
+    parser.add_argument("--prepare-state", action="store_true")
     parser.add_argument("--remove", nargs=argparse.REMAINDER)
     options = parser.parse_args()
     try:
         directory = deployment_state_path(options.state, options.project, options.environment)
-        if options.remove:
+        if options.prepare_state:
+            prepare_deployment_state(options.state, options.project, options.environment)
+        elif options.remove:
             if not directory.exists():
                 prepare_deployment_state(options.state, options.project, options.environment)
             verify_deployment_state(directory)

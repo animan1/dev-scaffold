@@ -92,7 +92,7 @@ def rollback(options):
         "downloaded images differ from the recorded rollback release",
     )
     run(options.make, "image-check", *release)
-    run(options.make, ".check-prod-restart", *release)
+    run(options.make, ".check-restart-prod", *release)
     with (directory / "deployment.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         require(

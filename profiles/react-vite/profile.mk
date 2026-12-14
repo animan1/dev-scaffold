@@ -1,7 +1,8 @@
-COMPOSE_FILES_DEV := deploy/docker-compose.dev.yml
+SOURCE_COMPOSE_FILES := deploy/docker-compose.dev.yml
 ifneq ($(or $(findstring postgres://,$(DATABASE_URL_DEV)),$(findstring postgresql://,$(DATABASE_URL_DEV))),)
-COMPOSE_FILES_DEV += deploy/docker-compose.dev-postgres.yml
+SOURCE_COMPOSE_FILES += deploy/docker-compose.dev-postgres.yml
 endif
+COMPOSE_FILES_DEV = $(SOURCE_COMPOSE_FILES)
 COMPOSE_PROJECT_DIR := deploy
 APPLICATION_SERVICE := backend
 CONTAINER_PYTHON_PROJECT_DIR := /app
@@ -36,7 +37,7 @@ FRONTEND_WRITE_ENV = --user "$(HOST_UID):$(HOST_GID)" --env HOME=/tmp --env CORE
 # List backend prerequisites first to preserve serial execution order.
 .PHONY: setup-frontend setup-frontend-in-container
 setup: setup-backend setup-frontend
-setup-frontend lint-frontend format-check-frontend test-frontend typecheck-frontend coverage-frontend: SELECTED_ENV = DEV
+setup-frontend lint-frontend format-check-frontend test-frontend typecheck-frontend coverage-frontend: TOOLING_CONTEXT = TOOLING
 setup-frontend: ## Install locked frontend dependencies in Docker
 	@mkdir -p "$(FRONTEND_DIR)/node_modules"
 	$(COMPOSE) run --rm --no-deps $(FRONTEND_WRITE_ENV) \
@@ -46,12 +47,13 @@ setup-frontend: ## Install locked frontend dependencies in Docker
 setup-frontend-in-container:
 	corepack pnpm install --frozen-lockfile
 
-rm-dev: RM_DEPENDENCY_CACHE = dependencies="$(abspath $(FRONTEND_DIR))/node_modules"; \
+rm-dev rm-prod rm-ephemeral: RM_DEPENDENCY_CACHE = dependencies="$(abspath $(FRONTEND_DIR))/node_modules"; \
 	coverage="$(abspath $(FRONTEND_DIR))/coverage"; \
 	rm -rf -- "$$dependencies" "$$coverage" || (set -x; sudo -- rm -rf -- "$$dependencies" "$$coverage")
 
-.PHONY: run-dev-frontend .run-frontend
-run-dev-frontend: .run-frontend ## Run Vite dev server
+.PHONY: .run-frontend
+run-dev-frontend: ## Run Vite dev server
+run-%-frontend: .run-frontend ;
 .run-frontend:
 	cd $(FRONTEND_DIR) && pnpm dev
 

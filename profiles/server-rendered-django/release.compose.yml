@@ -4,7 +4,7 @@ services:
   db:
     image: postgres:16.10-bookworm@sha256:38471f330eb885e04de130b768d6db4e10469e2311879c7e5c699f6d2d8a1c74
     env_file:
-      - "${PROD_ENV_FILE:?Set PROD_ENV_FILE through the profile Makefile}"
+      - "${ENV_FILE:?Set ENV_FILE through the profile Makefile}"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 2s
@@ -16,7 +16,7 @@ services:
   app:
     image: "${RELEASE_BACKEND_IMAGE:?Set RELEASE_BACKEND_IMAGE from a release manifest}"
     env_file:
-      - "${PROD_ENV_FILE:?Set PROD_ENV_FILE through the profile Makefile}"
+      - "${ENV_FILE:?Set ENV_FILE through the profile Makefile}"
     environment:
       DEPLOYMENT_ENVIRONMENT: production
       RELEASE_DEPLOYED_AT: "${RELEASE_DEPLOYED_AT:-}"
@@ -78,7 +78,7 @@ services:
         "${MONITOR_INTERVAL_SECONDS:-900}",
       ]
     env_file:
-      - "${PROD_ENV_FILE:?Set PROD_ENV_FILE through the profile Makefile}"
+      - "${ENV_FILE:?Set ENV_FILE through the profile Makefile}"
     environment:
       DEPLOYMENT_ENVIRONMENT: production
       RELEASE_DEPLOYED_AT: "${RELEASE_DEPLOYED_AT:-}"

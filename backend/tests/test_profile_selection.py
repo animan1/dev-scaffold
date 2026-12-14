@@ -188,7 +188,7 @@ def test_ci_cleans_up_release_validation_and_reports_failure(
 
     result = _make(f"MAKE={make}", "ci-ephemeral", check=False)
 
-    expected = ["setup", "check"]
+    expected = ["prepare-dev", "setup", "check"]
     if failure != "check":
         expected += ["build", "image-check"]
     if failure not in ("check", "image-check"):

@@ -179,7 +179,7 @@ is an intentional deployment, not ordinary development smoke. Existing
 PostgreSQL volumes remain in place. The development SQLite file remains on
 disk; switching to production PostgreSQL does not migrate SQLite data.
 Port 18080 avoids the laptop's existing Cuplr listener on 8080 and redirects to
-the same Nginx service's configured HTTPS listener (`PROD_HTTPS_PORT`). The browser
+the same Nginx service's configured HTTPS listener (`HTTPS_PORT`). The browser
 health URL includes that port (`/api/health` is not a route).
 `make prepare-prod` with `HOST_INGRESS=0` and `LOCAL_TLS=1` saved in production
 configuration creates or renews a self-signed certificate for

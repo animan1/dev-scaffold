@@ -134,10 +134,9 @@ def test_release_configuration_resolves_production_project_and_volumes(
         if profile == "react-vite" and host_ingress == "0":
             nginx = config["services"]["nginx"]
             assert nginx["ports"][1]["published"] == "28043"
-            assert nginx["environment"]["PROD_HTTPS_PORT"] == "28043"
+            assert nginx["environment"]["HTTPS_PORT"] == "28043"
             assert (
-                nginx["environment"]["NGINX_ENVSUBST_FILTER"].replace("$$", "$")
-                == "^PROD_HTTPS_PORT$"
+                nginx["environment"]["NGINX_ENVSUBST_FILTER"].replace("$$", "$") == "^HTTPS_PORT$"
             )
         assert all(
             volume["name"].startswith(f"{project}_") for volume in config["volumes"].values()
@@ -184,7 +183,7 @@ def test_release_configuration_resolves_production_project_and_volumes(
         assert ingress["environment"]["INGRESS_HTTPS_PORT"] == "28044"
     else:
         ingress = ephemeral["services"]["nginx"]
-        assert ingress["environment"]["PROD_HTTPS_PORT"] == "28044"
+        assert ingress["environment"]["HTTPS_PORT"] == "28044"
     assert [(port["host_ip"], port["published"]) for port in ingress["ports"]] == [
         ("127.0.0.1", "28081"),
         ("127.0.0.1", "28044"),
@@ -391,15 +390,25 @@ def test_server_rendered_release_path_builds_and_tests_its_exact_images() -> Non
     assert "--backend-user app" in build
     assert "--web-user nginx" in build
     assert "profiles/server-rendered-django/release.compose.yml" in verify
-    db_start = verify.index("up -d --no-build db")
-    production_check = verify.index("python -m app.manage check --deploy")
-    migration = verify.index("python -m app.manage migrate")
-    static_collection = verify.index("python -m app.manage collectstatic --noinput --clear")
-    application_start = verify.index("up -d --no-build\n")
+    assert "--deploy" in verify and "deploy-release" in verify
+    deploy = _make(
+        "server-rendered-django",
+        "--dry-run",
+        "deploy-release",
+        "HOST_INGRESS=0",
+        "SELECTED_ENV=EPHEMERAL",
+        "COMPOSE_MODE=release",
+        "COMPOSE=$(COMPOSE_COMMAND)",
+    )
+    db_start = deploy.index("up -d --no-build db")
+    production_check = deploy.index("python -m app.manage check --deploy")
+    migration = deploy.index("python -m app.manage migrate")
+    static_collection = deploy.index("python -m app.manage collectstatic --noinput --clear")
+    application_start = deploy.index("up -d --no-build\n")
     assert db_start < production_check < migration < static_collection < application_start
-    assert verify.count("run --rm --no-deps app") == 3
-    assert "up -d --no-build db app" not in verify
-    assert "exec -T app python -m app.manage migrate" not in verify
+    assert deploy.count("run --rm --no-deps app") == 3
+    assert "up -d --no-build db app" not in deploy
+    assert "exec -T app python -m app.manage migrate" not in deploy
     assert "/static/smoketest.txt" in smoke
     assert " logs || true" in smoke
     before_stop, after_stop = integration.split("stop app", 1)
@@ -525,6 +534,7 @@ def test_failed_migration_never_starts_a_persistent_application(
             "SCAFFOLD_PROFILE=server-rendered-django",
             "SCAFFOLD_BACKUP_PROFILE=none",
             f"ENV_FILE_PROD={prod_file}",
+            f"DEPLOYMENT_STATE_DIR={tmp_path / 'state'}",
             target,
             *arguments,
         ],

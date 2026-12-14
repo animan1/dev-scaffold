@@ -67,14 +67,17 @@ def test_server_rendered_make_contract_and_quality_gates() -> None:
 
 def test_server_rendered_diagnostics_use_selected_compose_and_help() -> None:
     help_output = _make("help").stdout
-    logs = _make("--dry-run", "logs-dev", "ENV_FILE_DEV=").stdout
-    ps = _make("--dry-run", "ps-dev", "ENV_FILE_DEV=").stdout
+    logs = _make("--dry-run", "logs-dev", "ENV_FILE_DEV=/dev/null").stdout
+    ps = _make("--dry-run", "ps-dev", "ENV_FILE_DEV=/dev/null").stdout
 
     assert "logs-dev" in help_output
     assert "ps-dev" in help_output
-    assert "profiles/server-rendered-django/compose.yml logs -f --tail=200" in logs
+    assert (
+        'profiles/server-rendered-django/compose.yml --env-file "/dev/null" logs -f --tail=200'
+        in logs
+    )
     assert "COMPOSE_PROJECT_NAME=" in logs
-    assert "profiles/server-rendered-django/compose.yml ps" in ps
+    assert 'profiles/server-rendered-django/compose.yml --env-file "/dev/null" ps' in ps
     assert "COMPOSE_PROJECT_NAME=" in ps
 
 
@@ -102,7 +105,17 @@ def test_prod_and_ephemeral_use_the_same_recorded_release_workflow() -> None:
         "RELEASE_PULL=true",
         "RELEASE_START_FLAGS=--pull never",
     ).stdout
-    ephemeral = _make("--dry-run", "up-ephemeral", "HOST_INGRESS=0").stdout
+    startup = _make("--dry-run", "up-ephemeral", "HOST_INGRESS=0").stdout
+    assert "--deploy" in startup and "deploy-release" in startup
+    ephemeral = _make(
+        "--dry-run",
+        "deploy-release",
+        "HOST_INGRESS=0",
+        "SELECTED_ENV=EPHEMERAL",
+        "COMPOSE_MODE=release",
+        "COMPOSE=$(COMPOSE_COMMAND)",
+        "RELEASE_PULL=true",
+    ).stdout
     for suffix, output in (("prod", production), ("ephemeral", ephemeral)):
         assert f"COMPOSE_PROJECT_NAME={project_name}-{suffix}" in output
         assert "profiles/server-rendered-django/backend.Dockerfile" not in output
@@ -119,7 +132,7 @@ def test_prod_and_ephemeral_use_the_same_recorded_release_workflow() -> None:
     assert "release-ci-only" not in production
     assert "pull app web" not in production
     assert "standalone.compose.yml" in ephemeral
-    assert "release-ci-only" in ephemeral
+    assert ".env.ephemeral.example" in startup
     assert "pull app web" not in ephemeral
     assert "deploy/.env.prod" not in ephemeral
 
@@ -213,7 +226,7 @@ def test_server_rendered_dependency_lock_selects_its_python_project() -> None:
 
 def test_server_rendered_django_migration_commands_use_docker() -> None:
     migrations = _make("--dry-run", "migrations").stdout
-    migrate = _make("--dry-run", "migrate").stdout
+    migrate = _make("--dry-run", "migrate-dev").stdout
 
     assert "docker compose" in migrations
     assert "python -m app.manage makemigrations" in migrations
@@ -287,8 +300,8 @@ def test_development_startup_uses_selected_port_without_migrations(
 
 def test_server_rendered_django_development_helpers_use_docker() -> None:
     help_output = _make("help").stdout
-    superuser = _make("--dry-run", "superuser").stdout
-    shell = _make("--dry-run", "shell").stdout
+    superuser = _make("--dry-run", "superuser-dev").stdout
+    shell = _make("--dry-run", "django-shell-dev").stdout
 
     assert "superuser" in help_output
     assert "shell" in help_output

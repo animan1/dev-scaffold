@@ -186,7 +186,7 @@ Use `deploy/.env.dev.example` as the starting template, then run `make prepare-d
 and `make setup` before `make up-dev`. React/Vite can use the Compose PostgreSQL
 service independently by setting `DATABASE_URL` to its PostgreSQL URL.
 Backup preparation sets `DATABASE_URL` only when missing. Django reads the
-same setting. Run `make migrate` before backing up a fresh database. Any
+same setting. Run `make migrate-dev` before backing up a fresh database. Any
 existing SQLite file is preserved. Set `BACKUP_PUBLICATION_PATH` in
 `deploy/.env.dev` to a directory separate from production. Both environments
 copy snapshots from their working repositories to their configured host paths.
@@ -203,7 +203,7 @@ Development uses a Compose-managed working repository under its own project.
 development app reloads source changes after `make up-dev`. The checkout can
 have uncommitted changes, so the recorded commit may describe only part of the
 source the app was running.
-`make rm-dev CONFIRM="containers volumes env sqlite legacy-backups caches release-records"`
+`make rm-dev CONFIRM="containers release-records env caches volumes sqlite legacy-backups"`
 removes the entire development stack and its checkout-local state. List only
 the items you want to remove. `volumes` requires `containers` and includes
 the Compose database and working backup repository. `env` removes the
@@ -342,8 +342,8 @@ are not recovered by this workflow.
 
 ### Production cleanup
 
-`make rm-prod CONFIRM="containers release-records env"` removes the production
-containers, local release records, and default `deploy/.env.prod`. Add
+`make rm-prod CONFIRM="containers release-records env caches"` removes the production
+containers, local release records, default `deploy/.env.prod`, and checkout dependency caches. Add
 `volumes` to also remove the Compose database and working backup repository.
 This option requires `containers`. Custom env files and host publication
 repositories are preserved.

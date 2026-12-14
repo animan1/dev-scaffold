@@ -93,7 +93,7 @@ def test_rollback_validates_pair_before_database_restore(
             "switch",
             "download",
             "image-check",
-            ".check-prod-restart",
+            ".check-restart-prod",
             "restore-prod",
             "up-prod",
         ],
@@ -876,8 +876,8 @@ def test_standalone_migration_checks_enabled_backups(
         [
             "make",
             "-o",
-            "prepare-prod",
-            "migrate" if environment == "dev" else "migrate-prod",
+            f"prepare-{environment}",
+            f"migrate-{environment}",
             "SCAFFOLD_PROFILE=react-vite",
             f"SCAFFOLD_BACKUP_PROFILE={profile}",
             f"COMPOSE_PROFILES_DEV={'backup' if backup != 'disabled' else ''}",
@@ -1260,7 +1260,7 @@ def test_shared_deploy_requires_an_explicit_compose_command() -> None:
 def test_runtime_inventory_includes_optional_services(profile: str) -> None:
     output = dry_run(profile, "release-bundle-config", "ENV_FILE_PROD=/tmp/private-production.env")
     assert "--profile '*' config --format json" in output
-    assert "PROD_ENV_FILE=/tmp/private-production.env" in output
+    assert "ENV_FILE=/tmp/private-production.env" in output
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
