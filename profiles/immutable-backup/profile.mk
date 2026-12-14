@@ -237,18 +237,18 @@ inspect-backup-%: .force-backup-ready
 	$(BACKUP_COMPOSE) $(BACKUP_RUN) inspect
 
 .PHONY: snapshots-prod
-snapshots-prod: ## List restorable database snapshots without creating a repository
-ifeq ($(SELECT),newest)
-snapshots-prod: SNAPSHOT_COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
-snapshots-prod:
-	@$(PUBLICATION_SNAPSHOTS)
-else
+snapshots-prod: ## List published prod snapshots; use STORE=working for rollback snapshots
+ifeq ($(STORE):$(SELECT),working:)
 snapshots-prod: RELEASE_START_FLAGS = --pull never
 snapshots-prod:
 	@set -o pipefail; $(PROD_RUNTIME_IMAGES) --only-service backup >/dev/null || \
 		{ echo 'Run make build or make download to load the recorded backup image for this revision.' >&2; exit 1; }
 	$(MAKE) backup-storage-ready-prod RELEASE_START_FLAGS="--pull never"
 	$(BACKUP_COMPOSE) $(BACKUP_RUN) snapshots
+else
+snapshots-prod: SNAPSHOT_COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
+snapshots-prod:
+	@$(PUBLICATION_SNAPSHOTS)
 endif
 
 .PHONY: up-prod-backup down-prod-backup

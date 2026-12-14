@@ -286,7 +286,7 @@ Run `make verify-prod` separately to exercise the configured HTTPS endpoint.
 
 Rollback uses automatically retained local release artifacts and the recorded
 snapshot pair, not the latest published release or scheduled backup. For a
-different recovery point, inspect `history-prod` and `snapshots-prod`, then supply
+different recovery point, inspect `history-prod` and `snapshots-prod STORE=working`, then supply
 both the full revision and compatible snapshot explicitly:
 
 ```sh
@@ -308,7 +308,7 @@ then `make download`, `make image-check`, `make up-prod`, and
 Run `make history-prod` and find the newest entry for the affected Compose
 project. If it records both `previous.revision` and `snapshot`, use that pair
 as the pre-migration recovery point. If either field is missing, check whether
-`make backup-prod` succeeded before the failed attempt. Run `make snapshots-prod`
+`make backup-prod` succeeded before the failed attempt. Run `make snapshots-prod STORE=working`
 to list existing snapshots and confirm which release was running when the
 chosen snapshot was taken. A backup taken now captures the current database.
 
@@ -335,6 +335,7 @@ Keep traffic and writers on the old host fenced off before cutover.
 
 Point `BACKUP_PUBLICATION_PATH` at the recovered Restic repository and supply
 its original password. Keep the working repository in its Docker volume.
+`make snapshots-prod` lists the snapshots in the configured publication repository.
 
 Recover the newest backup using its recorded Git revision.
 Start from a clean checkout with the recovery target.

@@ -463,7 +463,8 @@ def test_active_make_targets_dispatch_through_selected_backup_container() -> Non
         )
         backup = _make(*common, "backup-prod").stdout
         verification = _make(*common, "backup-test-prod").stdout
-        snapshots = _make(*common, "snapshots-prod").stdout
+        snapshots = _make(*common, "snapshots-prod", "STORE=working").stdout
+        published = _make(*common, "snapshots-prod").stdout
 
         for output in (backup, verification, snapshots):
             assert primary_compose in output
@@ -481,6 +482,9 @@ def test_active_make_targets_dispatch_through_selected_backup_container() -> Non
         assert "docker build" not in backup
         assert "backup verify" in verification
         assert "backup snapshots" in snapshots
+        assert "select_recovery_snapshot.py" in published and "--list" in published
+        assert "backup-storage-ready-prod" not in published
+        assert "backup snapshots" not in published
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
@@ -830,7 +834,9 @@ def test_routine_teardown_preserves_all_persistent_volume_classes() -> None:
 def test_non_root_storage_is_prepared_without_initializing_restic() -> None:
     compose = (_repository_root() / "profiles/immutable-backup/compose.yml").read_text()
     initialization = compose.split("  backup-init:", 1)[1].split("  backup:", 1)[0]
-    snapshots = _make("SCAFFOLD_BACKUP_PROFILE=immutable-backup", "snapshots-prod").stdout
+    snapshots = _make(
+        "SCAFFOLD_BACKUP_PROFILE=immutable-backup", "snapshots-prod", "STORE=working"
+    ).stdout
 
     assert 'user: "0:0"' in initialization
     assert "install -d" in initialization
