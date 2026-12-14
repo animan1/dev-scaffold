@@ -36,9 +36,10 @@ FRONTEND_WRITE_ENV = --user "$(HOST_UID):$(HOST_GID)" --env HOME=/tmp --env CORE
 # List backend prerequisites first to preserve serial execution order.
 .PHONY: setup-frontend setup-frontend-in-container
 setup: setup-backend setup-frontend
+setup-frontend lint-frontend format-check-frontend test-frontend typecheck-frontend coverage-frontend: SELECTED_ENV = DEV
 setup-frontend: ## Install locked frontend dependencies in Docker
 	@mkdir -p "$(FRONTEND_DIR)/node_modules"
-	$(call compose,DEV) run --rm --no-deps $(FRONTEND_WRITE_ENV) \
+	$(COMPOSE) run --rm --no-deps $(FRONTEND_WRITE_ENV) \
 		--volume "$(abspath $(FRONTEND_DIR))/node_modules:/app/node_modules" \
 		frontend make -f /workspace/Makefile SCAFFOLD_PROFILE=react-vite setup-frontend-in-container
 
@@ -61,7 +62,7 @@ build-frontend: ## Build frontend (Vite)
 precommit: precommit-backend lint-frontend format-check-frontend
 lint: lint-backend lint-frontend
 lint-frontend: ## ESLint (frontend)
-	$(call compose,DEV) run --rm --no-deps \
+	$(COMPOSE) run --rm --no-deps \
 		--volume "$(abspath $(FRONTEND_DIR))/node_modules:/app/node_modules" \
 		frontend corepack pnpm lint --max-warnings 0
 
@@ -72,7 +73,7 @@ format-frontend: ## Prettier write (frontend)
 .PHONY: format-check-frontend
 format-check: format-check-backend format-check-frontend
 format-check-frontend: ## Prettier check (frontend)
-	$(call compose,DEV) run --rm --no-deps \
+	$(COMPOSE) run --rm --no-deps \
 		--volume "$(abspath $(FRONTEND_DIR))/node_modules:/app/node_modules" \
 		frontend corepack pnpm fmt-check
 
@@ -80,7 +81,7 @@ format-check-frontend: ## Prettier check (frontend)
 test: test-backend test-frontend
 test-in-container: test-backend-in-container test-frontend-in-container
 test-frontend: ## Run frontend tests in Docker
-	$(call compose,DEV) run --rm --no-deps frontend sh -ec 'corepack pnpm install --frozen-lockfile && \
+	$(COMPOSE) run --rm --no-deps frontend sh -ec 'corepack pnpm install --frozen-lockfile && \
 		make --no-print-directory -f /workspace/Makefile SCAFFOLD_PROFILE=react-vite \
 		FRONTEND_DIR=/app COVERAGE=$(COVERAGE) test-frontend-in-container'
 
@@ -94,17 +95,17 @@ test-frontend-in-container:
 .PHONY: typecheck-frontend
 typecheck: typecheck-backend typecheck-frontend
 typecheck-frontend: ## TypeScript typecheck (frontend)
-	$(call compose,DEV) run --rm --no-deps \
+	$(COMPOSE) run --rm --no-deps \
 		--volume "$(abspath $(FRONTEND_DIR))/node_modules:/app/node_modules" \
 		frontend corepack pnpm typecheck
 
 .PHONY: coverage-frontend
 coverage: coverage-backend coverage-frontend
 coverage-frontend:
-	$(call compose,DEV) run --rm --no-deps $(FRONTEND_WRITE_ENV) --workdir /workspace/frontend \
+	$(COMPOSE) run --rm --no-deps $(FRONTEND_WRITE_ENV) --workdir /workspace/frontend \
 		frontend make --no-print-directory -f /workspace/Makefile SCAFFOLD_PROFILE=react-vite \
 		FRONTEND_DIR=/workspace/frontend COVERAGE=1 setup-frontend-in-container test-frontend-in-container
-	$(call compose,DEV) run --rm --no-deps --workdir /workspace/frontend \
+	$(COMPOSE) run --rm --no-deps --workdir /workspace/frontend \
 		--volume "$(GIT_COMMON_DIR):$(GIT_COMMON_DIR):ro" \
 		$(APPLICATION_SERVICE) $(CONTAINER_PYTHON_PROJECT_DIR)/.venv/bin/diff-cover coverage/lcov.info \
 		--config-file /workspace/backend/pyproject.toml $(if $(DIFF_BASE),--compare-branch=$(DIFF_BASE))

@@ -155,7 +155,7 @@ Download that run's `release-<sha>` artifact onto the host. Keep the project's
 production configuration in `deploy/.env.prod`, then deploy without building:
 
 ```bash
-make deploy-release COMPOSE='$(call compose,PROD,release)' RELEASE_FILE=/path/to/release-<sha>.env
+make deploy-release SELECTED_ENV=PROD COMPOSE_MODE=release COMPOSE='$(COMPOSE_COMMAND)' RELEASE_FILE=/path/to/release-<sha>.env
 ```
 
 The same workflow can run on a development laptop using production images.
@@ -168,7 +168,7 @@ dummy, use the actual production workflow without a second Compose project:
 make prepare-prod HOST_INGRESS=0 LOCAL_TLS=1 COMPOSE_PROJECT_PROD=dev-scaffold
 make build RELEASE_PLATFORM=linux/arm64
 make release-bundle-config HOST_INGRESS=0 COMPOSE_PROJECT_PROD=dev-scaffold RELEASE_BIND_ADDRESS=127.0.0.1 RELEASE_HTTP_PORT=18080 HTTPS_PORT_PROD=18443 RELEASE_CONFIG_FILE=.tmp/private-release-compose.json
-make deploy-release COMPOSE='$(call compose,PROD,release)' HOST_INGRESS=0 COMPOSE_PROJECT_PROD=dev-scaffold RELEASE_BIND_ADDRESS=127.0.0.1 RELEASE_HTTP_PORT=18080 HTTPS_PORT_PROD=18443 RELEASE_PULL=true
+make deploy-release SELECTED_ENV=PROD COMPOSE_MODE=release COMPOSE='$(COMPOSE_COMMAND)' HOST_INGRESS=0 COMPOSE_PROJECT_PROD=dev-scaffold RELEASE_BIND_ADDRESS=127.0.0.1 RELEASE_HTTP_PORT=18080 HTTPS_PORT_PROD=18443 RELEASE_PULL=true
 make verify-prod HOST_INGRESS=0 COMPOSE_PROJECT_PROD=dev-scaffold
 ```
 
@@ -215,7 +215,7 @@ authenticate the host only to the GHCR packages belonging to that project.
 Rollback is selection of an older retained manifest, not a rebuild:
 
 ```bash
-make rollback-release COMPOSE='$(call compose,PROD,release)' RELEASE_FILE=/path/to/previous-release.env
+make rollback-release SELECTED_ENV=PROD COMPOSE_MODE=release COMPOSE='$(COMPOSE_COMMAND)' RELEASE_FILE=/path/to/previous-release.env
 ```
 
 The monitoring package also includes the staged-release comparison proven in
@@ -266,7 +266,7 @@ endpoint or port.
 Digest-pinned deployments use the same opt-in flag:
 
 ```bash
-make deploy-release COMPOSE='$(call compose,PROD,release)' HOST_INGRESS=1 HOST_INGRESS_PORT=18080 \
+make deploy-release SELECTED_ENV=PROD COMPOSE_MODE=release COMPOSE='$(COMPOSE_COMMAND)' HOST_INGRESS=1 HOST_INGRESS_PORT=18080 \
   RELEASE_FILE=/path/to/release-<sha>.env
 ```
 

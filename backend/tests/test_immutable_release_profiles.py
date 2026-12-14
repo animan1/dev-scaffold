@@ -35,7 +35,12 @@ def test_react_release_path_remains_selected_by_the_react_profile() -> None:
     integration = _make("react-vite", "--dry-run", "integration-test-ephemeral", "HOST_INGRESS=0")
     logs = _make("react-vite", "--dry-run", "logs-ephemeral", "HOST_INGRESS=0")
     initialize = _make(
-        "react-vite", "--dry-run", "initialize-release", "COMPOSE=$(call compose,PROD,release)"
+        "react-vite",
+        "--dry-run",
+        "initialize-release",
+        "SELECTED_ENV=PROD",
+        "COMPOSE_MODE=release",
+        "COMPOSE=$(COMPOSE_COMMAND)",
     )
 
     assert 'backend/Dockerfile" --target prod' in build
@@ -150,7 +155,9 @@ def test_release_configuration_resolves_production_project_and_volumes(
             profile,
             "-s",
             "release-bundle-config",
-            "COMPOSE=$(call compose,EPHEMERAL,release)",
+            "SELECTED_ENV=EPHEMERAL",
+            "COMPOSE_MODE=release",
+            "COMPOSE=$(COMPOSE_COMMAND)",
             "SCAFFOLD_BACKUP_PROFILE=none",
             "COMPOSE_PROJECT_EPHEMERAL=tenant-ephemeral",
             f"ENV_FILE_EPHEMERAL={os.path.relpath(private, _repository_root())}",
@@ -301,7 +308,7 @@ def test_restart_aborts_before_startup_when_teardown_fails(profile: str, environ
             f"SCAFFOLD_PROFILE={profile}",
             "COMPOSE=false",
             "CHECK_RELEASE_TLS=true",
-            "recorded-history=true",
+            "RECORDED_HISTORY=true",
             f"restart-{environment}",
         ],
         cwd=_repository_root(),
@@ -446,7 +453,12 @@ def test_server_rendered_release_preserves_manifest_deploy_and_rollback_contract
         ),
         (
             "deploy-release",
-            ("RELEASE_FILE={release_file}", "COMPOSE=$(call compose,PROD,release)"),
+            (
+                "RELEASE_FILE={release_file}",
+                "SELECTED_ENV=PROD",
+                "COMPOSE_MODE=release",
+                "COMPOSE=$(COMPOSE_COMMAND)",
+            ),
             False,
         ),
     ),

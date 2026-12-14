@@ -309,7 +309,9 @@ def test_production_migrations_are_shared(profile: str, application: str) -> Non
         f"SCAFFOLD_PROFILE={profile}",
         "--dry-run",
         ".migrate-release",
-        "COMPOSE=$(call compose,PROD,release)",
+        "SELECTED_ENV=PROD",
+        "COMPOSE_MODE=release",
+        "COMPOSE=$(COMPOSE_COMMAND)",
         "RELEASE_START_FLAGS=--pull never",
     ).stdout
     assert f"run --rm --no-deps --pull never {application} python -m app.manage migrate" in command

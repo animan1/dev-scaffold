@@ -819,7 +819,13 @@ def test_build_checks_revision_and_uses_committed_context(
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 def test_normal_release_keeps_native_build_and_pull_behavior(profile: str) -> None:
     assert "--platform" not in dry_run(profile, "build", "RELEASE_PLATFORM=")
-    output = dry_run(profile, "deploy-release", "COMPOSE=$(call compose,PROD,release)")
+    output = dry_run(
+        profile,
+        "deploy-release",
+        "SELECTED_ENV=PROD",
+        "COMPOSE_MODE=release",
+        "COMPOSE=$(COMPOSE_COMMAND)",
+    )
     assert "pull " in output
     assert output.index("pull ") < output.index("up -d")
 
@@ -947,7 +953,7 @@ def test_prod_lifecycle_validates_before_changing_services(
             target,
             "SCAFFOLD_PROFILE=react-vite",
             "SCAFFOLD_BACKUP_PROFILE=none",
-            "compose=docker",
+            "COMPOSE_COMMAND=docker",
             f"RELEASE_FILE={manifest}",
         ],
         cwd=ROOT,

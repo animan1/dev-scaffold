@@ -35,12 +35,13 @@ files. A primitive may have a computed default, for example
 `COMPOSE_PROJECT_DEV ?= $(PROJECT_NAME)-dev`. Keep the corresponding inputs
 for each environment together so their differences are directly inspectable.
 
-Use one environment-neutral recipe or Make function to assemble commands from
+Use one environment-neutral recipe or shared variable to assemble commands from
 these inputs. Select the environment at the target or call site. Shared Make
 variables and functions must use that selection to look up the corresponding
-inputs. This applies to direct references and to calls that already select an
-environment. For example, both `COMPOSE_DEV` and a shared
-`COMPOSE_MONITOR = $(call compose,PROD,release)` are outside the convention.
+inputs. Shared variables must never hardcode an environment. For example,
+`COMPOSE_DEV` and a shared `COMPOSE_MONITOR` that always resolves to prod are
+outside the convention. Use named inputs set on the target instead of custom
+Make functions invoked with `$(call ...)` and positional arguments.
 The same rule applies in profile includes. Changes to
 behavior across environments require agreement under the
 [environment carve-outs](makefile-environment-carve-outs.md).

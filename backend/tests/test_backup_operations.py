@@ -532,7 +532,7 @@ def test_up_prod_backup_leaves_other_services_alone(
             "up-prod-backup",
             "SCAFFOLD_PROFILE=react-vite",
             "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
-            "compose=docker",
+            "COMPOSE_COMMAND=docker",
             f"RELEASE_FILE={manifest}",
         ],
         cwd=root,

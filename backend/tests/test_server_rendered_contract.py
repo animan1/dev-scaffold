@@ -96,7 +96,9 @@ def test_prod_and_ephemeral_use_the_same_recorded_release_workflow() -> None:
         "--dry-run",
         "deploy-release",
         "HOST_INGRESS=1",
-        "COMPOSE=$(call compose,PROD,release)",
+        "SELECTED_ENV=PROD",
+        "COMPOSE_MODE=release",
+        "COMPOSE=$(COMPOSE_COMMAND)",
         "RELEASE_PULL=true",
         "RELEASE_START_FLAGS=--pull never",
     ).stdout
