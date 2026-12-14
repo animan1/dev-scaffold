@@ -65,21 +65,6 @@ def test_server_rendered_make_contract_and_quality_gates() -> None:
         assert command in check
 
 
-def test_server_rendered_teardown_is_safe_and_removal_is_guarded() -> None:
-    down = _make("--dry-run", "down-dev").stdout
-    assert "down --remove-orphans" in down
-    assert "down -v" not in down
-
-    removal = _make("rm-dev", check=False)
-    assert removal.returncode != 0
-    assert 'make rm-dev CONFIRM="containers volumes' in removal.stderr
-
-    confirmed = _make("--dry-run", "rm-dev", "CONFIRM=containers volumes caches").stdout
-    assert "down -v --remove-orphans" in confirmed
-    assert "node_modules" not in confirmed
-    assert " up " not in confirmed
-
-
 def test_server_rendered_diagnostics_use_selected_compose_and_help() -> None:
     help_output = _make("help").stdout
     logs = _make("--dry-run", "logs-dev", "DEV_ENV_FILE=").stdout
@@ -135,11 +120,6 @@ def test_prod_and_ephemeral_use_the_same_recorded_release_workflow() -> None:
     assert "release-ci-only" in ephemeral
     assert "pull app web" not in ephemeral
     assert "deploy/.env.prod" not in ephemeral
-
-    down = _make("--dry-run", "down-prod").stdout
-    assert f"COMPOSE_PROJECT_NAME={project_name}-prod" in down
-    assert "down --remove-orphans" in down
-    assert "down -v" not in down
 
 
 def test_server_rendered_ephemeral_uses_local_tls_ingress() -> None:

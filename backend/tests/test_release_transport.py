@@ -376,13 +376,7 @@ def test_remove_environment_clears_only_owned_release_state(
     assert all(path.exists() for path in kept)
 
 
-def test_rm_prod_requires_confirmation_and_uses_production_compose() -> None:
-    rejected = subprocess.run(
-        ["make", "rm-prod", "CONFIRM="], cwd=ROOT, capture_output=True, text=True
-    )
-    assert rejected.returncode != 0
-    assert 'make rm-prod CONFIRM="containers release-records env"' in rejected.stderr
-    assert "makefile-workflows.md#production-cleanup" in rejected.stderr
+def test_rm_prod_can_clear_local_release_records_without_a_manifest() -> None:
     output = dry_run(
         "react-vite",
         "rm-prod",
@@ -394,15 +388,11 @@ def test_rm_prod_requires_confirmation_and_uses_production_compose() -> None:
     assert "COMPOSE_PROJECT_NAME=tenant-prod" in output
     assert "down --remove-orphans" in output
     assert "down -v" not in output
-    assert "remove_publication.py" not in output
     assert "rm -f -- deploy/.env.prod" in output
     assert "/nonexistent/release.env" not in output
-    custom = dry_run("react-vite", "rm-prod", "CONFIRM=env", "PROD_ENV_FILE=/custom/prod.env")
-    assert "rm -f" not in custom
-    explicit = dry_run("react-vite", "rm-prod", "CONFIRM=containers volumes published-backups")
+    explicit = dry_run("react-vite", "rm-prod", "CONFIRM=containers volumes")
     assert "--keep-release-records --remove" in explicit
     assert "down -v --remove-orphans" in explicit
-    assert 'scripts/remove_publication.py" prod' in explicit
 
 
 def test_build_prepares_each_missing_pinned_runtime_dependency_once(

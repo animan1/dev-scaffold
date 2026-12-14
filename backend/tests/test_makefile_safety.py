@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import runpy
 import subprocess
 from pathlib import Path
 
@@ -50,18 +49,21 @@ def test_ephemeral_refuses_to_mutate_a_persistent_project(
     assert private.read_text() == "existing configuration\n"
 
 
-@pytest.mark.parametrize("environment", ["dev", "ephemeral"])
-def test_rm_prod_requires_a_distinct_project(environment: str) -> None:
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+@pytest.mark.parametrize("collision", ["other", "ephemeral"])
+def test_rm_requires_a_distinct_project(environment: str, collision: str) -> None:
+    other = "prod" if environment == "dev" else "dev"
+    collision = other if collision == "other" else collision
     result = _make(
-        "rm-prod",
+        f"rm-{environment}",
         "CONFIRM=containers",
-        "DEV_COMPOSE_PROJECT=existing-dev",
+        f"{other.upper()}_COMPOSE_PROJECT=existing-{other}",
         "EPHEMERAL_COMPOSE_PROJECT=existing-ephemeral",
-        f"PROD_COMPOSE_PROJECT=existing-{environment}",
+        f"{environment.upper()}_COMPOSE_PROJECT=existing-{collision}",
         check=False,
     )
     assert result.returncode != 0
-    assert "must be distinct from both dev and ephemeral" in result.stderr
+    assert f"must be distinct from both {other} and ephemeral" in result.stderr
 
 
 def test_precommit_runs_as_a_recipe() -> None:
@@ -102,35 +104,48 @@ def test_react_profile_exposes_django_development_helpers() -> None:
     assert "python -m app.manage shell" in shell
 
 
-def test_down_preserves_development_volumes() -> None:
-    output = _make("--dry-run", "down-dev", "DEV_ENV_FILE=").stdout
-    assert (
-        "docker compose --project-directory deploy -f deploy/docker-compose.dev.yml down" in output
-    )
-    assert "down -v" not in output
-
-
-def test_rm_dev_requires_explicit_confirmation() -> None:
-    result = _make("rm-dev", check=False)
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+@pytest.mark.parametrize("confirmation", ["", "volumes", "containers typo"])
+def test_rm_requires_valid_confirmation(environment: str, confirmation: str) -> None:
+    result = _make(f"rm-{environment}", f"CONFIRM={confirmation}", check=False)
     assert result.returncode != 0
-    assert (
-        'CONFIRM="containers volumes env sqlite legacy-backups published-backups caches"'
-        in result.stderr
-    )
-    assert _make("rm-dev", "CONFIRM=volumes", check=False).returncode != 0
-    assert _make("rm-dev", "CONFIRM=containers typo", check=False).returncode != 0
+    if confirmation == "volumes":
+        assert "Include containers" in result.stderr
+    else:
+        assert f"Run make rm-{environment} CONFIRM=" in result.stderr
+    assert "down " not in result.stdout
 
 
-def test_confirmed_rm_dev_removes_development_volumes_and_cache() -> None:
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+@pytest.mark.parametrize("confirm", ["containers", "containers volumes"])
+def test_rm_removes_only_selected_compose_resources(environment: str, confirm: str) -> None:
     output = _make(
-        "--dry-run", "rm-dev", "CONFIRM=containers volumes caches", "DEV_ENV_FILE="
+        "--dry-run", f"rm-{environment}", f"CONFIRM={confirm}", "PROJECT_NAME=tenant"
     ).stdout
-    assert (
-        "docker compose --project-directory deploy -f deploy/docker-compose.dev.yml --profile '*' down -v"
-        in output
-    )
-    assert output.index("down -v --remove-orphans") < output.index("frontend/node_modules")
-    assert output.index("down -v --remove-orphans") < output.index("frontend/coverage")
+    assert f"COMPOSE_PROJECT_NAME=tenant-{environment}" in output
+    down = "down -v --remove-orphans" if "volumes" in confirm else "down --remove-orphans"
+    assert down in output
+    assert "rm -f -- deploy/.env." not in output
+
+
+@pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
+def test_confirmed_rm_dev_removes_development_volumes_and_profile_cache(profile: str) -> None:
+    output = _make(
+        "--dry-run",
+        "rm-dev",
+        "CONFIRM=containers volumes caches",
+        "DEV_ENV_FILE=",
+        "DEV_COMPOSE_PROFILES=",
+        "DEV_DATABASE_URL=",
+        f"SCAFFOLD_PROFILE={profile}",
+    ).stdout
+    assert "down -v --remove-orphans" in output
+    for cache in ("frontend/node_modules", "frontend/coverage"):
+        if profile == "react-vite":
+            assert output.index("down -v --remove-orphans") < output.index(cache)
+        else:
+            assert cache not in output
+    assert " up " not in output
     assert "db.sqlite3" not in output
     assert ".local/backups-dev" not in output
 
@@ -148,56 +163,31 @@ def test_rm_dev_clears_checkout_state_and_preserves_custom_config() -> None:
     assert "frontend/node_modules" not in default
 
 
-def test_rm_dev_with_backups_skips_publication_bind(tmp_path: Path) -> None:
-    env = tmp_path / ".env.dev"
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+def test_rm_with_backups_includes_backup_volumes(tmp_path: Path, environment: str) -> None:
+    env = tmp_path / f".env.{environment}"
     env.write_text(
         "DEV_COMPOSE_PROFILES=--profile backup\nDATABASE_URL=postgresql://app:app@db:5432/app\n"
     )
     output = _make(
-        "--dry-run", "rm-dev", "CONFIRM=containers volumes", f"DEV_ENV_FILE={env}"
+        "--dry-run",
+        f"rm-{environment}",
+        "CONFIRM=containers volumes",
+        f"{environment.upper()}_ENV_FILE={env}",
     ).stdout
     assert "profiles/immutable-backup/compose.yml" in output
-    assert "profiles/immutable-backup/publication.compose.yml" not in output
     assert "down -v --remove-orphans" in output
 
 
-def test_rm_dev_removes_publication_only_when_selected() -> None:
-    items = "CONFIRM=containers volumes env published-backups"
-    output = _make("--dry-run", "rm-dev", items, "DEV_ENV_FILE=deploy/.env.dev").stdout
-    assert output.index("down -v --remove-orphans") < output.index("remove_publication.py")
-    assert output.index("remove_publication.py") < output.index("rm -f -- deploy/.env.dev")
-    preserve = _make("--dry-run", "rm-dev", "CONFIRM=containers volumes env").stdout
-    assert "remove_publication.py" not in preserve
-
-
-@pytest.mark.parametrize("shared_with_prod", [False, True])
 @pytest.mark.parametrize("environment", ["dev", "prod"])
-def test_publication_cleanup_preserves_other_environment(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shared_with_prod: bool, environment: str
-) -> None:
-    scripts = _repository_root() / "scripts"
-    monkeypatch.syspath_prepend(str(scripts))
-    namespace = runpy.run_path(str(scripts / "remove_publication.py"))
-    remove = namespace["remove_publication"]
-    dev_env, prod_env = tmp_path / ".env.dev", tmp_path / ".env.prod"
-    dev_env.touch()
-    prod_env.touch()
-    dev = tmp_path / "dev"
-    prod = dev if shared_with_prod else tmp_path / "prod"
-    for repository in {dev, prod}:
-        (repository / "snapshots").mkdir(parents=True)
-        (repository / "config").touch()
-    monkeypatch.setitem(
-        remove.__globals__,
-        "read_prod_inputs",
-        lambda env: {"BACKUP_PUBLICATION_PATH": str(dev if env == dev_env else prod)},
-    )
-    selected_env, other_env = (dev_env, prod_env) if environment == "dev" else (prod_env, dev_env)
-    selected, other = (dev, prod) if environment == "dev" else (prod, dev)
-    if shared_with_prod:
-        with pytest.raises(namespace["ConfigurationError"], match="overlaps the other environment"):
-            remove(selected_env, other_env, f"dev-scaffold-{environment}", environment=environment)
-    else:
-        remove(selected_env, other_env, f"dev-scaffold-{environment}", environment=environment)
-        assert not selected.exists()
-    assert (other / "config").is_file()
+def test_rm_env_only_removes_the_default_file(environment: str) -> None:
+    target = f"rm-{environment}"
+    default = _make("--dry-run", target, "CONFIRM=env").stdout
+    custom = _make(
+        "--dry-run",
+        target,
+        "CONFIRM=env",
+        f"{environment.upper()}_ENV_FILE=/custom/{environment}.env",
+    ).stdout
+    assert f"rm -f -- deploy/.env.{environment}" in default
+    assert "rm -f" not in custom

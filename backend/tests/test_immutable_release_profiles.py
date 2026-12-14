@@ -66,9 +66,9 @@ def test_environment_namespaces_do_not_inherit_global_compose_project(
 ) -> None:
     monkeypatch.setenv("COMPOSE_PROJECT_NAME", "tenant-prod")
     for suffix, targets in (
-        ("dev", ("up-dev", "down-dev", "rm-dev", "logs-dev", "ps-dev")),
-        ("prod", ("up-prod", "down-prod", "prepare-prod")),
-        ("ephemeral", ("up-ephemeral", "verify-ephemeral", "logs-ephemeral", "down-ephemeral")),
+        ("dev", ("up-dev",)),
+        ("prod", ("up-prod",)),
+        ("ephemeral", ("up-ephemeral",)),
     ):
         output = _make(profile, "PROJECT_NAME=tenant", "--dry-run", *targets)
         projects = re.findall(r"COMPOSE_PROJECT_NAME=([^\s]+)", output)
@@ -210,7 +210,25 @@ def test_release_configuration_resolves_production_project_and_volumes(
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-def test_shared_lifecycle_commands_select_each_requested_environment(profile: str) -> None:
+@pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
+def test_lifecycle_commands_use_the_requested_project(
+    profile: str, environment: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("COMPOSE_PROJECT_NAME", "unrelated")
+    output = _make(
+        profile,
+        "--dry-run",
+        "PROJECT_NAME=tenant",
+        *(f"{command}-{environment}" for command in ("down", "logs", "ps")),
+    )
+    assert re.findall(r"COMPOSE_PROJECT_NAME=([^\s]+)", output) == [f"tenant-{environment}"] * 3
+    assert "down --remove-orphans" in output
+    assert "down -v" not in output
+    assert "--volumes" not in output
+
+
+@pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
+def test_verify_dev_uses_configured_http_endpoint(profile: str) -> None:
     default_dev = _make(profile, "--dry-run", "verify-dev")
     assert "http://127.0.0.1:8080/api/healthz" in default_dev
     assert "http://localhost" not in default_dev
@@ -225,18 +243,10 @@ def test_shared_lifecycle_commands_select_each_requested_environment(profile: st
     )
     assert "http://127.0.0.1:18123/api/healthz" in custom_port
     assert "Host: dev.example" in custom_port
-    for command in ("down", "logs", "ps"):
-        output = _make(
-            profile,
-            "--dry-run",
-            "PROJECT_NAME=tenant",
-            *(f"{command}-{env}" for env in ("dev", "prod", "ephemeral")),
-        )
-        assert re.findall(r"COMPOSE_PROJECT_NAME=([^\s]+)", output) == [
-            "tenant-dev",
-            "tenant-prod",
-            "tenant-ephemeral",
-        ]
+
+
+@pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
+def test_verify_prod_uses_configured_https_endpoint(profile: str) -> None:
     waiting = _make(
         profile,
         "--dry-run",
@@ -279,6 +289,10 @@ def test_shared_lifecycle_commands_select_each_requested_environment(profile: st
     assert "X-Forwarded-Proto" not in direct
     assert "curl -k" not in direct
     assert "X-Forwarded-Proto" not in smoke
+
+
+@pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
+def test_verify_ephemeral_checks_both_ingress_modes(profile: str) -> None:
     standalone = _make(
         profile, "--dry-run", "verify-ephemeral", "HOST_INGRESS=0", "EPHEMERAL_HTTP_PORT=28081"
     )
@@ -299,14 +313,18 @@ def test_shared_lifecycle_commands_select_each_requested_environment(profile: st
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-def test_restart_aborts_before_startup_when_teardown_fails(profile: str) -> None:
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+def test_restart_aborts_before_startup_when_teardown_fails(profile: str, environment: str) -> None:
     result = subprocess.run(
         [
             "make",
             "--no-print-directory",
             f"SCAFFOLD_PROFILE={profile}",
             "COMPOSE_DEV=false",
-            "restart-dev",
+            "COMPOSE_PROD_WITHOUT_MANIFEST=false",
+            "CHECK_PROD_TLS=true",
+            "PROD_RELEASE_HISTORY=true",
+            f"restart-{environment}",
         ],
         cwd=_repository_root(),
         capture_output=True,
@@ -314,20 +332,25 @@ def test_restart_aborts_before_startup_when_teardown_fails(profile: str) -> None
     )
     assert result.returncode != 0
     assert "false down --remove-orphans" in result.stdout
-    assert "up-dev" not in result.stdout
+    assert f"up-{environment}" not in result.stdout
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-@pytest.mark.parametrize("target", ["verify-dev", "verify-prod"])
+@pytest.mark.parametrize("environment", ["dev", "prod"])
 @pytest.mark.parametrize("missing_static", [False, True])
 def test_smoke_requires_static_delivery_in_both_profiles(
-    profile: str, target: str, missing_static: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    profile: str,
+    environment: str,
+    missing_static: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    target = f"verify-{environment}"
     curl = tmp_path / "curl"
     log = tmp_path / "requests"
-    scheme = "http" if target == "verify-dev" else "https"
+    scheme = "http" if environment == "dev" else "https"
     url_root = f"{scheme}://smoke.test"
-    url_variable = "DEV_URL_ROOT" if target == "verify-dev" else "PROD_HTTPS_URL"
+    url_variable = "DEV_URL_ROOT" if environment == "dev" else "PROD_HTTPS_URL"
     curl.write_text(
         "#!/bin/sh\n"
         "for url; do :; done\n"

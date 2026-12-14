@@ -291,13 +291,17 @@ def test_help_lists_commands_when_optional_makefiles_are_loaded() -> None:
 @pytest.mark.parametrize(
     ("profile", "application"), [("react-vite", "backend"), ("server-rendered-django", "app")]
 )
-def test_application_shells_and_production_migrations_are_shared(
-    profile: str, application: str
-) -> None:
-    for environment in ("dev", "prod"):
-        shell = _make(f"SCAFFOLD_PROFILE={profile}", "--dry-run", f"shell-{environment}").stdout
-        assert f"-{environment} " in shell
-        assert f"exec {application} bash" in shell
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+def test_application_shell_is_shared(profile: str, application: str, environment: str) -> None:
+    shell = _make(f"SCAFFOLD_PROFILE={profile}", "--dry-run", f"shell-{environment}").stdout
+    assert f"-{environment} " in shell
+    assert f"exec {application} bash" in shell
+
+
+@pytest.mark.parametrize(
+    ("profile", "application"), [("react-vite", "backend"), ("server-rendered-django", "app")]
+)
+def test_production_migrations_are_shared(profile: str, application: str) -> None:
     migration = _make(f"SCAFFOLD_PROFILE={profile}", "--dry-run", "migrate-prod").stdout
     assert "--migration-only --backup" in migration
     command = _make(

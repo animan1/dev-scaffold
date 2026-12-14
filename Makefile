@@ -404,15 +404,14 @@ ps-ephemeral: ## List ephemeral containers
 down-prod: ## Stop production services while preserving volumes
 
 .PHONY: rm-dev rm-prod rm-ephemeral check-project
-RM_DEV_ITEMS := containers volumes env sqlite legacy-backups published-backups caches
+RM_DEV_ITEMS := containers volumes env sqlite legacy-backups caches
 RM_PROD_DEFAULT_ITEMS := containers release-records env
-RM_PROD_ITEMS := $(RM_PROD_DEFAULT_ITEMS) volumes published-backups
+RM_PROD_ITEMS := $(RM_PROD_DEFAULT_ITEMS) volumes
 RM_PROD_HELP := https://github.com/animan1/dev-scaffold/blob/main/docs/makefile-workflows.md\#production-cleanup
 rm-dev: CHECKED_ENV = DEV
 rm-dev: COMPOSE = $(COMPOSE_DEV)
 rm-dev: RM_ITEMS = $(RM_DEV_ITEMS)
 rm-dev: RM_DEFAULT_ITEMS = $(RM_DEV_ITEMS)
-rm-dev: RM_PUBLICATION_ARGS = dev "$(DEV_ENV_FILE)" "$(PROD_ENV_FILE)" "$(DEV_COMPOSE_PROJECT)"
 rm-dev: ## Remove selected development resources listed in CONFIRM
 
 RM_STATE_COMMAND = python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --environment "$(@:rm-%=%)"
@@ -423,16 +422,14 @@ rm-prod: COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
 rm-prod: RM_ITEMS = $(RM_PROD_ITEMS)
 rm-prod: RM_DEFAULT_ITEMS = $(RM_PROD_DEFAULT_ITEMS)
 rm-prod: RM_HELP = $(RM_PROD_HELP)
-rm-prod: RM_PUBLICATION_ARGS = prod "$(PROD_ENV_FILE)" "$(DEV_ENV_FILE)" "$(PROD_COMPOSE_PROJECT)"
 rm-prod: RM_STATE_WRAPPER = $(RM_STATE_COMMAND) $(if $(filter release-records,$(CONFIRM)),,--keep-release-records) --remove env
 rm-prod: ## Remove selected production resources listed in CONFIRM
 
 rm-dev rm-prod:
 	@$(if $(and $(strip $(CONFIRM)),$(if $(filter-out $(RM_ITEMS),$(CONFIRM)),,yes)),true,echo 'Run make $@ CONFIRM="$(RM_DEFAULT_ITEMS)" or list only the items to remove.' >&2; $(if $(RM_HELP),echo 'See $(RM_HELP) for database and backup cleanup.' >&2;) exit 1)
-	@$(if $(and $(filter volumes published-backups,$(CONFIRM)),$(if $(filter containers,$(CONFIRM)),,yes)),echo 'Include containers in CONFIRM when removing volumes or published backups.' >&2; exit 1,true)
+	@$(if $(and $(filter volumes,$(CONFIRM)),$(if $(filter containers,$(CONFIRM)),,yes)),echo 'Include containers in CONFIRM when removing volumes.' >&2; exit 1,true)
 	@$(MAKE) check-project CHECKED_ENV="$(CHECKED_ENV)"
 	@$(if $(filter containers,$(CONFIRM)),$(RM_STATE_WRAPPER) $(RM_DOWN),$(if $(filter release-records,$(CONFIRM)),$(RM_STATE_WRAPPER) true))
-	@$(if $(filter published-backups,$(CONFIRM)),python3 "$(SCAFFOLD_ROOT)scripts/remove_publication.py" $(RM_PUBLICATION_ARGS))
 	@$(if $(filter caches,$(CONFIRM)),$(RM_DEPENDENCY_CACHE))
 	@$(if $(filter sqlite,$(CONFIRM)),rm -f -- backend/src/app/db.sqlite3 backend/src/app/db.sqlite3-journal backend/src/app/db.sqlite3-wal backend/src/app/db.sqlite3-shm)
 	@$(if $(filter legacy-backups,$(CONFIRM)),if [ ! -L .local ]; then rm -rf -- .local/backups-dev .local/backups-dev.password .local/recovery-dev.env; fi)

@@ -92,7 +92,7 @@ select IDs from the retrieved repository with the normal snapshot/restore tools.
 Pre-migration backups receive a rollback tag at creation. Retention protects
 the new snapshot and the preceding recorded rollback point during the update.
 The next revision-changing backup replaces the older protection. Both snapshots
-remain visible through `make snapshots-prod STORE=working`.
+remain visible through `make snapshots-prod`.
 Map only `BACKUP_PUBLICATION_PATH` into host transport; keep any legacy working
 `BACKUP_LOCAL_PATH` outside that transported tree. Existing repositories are not
 moved or remapped automatically.

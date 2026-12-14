@@ -305,98 +305,39 @@ def test_worker_schedules_backup_verification_and_repository_inspection() -> Non
     assert "BACKUP_INSPECTION_INTERVAL_SECONDS" in worker
 
 
-def test_active_make_targets_dispatch_through_selected_backup_container() -> None:
-    for primary_profile, primary_compose in (
-        ("react-vite", "deploy/docker-compose.prod.yml"),
-        ("server-rendered-django", "profiles/server-rendered-django/release.compose.yml"),
-    ):
-        common = (
-            f"SCAFFOLD_PROFILE={primary_profile}",
-            "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
-        )
-        backup = _make(*common, "backup-prod").stdout
-        verification = _make(*common, "backup-test-prod").stdout
-        snapshots = _make(*common, "snapshots-prod", "STORE=working").stdout
-
-        for output in (backup, verification, snapshots):
-            assert primary_compose in output
-            assert "profiles/immutable-backup/compose.yml" in output
-        assert "run --rm --no-deps backup" in backup
-        assert "run --rm --no-deps --pull never backup snapshots" in snapshots
-        assert "run --rm --no-deps --pull never backup verify" in verification
-        assert "backup once" in backup
-        assert "build-backup-image" not in backup
-        assert "docker build" not in backup
-        assert "backup verify" in verification
-        assert "backup snapshots" in snapshots
-
-
 @pytest.mark.parametrize("environment", ["dev", "prod"])
+@pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 @pytest.mark.parametrize(
     ("operation", "action"),
-    [("backup-test", "verify"), ("inspect-backup", "inspect"), ("snapshots", "snapshots")],
+    [
+        ("backup", "once"),
+        ("backup-test", "verify"),
+        ("inspect-backup", "inspect"),
+        ("snapshots", "snapshots"),
+    ],
 )
-def test_backup_read_operations_share_the_same_contract(
-    environment: str, operation: str, action: str
+def test_backup_operations_share_the_same_contract(
+    environment: str, profile: str, operation: str, action: str, tmp_path: Path
 ) -> None:
+    env_file = tmp_path / f".env.{environment}"
+    env_file.write_text("BACKUP_PASSWORD=test-only\n")
     output = _make(
-        "SCAFFOLD_PROFILE=react-vite",
-        "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
-        "PROJECT_NAME=dev-scaffold",
-        "DEV_COMPOSE_PROFILES=--profile backup",
-        f"{operation}-{environment}",
-        "STORE=working",
-    ).stdout
-    container = f"run --rm --no-deps --pull never backup {action}"
-    invocation = next(line for line in output.splitlines() if container in line)
-    assert f"COMPOSE_PROJECT_NAME=dev-scaffold-{environment}" in invocation
-    assert output.index(f"backup-storage-ready-{environment}") < output.index(container)
-    assert (f"backup-database-ready-{environment}" in output) == (action == "verify")
-    assert "build-backup-image" not in output
-
-
-@pytest.mark.parametrize("environment", ["dev", "prod"])
-def test_snapshot_listing_uses_publication_without_preparing_working_storage(
-    environment: str,
-) -> None:
-    output = _make(
-        "SCAFFOLD_PROFILE=react-vite",
-        "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
-        "PROJECT_NAME=dev-scaffold",
-        "DEV_COMPOSE_PROFILES=--profile backup",
-        f"snapshots-{environment}",
-    ).stdout
-    assert "publication_snapshots.py" in output
-    assert f"COMPOSE_PROJECT_NAME=dev-scaffold-{environment}" in output
-    assert "backup-storage-ready-" not in output
-    assert "build-backup-image" not in output
-
-
-@pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-def test_development_backup_uses_shared_worker_and_separate_store(
-    profile: str, tmp_path: Path
-) -> None:
-    env_file = tmp_path / ".env.dev"
-    env_file.write_text("DEV_COMPOSE_PROFILES=--profile backup\nBACKUP_PASSWORD=test-only\n")
-    result = _make(
         f"SCAFFOLD_PROFILE={profile}",
         "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
         "PROJECT_NAME=dev-scaffold",
-        f"DEV_ENV_FILE={env_file}",
-        "backup-dev",
-        "snapshots-dev",
+        "DEV_COMPOSE_PROFILES=--profile backup",
+        f"{environment.upper()}_ENV_FILE={env_file}",
+        f"{operation}-{environment}",
     ).stdout
-    assert "COMPOSE_PROJECT_NAME=dev-scaffold-dev" in result
-    assert "profiles/immutable-backup/development.compose.yml" in result
-    assert f' --env-file "{env_file}"' in result
-    assert "BACKUP_PASSWORD=test-only" not in result
-    assert "profiles/immutable-backup/publication.compose.yml" in result
-    assert "build-backup-image" not in result
-    assert "backup-storage-ready-dev" in result
-    assert "backup-database-ready-dev" in result
-    assert "backup once" in result
-    assert "publication_snapshots.py" in result
-    assert "COMPOSE_PROJECT_NAME=dev-scaffold-prod" not in result
+    invocation = next(line for line in output.splitlines() if line.endswith(f"backup {action}"))
+    assert f"COMPOSE_PROJECT_NAME=dev-scaffold-{environment}" in invocation
+    assert "profiles/immutable-backup/compose.yml" in invocation
+    assert str(env_file) in invocation
+    assert "BACKUP_PASSWORD=test-only" not in output
+    assert output.index(f"backup-storage-ready-{environment}") < output.index(invocation)
+    assert (f"backup-database-ready-{environment}" in output) == (action in ("once", "verify"))
+    assert ("--pull never" in invocation) == (action != "once")
+    assert "build-backup-image" not in output
 
 
 def test_setup_builds_and_up_dev_checks_the_configured_backup_image(tmp_path: Path) -> None:
@@ -708,9 +649,7 @@ def test_routine_teardown_preserves_all_persistent_volume_classes() -> None:
 def test_non_root_storage_is_prepared_without_initializing_restic() -> None:
     compose = (_repository_root() / "profiles/immutable-backup/compose.yml").read_text()
     initialization = compose.split("  backup-init:", 1)[1].split("  backup:", 1)[0]
-    snapshots = _make(
-        "SCAFFOLD_BACKUP_PROFILE=immutable-backup", "snapshots-prod", "STORE=working"
-    ).stdout
+    snapshots = _make("SCAFFOLD_BACKUP_PROFILE=immutable-backup", "snapshots-prod").stdout
 
     assert 'user: "0:0"' in initialization
     assert "install -d" in initialization

@@ -226,24 +226,12 @@ inspect-backup-dev inspect-backup-prod:
 	$(MAKE) backup-storage-ready-$(@:inspect-backup-%=%) RELEASE_START_FLAGS="--pull never"
 	$(BACKUP_COMPOSE) $(BACKUP_RUN) inspect
 
-snapshots-dev: ## List published dev snapshots; use STORE=working for the working repository
-snapshots-prod: ## List published prod snapshots; use STORE=working for the working repository
-.PHONY: .check-snapshot-store
-snapshots-dev snapshots-prod: .check-snapshot-store
-.check-snapshot-store:
-	@$(if $(filter-out publication working,$(STORE)),echo 'Use STORE=publication or STORE=working.' >&2; exit 1,true)
-ifeq ($(STORE),working)
+snapshots-dev: ## List snapshots in the development working repository
+snapshots-prod: ## List snapshots in the production working repository
 snapshots-dev snapshots-prod:
 	@$(BACKUP_IMAGE_CHECK)
 	$(MAKE) backup-storage-ready-$(@:snapshots-%=%) RELEASE_START_FLAGS="--pull never"
 	$(BACKUP_COMPOSE) $(BACKUP_RUN) snapshots
-else
-snapshots-dev: SNAPSHOT_COMPOSE = $(COMPOSE_DEV)
-snapshots-prod: SNAPSHOT_COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
-snapshots-dev snapshots-prod:
-	@python3 "$(SCAFFOLD_ROOT)scripts/publication_snapshots.py" "$(BACKUP_RESTIC_IMAGE)" \
-		env $(SNAPSHOT_COMPOSE) config --format json
-endif
 
 .PHONY: up-prod-backup down-prod-backup
 up-prod-backup: ## Start only the backup worker using the recorded release
