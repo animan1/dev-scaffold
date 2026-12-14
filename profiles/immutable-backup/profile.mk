@@ -180,21 +180,24 @@ rm-prod: COMPOSE_FILES_PROD := $(filter-out profiles/immutable-backup/publicatio
 backup-dev: BACKUP_RELEASE_TAGS = -e BACKUP_RELEASE_REVISION="$(shell git rev-parse HEAD)" -e BACKUP_BACKEND_IMAGE="$$image"
 backup-dev: ## Back up the running development database
 
-.PHONY: .check-dev-backups
-backup-storage-ready-dev: .check-dev-backups
-.check-dev-backups:
+.PHONY: .check-backups-enabled
+.backup-storage-ready-dev: .check-backups-enabled
+.check-backups-enabled:
 	@test -n "$(filter backup,$(COMPOSE_PROFILES_DEV))" || \
 		{ echo 'Set COMPOSE_PROFILES_DEV=backup in $(ENV_FILE_DEV) to enable development backups.' >&2; exit 1; }
 
 .PHONY: backup-database-ready-dev backup-database-ready-prod backup-storage-ready-dev backup-storage-ready-prod backup-dev backup-prod
-backup-database-ready-dev backup-database-ready-prod:
+backup-database-ready-dev backup-database-ready-prod: backup-database-ready-%: .backup-database-ready-%
+.backup-database-ready-%: .force
 	$(COMPOSE) up -d --wait$(if $(RELEASE_START_FLAGS), --no-build $(RELEASE_START_FLAGS)) $(BACKUP_DATABASE_SERVICE)
 
-backup-storage-ready-dev backup-storage-ready-prod: backup-storage-ready-%: prepare-%
+backup-storage-ready-dev backup-storage-ready-prod: backup-storage-ready-%: .backup-storage-ready-%
+.backup-storage-ready-%: prepare-%
 	$(COMPOSE) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) backup-init
 
 backup-prod: ## Create, retain, prune, and integrity-check an encrypted database backup
-backup-dev backup-prod: backup-%: prepare-%
+backup-dev backup-prod: backup-%: .backup-%
+.backup-%: prepare-%
 	$(MAKE) -o prepare-$* backup-storage-ready-$*
 	$(MAKE) backup-database-ready-$*
 	@set -e; \
@@ -204,7 +207,7 @@ backup-dev backup-prod: backup-%: prepare-%
 
 .PHONY: $(addsuffix -dev,$(BACKUP_OPERATIONS)) $(addsuffix -prod,$(BACKUP_OPERATIONS))
 $(addsuffix -prod,$(BACKUP_OPERATIONS)): BACKUP_IMAGE_CHECK = set -o pipefail; $(RELEASE_RUNTIME_IMAGES) --only-service backup >/dev/null
-$(addsuffix -dev,$(BACKUP_OPERATIONS)): .check-dev-backups
+.backup-operation-test-dev .backup-operation-inspect-dev .backup-operation-snapshots-dev .restore-dev: .check-backups-enabled
 $(addsuffix -dev,$(BACKUP_OPERATIONS)) $(addsuffix -prod,$(BACKUP_OPERATIONS)): RELEASE_START_FLAGS = --pull never
 
 backup-test-dev: ## Restore the latest dev backup into an isolated temporary database
@@ -217,7 +220,10 @@ backup-test-dev backup-test-prod: BACKUP_ACTION = verify
 inspect-backup-dev inspect-backup-prod: BACKUP_ACTION = inspect
 snapshots-dev snapshots-prod: BACKUP_ACTION = snapshots
 BACKUP_ENV = $(lastword $(subst -, ,$@))
-backup-test-dev backup-test-prod inspect-backup-dev inspect-backup-prod snapshots-dev snapshots-prod:
+backup-test-dev backup-test-prod: backup-test-%: .backup-operation-test-%
+inspect-backup-dev inspect-backup-prod: inspect-backup-%: .backup-operation-inspect-%
+snapshots-dev snapshots-prod: snapshots-%: .backup-operation-snapshots-%
+.backup-operation-%: .force
 	@$(BACKUP_IMAGE_CHECK)
 	$(MAKE) backup-storage-ready-$(BACKUP_ENV) RELEASE_START_FLAGS="$(RELEASE_START_FLAGS)"
 	$(if $(filter verify,$(BACKUP_ACTION)),$(MAKE) backup-database-ready-$(BACKUP_ENV) RELEASE_START_FLAGS="$(RELEASE_START_FLAGS)")
@@ -226,7 +232,9 @@ backup-test-dev backup-test-prod inspect-backup-dev inspect-backup-prod snapshot
 .PHONY: up-prod-backup down-prod-backup
 up-prod-backup down-prod-backup logs-prod-backup .check-rollback-snapshot: SELECTED_ENV = PROD
 up-prod-backup down-prod-backup logs-prod-backup .check-rollback-snapshot: COMPOSE_MODE = release
-up-prod-backup: ## Start only the backup worker using the recorded release
+up-prod-backup: .start-backup-worker ## Start only the backup worker using the recorded release
+.PHONY: .start-backup-worker
+.start-backup-worker:
 	@set -o pipefail; $(RELEASE_RUNTIME_IMAGES) --only-service backup >/dev/null
 	@set -e; \
 		db="$$( $(COMPOSE) ps -q $(BACKUP_DATABASE_SERVICE) )"; \
@@ -237,11 +245,15 @@ up-prod-backup: ## Start only the backup worker using the recorded release
 			{ echo 'Run the full production startup to initialize backup storage before starting the backup worker.' >&2; exit 1; }
 	$(COMPOSE) up -d --wait --no-deps --no-build --pull never backup
 
-down-prod-backup: ## Stop only the backup worker
+down-prod-backup: .stop-backup-worker ## Stop only the backup worker
+.PHONY: .stop-backup-worker
+.stop-backup-worker:
 	$(COMPOSE) stop backup
 
 .PHONY: logs-prod-backup
-logs-prod-backup: ## Show recent scheduled backup worker logs
+logs-prod-backup: .backup-worker-logs ## Show recent scheduled backup worker logs
+.PHONY: .backup-worker-logs
+.backup-worker-logs:
 	$(COMPOSE) logs --tail=200 $(BACKUP_SERVICE)
 
 .PHONY: .check-rollback-snapshot
@@ -257,10 +269,11 @@ restore-dev: ## Replace the configured database from BACKUP_SNAPSHOT; requires C
 restore-dev: BACKUP_WRITER_SERVICES = $(APPLICATION_SERVICE) $(BACKUP_SERVICE)
 restore-dev: CHECKED_ENV = DEV
 restore-prod: CHECKED_ENV = PROD
-restore-dev restore-prod:
-	@if [[ "$(CONFIRM)" != "$@" ]]; then \
+restore-dev restore-prod: restore-%: .restore-%
+.restore-%: .force
+	@if [[ "$(CONFIRM)" != "restore-$*" ]]; then \
 		echo "Refusing to replace the configured database."; \
-		echo "Run: make $@ CONFIRM=$@ BACKUP_SNAPSHOT=$(BACKUP_SNAPSHOT)"; \
+		echo "Run: make restore-$* CONFIRM=restore-$* BACKUP_SNAPSHOT=$(BACKUP_SNAPSHOT)"; \
 		exit 1; \
 	fi
 	$(MAKE) check-project CHECKED_ENV="$(CHECKED_ENV)"

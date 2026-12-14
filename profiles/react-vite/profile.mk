@@ -50,8 +50,9 @@ rm-dev: RM_DEPENDENCY_CACHE = dependencies="$(abspath $(FRONTEND_DIR))/node_modu
 	coverage="$(abspath $(FRONTEND_DIR))/coverage"; \
 	rm -rf -- "$$dependencies" "$$coverage" || (set -x; sudo -- rm -rf -- "$$dependencies" "$$coverage")
 
-.PHONY: run-dev-frontend
-run-dev-frontend: ## Run Vite dev server
+.PHONY: run-dev-frontend .run-frontend
+run-dev-frontend: .run-frontend ## Run Vite dev server
+.run-frontend:
 	cd $(FRONTEND_DIR) && pnpm dev
 
 .PHONY: build-frontend

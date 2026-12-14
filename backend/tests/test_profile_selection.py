@@ -293,9 +293,18 @@ def test_help_lists_commands_when_optional_makefiles_are_loaded() -> None:
 )
 @pytest.mark.parametrize("environment", ["dev", "prod"])
 def test_application_shell_is_shared(profile: str, application: str, environment: str) -> None:
-    shell = _make(f"SCAFFOLD_PROFILE={profile}", "--dry-run", f"shell-{environment}").stdout
-    assert f"-{environment} " in shell
-    assert f"exec {application} bash" in shell
+    other = "prod" if environment == "dev" else "dev"
+    shell = _make(
+        f"SCAFFOLD_PROFILE={profile}",
+        "--dry-run",
+        "PROJECT_NAME=tenant",
+        f"shell-{environment}",
+        f"shell-{other}",
+    ).stdout.splitlines()
+    assert len(shell) == 2
+    for command, env in zip(shell, (environment, other), strict=True):
+        assert f"COMPOSE_PROJECT_NAME=tenant-{env} " in command
+        assert command.endswith(f"exec {application} bash")
 
 
 @pytest.mark.parametrize(

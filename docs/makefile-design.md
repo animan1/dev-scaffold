@@ -42,6 +42,9 @@ inputs. Shared variables must never hardcode an environment. For example,
 `COMPOSE_DEV` and a shared `COMPOSE_MONITOR` that always resolves to prod are
 outside the convention. Use named inputs set on the target instead of custom
 Make functions invoked with `$(call ...)` and positional arguments.
+Environment-qualified targets set their inputs and delegate execution to a
+common target or pattern rule. Keep the execution separate for each environment
+when multiple goals are requested in one Make invocation.
 The same rule applies in profile includes. Changes to
 behavior across environments require agreement under the
 [environment carve-outs](makefile-environment-carve-outs.md).
