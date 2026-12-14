@@ -9,16 +9,16 @@ another production-only input.
 
 ## Development and production
 
-| Area | Development | Production |
+| Carve-out | What we gain | Pitfalls |
 | --- | --- | --- |
-| Application source | Run the live checkout, including uncommitted changes, so edits can take effect during development. | Deploy recorded immutable images for the current committed revision. Building those images requires a clean checkout. |
-| Startup | Use the development toolchain and Compose services. | Require release validation before first deployment or a release change. A same-release restart can reuse the successful deployment record. |
-| Ingress | Use local HTTP for development smoke checks. | Verify HTTPS whether the host or the application stack terminates TLS. Host ingress is optional. |
-| Database | Allow SQLite where supported or Compose PostgreSQL. PostgreSQL selection is independent of backups. | Use the production PostgreSQL service. |
-| Backup availability | Backups are opt-in. When enabled, use the development project's own working repository and a separate configured publication path. | Backups are enabled by default and use the production project's own working repository and configured publication path. |
-| Backup revision | Read Git `HEAD` at backup time because the app reloads source after startup. A dirty checkout can contain changes beyond that commit. | Record the database-compatible revision of the running release and its immutable image identity. |
-| Release history | Source iteration does not create production promotion records or rollback points. | Before a release-changing migration, record the previous release and its pre-migration snapshot. |
-| Cleanup selections | The full cleanup list includes development volumes and checkout-local SQLite, caches, and legacy backup artifacts. | The suggested list covers containers, release records, and the default env file. Deleting Compose volumes requires explicit selection. |
+| Application source. Dev runs the live checkout, including uncommitted edits. Prod runs recorded immutable images for the current committed revision. | Fast feedback in dev and a reproducible revision in prod. | A successful dev run can depend on changes absent from the release. Packaging or image startup can fail independently. |
+| Startup. Dev uses the development toolchain and Compose services. Prod requires recorded validation before first deployment or a release change and can reuse the record on a same-release restart. | Routine dev restarts stay quick. Prod gets a promotion gate and can restart from local release inputs. | Dev startup cannot expose missing release evidence. A same-release restart does not refresh validation. |
+| Ingress. Dev smoke uses local HTTP. Prod verifies HTTPS with either host or application TLS termination. | Dev needs no local certificate setup. Prod verifies the protocol users actually use. | Dev smoke cannot catch certificate trust, redirect, or secure-cookie problems. |
+| Database. Dev can use SQLite where supported or Compose PostgreSQL. Prod uses PostgreSQL. PostgreSQL selection is independent of backups. | A lightweight dev setup remains available, with PostgreSQL available for parity checks. | SQLite can hide PostgreSQL-specific migration, constraint, or concurrency problems. |
+| Backup availability. Dev opts in. Prod enables backups by default. Each uses its own repository and publication path. | A normal dev session avoids backup setup and writes. Prod starts with backups available. | Dev can accumulate data with no recovery point and ordinary dev exercises skip backup and restore behavior. |
+| Backup revision. Dev reads Git `HEAD` at capture time. Prod records the database-compatible running release and immutable image identity. | Dev metadata follows source edits after startup. Prod identifies the deployed runtime for recovery. | A dev snapshot taken after uncommitted migration changes can describe a schema that the recorded commit cannot reproduce. |
+| Release history. Dev source iteration creates no production promotion records or rollback points. Prod records the previous release and pre-migration snapshot before a release-changing migration. | Dev iteration stays lightweight. Prod retains a specific recovery point across a failed update. | Dev cannot exercise history-based rollback. A dev restore needs a separately chosen revision and snapshot. |
+| Cleanup selections. The full dev list includes volumes and checkout-local artifacts. The suggested prod list includes containers, release records, and the default env file. Prod volumes require explicit selection. | Dev supports a clean reset. Routine prod cleanup preserves the Compose database and working backups. | Copying the full dev list deletes local data. Copying the suggested prod list leaves volumes behind, so a subsequent startup can reuse old data. |
 
 Environment-specific project names, env files, ports, credentials, and backup
 locations are inputs to the same commands. Backup publication, storage
@@ -27,10 +27,8 @@ contracts when applicable.
 
 ## Ephemeral release validation
 
-- Run the recorded production images in a separate Compose project with
-  disposable configuration, credentials, and data. Integration tests can write
-  to this data, and `rm-ephemeral` removes the disposable volumes.
-- Exercise the production ingress behavior using local ports and test inputs,
-  without relying on shared host ingress or public DNS.
-- Record validation for production promotion while leaving the running dev and
-  prod projects alone.
+| Carve-out | What we gain | Pitfalls |
+| --- | --- | --- |
+| Disposable project. Run recorded production images with separate configuration, credentials, and data. Integration tests may write to it. `rm-ephemeral` removes its volumes. | Exercise the release with writable tests while the running dev and prod stacks keep their data. | Disposable fixtures can miss data-dependent migration failures. A failed cleanup can leave resources or ports occupied. |
+| Local ingress. Exercise production ingress behavior using local ports and test inputs without shared host ingress or public DNS. | Run the same release checks on a laptop and in CI. | Production DNS, proxy routing, and certificate trust still need verification on the deployment host. |
+| Promotion evidence. Record ephemeral validation for production promotion without changing the running dev or prod project. | The deployment gate can reuse checks on the recorded images. | Passing validation does not establish that the destination's private configuration or persistent data will work. |
