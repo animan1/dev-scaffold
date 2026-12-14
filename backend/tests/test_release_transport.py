@@ -324,7 +324,8 @@ def test_download_prepares_the_exact_revision(
 
 @pytest.mark.parametrize("compose_succeeds", [True, False])
 @pytest.mark.parametrize(
-    ("environment", "keep_records"), [("prod", False), ("ephemeral", False), ("prod", True)]
+    ("environment", "keep_records"),
+    [("prod", False), ("ephemeral", False), ("prod", True), ("dev", True)],
 )
 def test_remove_environment_clears_only_owned_release_state(
     tmp_path: Path, compose_succeeds: bool, environment: str, keep_records: bool
@@ -370,6 +371,7 @@ def test_remove_environment_clears_only_owned_release_state(
         text=True,
     )
     assert (result.returncode == 0) == compose_succeeds, result.stderr
+    assert (directory / "deployment.lock").is_file()
     records_removed = compose_succeeds and not keep_records
     assert all(path.exists() != records_removed for path in removed)
     assert all(path.exists() == (environment != "prod" or not records_removed) for path in evidence)

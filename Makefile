@@ -416,9 +416,9 @@ RM_ITEMS = $(RM_DEFAULT_ITEMS)
 rm-prod: RM_DEFAULT_ITEMS = containers release-records env
 rm-prod: RM_ITEMS = $(RM_DEFAULT_ITEMS) volumes
 rm-prod: RM_HELP = https://github.com/animan1/dev-scaffold/blob/main/docs/makefile-workflows.md\#production-cleanup
-rm-prod: RM_STATE_WRAPPER = $(RM_STATE_COMMAND) $(if $(filter release-records,$(CONFIRM)),,--keep-release-records) --remove env
 rm-prod: ## Remove selected production resources listed in CONFIRM
 
+RM_STATE_WRAPPER = $(RM_STATE_COMMAND) $(if $(filter release-records,$(CONFIRM)),,--keep-release-records) --remove env
 rm-dev rm-prod:
 	@$(if $(and $(strip $(CONFIRM)),$(if $(filter-out $(RM_ITEMS),$(CONFIRM)),,yes)),true,echo 'Run make $@ CONFIRM="$(RM_DEFAULT_ITEMS)" or list only the items to remove.' >&2; $(if $(RM_HELP),echo 'See $(RM_HELP) for database and backup cleanup.' >&2;) exit 1)
 	@$(if $(and $(filter volumes,$(CONFIRM)),$(if $(filter containers,$(CONFIRM)),,yes)),echo 'Include containers in CONFIRM when removing volumes.' >&2; exit 1,true)

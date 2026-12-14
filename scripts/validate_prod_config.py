@@ -655,7 +655,7 @@ def deployment_state_path(directory, project, environment="prod"):
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project):
         raise ConfigurationError("Deployment state needs a valid Compose project name")
     project_dir = base.resolve() / project
-    if environment not in ("prod", "ephemeral"):
+    if environment not in ("dev", "prod", "ephemeral"):
         raise ConfigurationError("Invalid deployment state environment")
     state = project_dir / environment
     if project_dir.is_symlink() or state.is_symlink():
@@ -670,7 +670,7 @@ def prepare_deployment_state(directory, project, environment="prod"):
     except OSError:
         raise ConfigurationError("Unable to prepare the deployment state directory") from None
     verify_deployment_state(state)
-    label = "Production" if environment == "prod" else "Ephemeral"
+    label = {"dev": "Development", "prod": "Production", "ephemeral": "Ephemeral"}[environment]
     print(f"{label} deployment state directory ready: {state}")
 
 
@@ -679,7 +679,7 @@ def verify_deployment_state(state):
         info = state.stat()
     except FileNotFoundError:
         raise ConfigurationError(
-            "Deployment state is missing. Run make prepare-prod first."
+            f"Deployment state is missing. Run make prepare-{state.name} first."
         ) from None
     if (
         not stat.S_ISDIR(info.st_mode)
@@ -803,17 +803,16 @@ class ConfigurationPreparation:
             prepare_local_tls(
                 public_host or "127.0.0.1", generate=local_tls == "1", fix=self.fix
             )
-        if self.dev:
-            return
         directory = values.get("DEPLOYMENT_STATE_DIR") or str(
             Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state")
             / "dev-scaffold"
         )
-        project = config["name"].removesuffix("-prod")
+        environment = "dev" if self.dev else "prod"
+        project = config["name"].removesuffix(f"-{environment}")
         if self.fix:
-            prepare_deployment_state(directory, project)
+            prepare_deployment_state(directory, project, environment)
         else:
-            verify_deployment_state(deployment_state_path(directory, project))
+            verify_deployment_state(deployment_state_path(directory, project, environment))
 
     def run(self):
         values = read_prod_inputs(self.path)

@@ -128,6 +128,7 @@ def test_rm_removes_only_selected_compose_resources(environment: str, confirm: s
         "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
     ).stdout
     assert f"COMPOSE_PROJECT_NAME=tenant-{environment}" in output
+    assert f'--environment "{environment}" --keep-release-records --remove env' in output
     assert "profiles/immutable-backup/compose.yml" in output
     assert "profiles/immutable-backup/publication.compose.yml" not in output
     down = "down -v --remove-orphans" if "volumes" in confirm else "down --remove-orphans"

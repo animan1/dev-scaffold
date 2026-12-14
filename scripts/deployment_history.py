@@ -307,7 +307,7 @@ def main():
     parser.add_argument("--migration-only", action="store_true")
     parser.add_argument("--promotion-services", nargs=2, metavar=("BACKEND", "WEB"))
     parser.add_argument("--deploy", nargs=argparse.REMAINDER)
-    parser.add_argument("--environment", choices=("prod", "ephemeral"), default="prod")
+    parser.add_argument("--environment", choices=("dev", "prod", "ephemeral"), default="prod")
     parser.add_argument("--keep-release-records", action="store_true")
     parser.add_argument("--remove", nargs=argparse.REMAINDER)
     options = parser.parse_args()

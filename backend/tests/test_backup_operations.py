@@ -413,6 +413,7 @@ def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
     fake_docker.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     env_file = tmp_path / ".env.dev"
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     command = ["make", f"SCAFFOLD_PROFILE={profile}", f"DEV_ENV_FILE={env_file}", "prepare-dev"]
     run = subprocess.run(command, cwd=_repository_root(), capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
@@ -421,6 +422,8 @@ def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
     assert prepared.count("BACKUP_PUBLICATION_PATH=") == 1
     assert 'dev-scaffold-dev/backups-publication"' in prepared
     assert env_file.stat().st_mode & 0o777 == 0o600
+    state = tmp_path / "state/dev-scaffold/dev-scaffold/dev"
+    assert state.stat().st_mode & 0o777 == 0o700
 
     existing = (
         "DEV_COMPOSE_PROFILES=\nHOST_INGRESS=0\nLOCAL_TLS=0\nBACKUP_PASSWORD=preserve-me\n"
