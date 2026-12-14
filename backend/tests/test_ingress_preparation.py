@@ -29,7 +29,7 @@ def test_saved_tls_mode_selects_the_production_verification_url(tmp_path: Path) 
     assert private.read_text() == (
         'HOST_INGRESS=0\nLOCAL_TLS=1\nHOST_INGRESS_PORT=18080\nOTHER_SETTING="keep this"\n'
     )
-    command = ["make", "--dry-run", f"PROD_ENV_FILE={private}", "verify-prod"]
+    command = ["make", "--dry-run", f"ENV_FILE_PROD={private}", "verify-prod"]
     output = subprocess.check_output(command, cwd=root, text=True)
     assert "https://127.0.0.1:18443/api/healthz" in output
     overridden = subprocess.check_output([*command, "HOST_INGRESS=1"], cwd=root, text=True)

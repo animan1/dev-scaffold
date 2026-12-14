@@ -188,7 +188,7 @@ def test_ci_cleans_up_release_validation_and_reports_failure(
 
     result = _make(f"MAKE={make}", "ci-ephemeral", check=False)
 
-    expected = ["setup", "check"]
+    expected = ["prepare-dev", "setup", "check"]
     if failure != "check":
         expected += ["build", "image-check"]
     if failure not in ("check", "image-check"):
@@ -291,20 +291,36 @@ def test_help_lists_commands_when_optional_makefiles_are_loaded() -> None:
 @pytest.mark.parametrize(
     ("profile", "application"), [("react-vite", "backend"), ("server-rendered-django", "app")]
 )
-def test_application_shells_and_production_migrations_are_shared(
-    profile: str, application: str
-) -> None:
-    for environment in ("dev", "prod"):
-        shell = _make(f"SCAFFOLD_PROFILE={profile}", "--dry-run", f"shell-{environment}").stdout
-        assert f"-{environment} " in shell
-        assert f"exec {application} bash" in shell
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+def test_application_shell_is_shared(profile: str, application: str, environment: str) -> None:
+    other = "prod" if environment == "dev" else "dev"
+    shell = _make(
+        f"SCAFFOLD_PROFILE={profile}",
+        "--dry-run",
+        "PROJECT_NAME=tenant",
+        f"shell-{environment}",
+        f"shell-{other}",
+    ).stdout.splitlines()
+    assert len(shell) == 2
+    for command, env in zip(shell, (environment, other), strict=True):
+        assert f"COMPOSE_PROJECT_NAME=tenant-{env} " in command
+        assert command.endswith(f"exec {application} bash")
+
+
+@pytest.mark.parametrize(
+    ("profile", "application"), [("react-vite", "backend"), ("server-rendered-django", "app")]
+)
+def test_production_migrations_are_shared(profile: str, application: str) -> None:
     migration = _make(f"SCAFFOLD_PROFILE={profile}", "--dry-run", "migrate-prod").stdout
-    assert "--migration-only --backup" in migration
+    assert "--migration-only" in migration
+    assert "--backup" in migration
     command = _make(
         f"SCAFFOLD_PROFILE={profile}",
         "--dry-run",
         ".migrate-release",
-        "COMPOSE=$(COMPOSE_PROD)",
+        "SELECTED_ENV=PROD",
+        "COMPOSE_MODE=release",
+        "COMPOSE=$(COMPOSE_COMMAND)",
         "RELEASE_START_FLAGS=--pull never",
     ).stdout
     assert f"run --rm --no-deps --pull never {application} python -m app.manage migrate" in command

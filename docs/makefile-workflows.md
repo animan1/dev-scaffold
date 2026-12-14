@@ -181,12 +181,12 @@ to infra; these commands operate on their current host.
 
 On a host with backup storage and credentials configured, choose `prod` or
 `dev` for `<env>`. Set
-`DEV_COMPOSE_PROFILES=--profile backup` and a private `BACKUP_PASSWORD` in `deploy/.env.dev`.
+`COMPOSE_PROFILES_DEV=backup` and a private `BACKUP_PASSWORD` in `deploy/.env.dev`.
 Use `deploy/.env.dev.example` as the starting template, then run `make prepare-dev`
 and `make setup` before `make up-dev`. React/Vite can use the Compose PostgreSQL
 service independently by setting `DATABASE_URL` to its PostgreSQL URL.
 Backup preparation sets `DATABASE_URL` only when missing. Django reads the
-same setting. Run `make migrate` before backing up a fresh database. Any
+same setting. Run `make migrate-dev` before backing up a fresh database. Any
 existing SQLite file is preserved. Set `BACKUP_PUBLICATION_PATH` in
 `deploy/.env.dev` to a directory separate from production. Both environments
 copy snapshots from their working repositories to their configured host paths.
@@ -203,7 +203,7 @@ Development uses a Compose-managed working repository under its own project.
 development app reloads source changes after `make up-dev`. The checkout can
 have uncommitted changes, so the recorded commit may describe only part of the
 source the app was running.
-`make rm-dev CONFIRM="containers volumes env sqlite legacy-backups caches"`
+`make rm-dev CONFIRM="containers release-records env caches volumes sqlite legacy-backups"`
 removes the entire development stack and its checkout-local state. List only
 the items you want to remove. `volumes` requires `containers` and includes
 the Compose database and working backup repository. `env` removes the
@@ -211,6 +211,9 @@ default `deploy/.env.dev`. `sqlite`, `legacy-backups`, and `caches` remove
 the checkout SQLite files, legacy backup artifacts, and generated dependency
 caches respectively. Save the env file with any dev repository you keep for
 recovery. Custom env files and host publication repositories are preserved.
+`make history-dev` and `make history-prod` show startup and migration attempts.
+Explicit migration takes a backup when backups are enabled. The
+`release-records` cleanup item removes the selected project's attempt history.
 
 The configured backup worker periodically creates a backup and runs the same
 restore test as `backup-test-prod` after each successful backup. It records
@@ -220,6 +223,11 @@ restore. To run the test on demand:
 ```sh
 make backup-test-prod
 ```
+
+Use `make backup-test-dev` for the same restore test against the development
+database. `make inspect-backup-dev` and `make inspect-backup-prod` refresh
+backup freshness from the corresponding working repository. These commands use
+the backup image prepared by `make setup` in dev or the recorded release in prod.
 
 This tests database restorability without stopping application writers. It uses
 resources on the existing database server and does not test application behavior
@@ -331,6 +339,14 @@ Database-only startup does not migrate or start the application; `up-prod`
 follows only after successful restore. Infra directs traffic to
 the replacement after verification. Database writes after the selected snapshot
 are not recovered by this workflow.
+
+### Production cleanup
+
+`make rm-prod CONFIRM="containers release-records env caches"` removes the production
+containers, local release records, default `deploy/.env.prod`, and checkout dependency caches. Add
+`volumes` to also remove the Compose database and working backup repository.
+This option requires `containers`. Custom env files and host publication
+repositories are preserved.
 
 ## Service-level operations
 

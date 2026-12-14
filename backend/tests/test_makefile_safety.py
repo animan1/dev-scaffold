@@ -36,11 +36,11 @@ def test_ephemeral_refuses_to_mutate_a_persistent_project(
     private.write_text("existing configuration\n")
     result = _make(
         target,
-        "DEV_COMPOSE_PROJECT=existing-dev",
-        "PROD_COMPOSE_PROJECT=existing-prod",
-        f"EPHEMERAL_COMPOSE_PROJECT=existing-{environment}",
-        f"EPHEMERAL_ENV_FILE={private}",
-        f"COMPOSE_EPHEMERAL=sh {compose}",
+        "COMPOSE_PROJECT_DEV=existing-dev",
+        "COMPOSE_PROJECT_PROD=existing-prod",
+        f"COMPOSE_PROJECT_EPHEMERAL=existing-{environment}",
+        f"ENV_FILE_EPHEMERAL={private}",
+        f"COMPOSE=sh {compose}",
         check=False,
     )
     assert result.returncode != 0
@@ -49,18 +49,21 @@ def test_ephemeral_refuses_to_mutate_a_persistent_project(
     assert private.read_text() == "existing configuration\n"
 
 
-@pytest.mark.parametrize("environment", ["dev", "ephemeral"])
-def test_rm_prod_requires_a_distinct_project(environment: str) -> None:
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+@pytest.mark.parametrize("collision", ["other", "ephemeral"])
+def test_rm_requires_a_distinct_project(environment: str, collision: str) -> None:
+    other = "prod" if environment == "dev" else "dev"
+    collision = other if collision == "other" else collision
     result = _make(
-        "rm-prod",
-        "CONFIRM=rm-prod",
-        "DEV_COMPOSE_PROJECT=existing-dev",
-        "EPHEMERAL_COMPOSE_PROJECT=existing-ephemeral",
-        f"PROD_COMPOSE_PROJECT=existing-{environment}",
+        f"rm-{environment}",
+        "CONFIRM=containers",
+        f"COMPOSE_PROJECT_{other.upper()}=existing-{other}",
+        "COMPOSE_PROJECT_EPHEMERAL=existing-ephemeral",
+        f"COMPOSE_PROJECT_{environment.upper()}=existing-{collision}",
         check=False,
     )
     assert result.returncode != 0
-    assert "must be distinct from both dev and ephemeral" in result.stderr
+    assert f"must be distinct from both {other} and ephemeral" in result.stderr
 
 
 def test_precommit_runs_as_a_recipe() -> None:
@@ -82,7 +85,7 @@ def test_react_profile_dependency_lock_selects_both_package_managers() -> None:
 
 def test_react_profile_exposes_django_migration_commands() -> None:
     migrations = _make("--dry-run", "migrations").stdout
-    migrate = _make("--dry-run", "migrate").stdout
+    migrate = _make("--dry-run", "migrate-dev").stdout
 
     assert "python -m app.manage makemigrations" in migrations
     assert "python -m app.manage migrate" in migrate
@@ -91,8 +94,8 @@ def test_react_profile_exposes_django_migration_commands() -> None:
 
 
 def test_react_profile_exposes_django_development_helpers() -> None:
-    superuser = _make("--dry-run", "superuser").stdout
-    shell = _make("--dry-run", "shell").stdout
+    superuser = _make("--dry-run", "superuser-dev").stdout
+    shell = _make("--dry-run", "django-shell-dev").stdout
 
     assert superuser.index("python -m app.manage migrate") < superuser.index(
         "python -m app.manage createsuperuser"
@@ -101,46 +104,90 @@ def test_react_profile_exposes_django_development_helpers() -> None:
     assert "python -m app.manage shell" in shell
 
 
-def test_down_preserves_development_volumes() -> None:
-    output = _make("--dry-run", "down-dev", "DEV_ENV_FILE=").stdout
-    assert (
-        "docker compose --project-directory deploy -f deploy/docker-compose.dev.yml down" in output
-    )
-    assert "down -v" not in output
-
-
-def test_rm_dev_requires_explicit_confirmation() -> None:
-    result = _make("rm-dev", check=False)
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+@pytest.mark.parametrize("confirmation", ["", "volumes", "containers typo"])
+def test_rm_requires_valid_confirmation(environment: str, confirmation: str) -> None:
+    result = _make(f"rm-{environment}", f"CONFIRM={confirmation}", check=False)
     assert result.returncode != 0
-    assert (
-        'make rm-dev CONFIRM="containers volumes env sqlite legacy-backups caches"' in result.stderr
-    )
-    assert _make("rm-dev", "CONFIRM=volumes", check=False).returncode != 0
-    assert _make("rm-dev", "CONFIRM=containers typo", check=False).returncode != 0
+    if confirmation == "volumes":
+        assert "Include containers" in result.stderr
+    else:
+        assert f"Run make rm-{environment} CONFIRM=" in result.stderr
+    assert "down " not in result.stdout
 
 
-def test_confirmed_rm_dev_removes_development_volumes_and_cache() -> None:
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+@pytest.mark.parametrize("confirm", ["containers", "containers volumes"])
+def test_rm_removes_only_selected_compose_resources(environment: str, confirm: str) -> None:
     output = _make(
-        "--dry-run", "rm-dev", "CONFIRM=containers volumes caches", "DEV_ENV_FILE="
+        "--dry-run",
+        f"rm-{environment}",
+        f"CONFIRM={confirm}",
+        "PROJECT_NAME=tenant",
+        "COMPOSE_PROFILES_DEV=backup",
+        "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
     ).stdout
-    assert (
-        "docker compose --project-directory deploy -f deploy/docker-compose.dev.yml --profile '*' down -v"
-        in output
-    )
-    assert output.index("down -v --remove-orphans") < output.index("frontend/node_modules")
-    assert output.index("down -v --remove-orphans") < output.index("frontend/coverage")
+    assert f"COMPOSE_PROJECT_NAME=tenant-{environment}" in output
+    assert f'--environment "{environment}" --keep-release-records --remove env' in output
+    assert "profiles/immutable-backup/compose.yml" in output
+    assert "profiles/immutable-backup/publication.compose.yml" not in output
+    down = "down -v --remove-orphans" if "volumes" in confirm else "down --remove-orphans"
+    assert down in output
+    assert "rm -f -- deploy/.env." not in output
+
+
+@pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
+def test_confirmed_rm_dev_removes_development_volumes_and_profile_cache(profile: str) -> None:
+    output = _make(
+        "--dry-run",
+        "rm-dev",
+        "CONFIRM=containers volumes caches",
+        "ENV_FILE_DEV=/dev/null",
+        "COMPOSE_PROFILES_DEV=",
+        "DATABASE_URL_DEV=",
+        f"SCAFFOLD_PROFILE={profile}",
+    ).stdout
+    assert "down -v --remove-orphans" in output
+    for cache in ("frontend/node_modules", "frontend/coverage"):
+        if profile == "react-vite":
+            assert output.index("down -v --remove-orphans") < output.index(cache)
+        else:
+            assert cache not in output
+    assert " up " not in output
     assert "db.sqlite3" not in output
     assert ".local/backups-dev" not in output
 
 
 def test_rm_dev_clears_checkout_state_and_preserves_custom_config() -> None:
-    items = "CONFIRM=env sqlite legacy-backups"
-    default = _make("--dry-run", "rm-dev", items, "DEV_COMPOSE_PROFILES=").stdout
-    custom = _make("--dry-run", "rm-dev", items, "DEV_ENV_FILE=/custom/dev.env").stdout
-    assert "rm -f -- deploy/.env.dev" in default
-    assert "rm -f -- /custom/dev.env" not in custom
-    assert "rm -f -- deploy/.env.dev" not in custom
+    default = _make("--dry-run", "rm-dev", "CONFIRM=sqlite legacy-backups").stdout
     for path in ("backend/src/app/db.sqlite3", ".local/backups-dev", ".local/recovery-dev.env"):
         assert path in default
     assert "down " not in default
     assert "frontend/node_modules" not in default
+
+
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+def test_rm_env_only_removes_the_default_file(environment: str) -> None:
+    target = f"rm-{environment}"
+    default = _make("--dry-run", target, "CONFIRM=env").stdout
+    custom = _make(
+        "--dry-run",
+        target,
+        "CONFIRM=env",
+        f"ENV_FILE_{environment.upper()}=/custom/{environment}.env",
+    ).stdout
+    assert f"rm -f -- deploy/.env.{environment}" in default
+    assert "rm -f" not in custom
+
+
+@pytest.mark.parametrize("environment", ["dev", "ephemeral"])
+def test_rollback_refuses_nonproduction_targets(environment: str) -> None:
+    result = subprocess.run(
+        ["make", "--no-print-directory", f"rollback-{environment}", "CONFIRM=rollback-prod"],
+        cwd=_repository_root(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "Rollback requires make rollback-prod." in result.stderr

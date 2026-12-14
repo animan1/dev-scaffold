@@ -92,8 +92,8 @@ The application origin remains loopback-only. HTTP at
 locally generated certificate causes the expected browser warning. `smoke`
 accepts that test certificate and verifies the redirect, customer page, admin
 redirect, and secure CSRF cookie. `down` stops the stack while preserving its
-database, static, and media volumes. Override `EPHEMERAL_HTTP_PORT` and
-`EPHEMERAL_HTTPS_PORT` when those loopback ports are occupied.
+database, static, and media volumes. Override `HTTP_PORT_EPHEMERAL` and
+`HTTPS_PORT_EPHEMERAL` when those loopback ports are occupied.
 
 In a downstream repository that selects this profile, the equivalent commands
 are `make up-ephemeral HOST_INGRESS=0`, `make verify-ephemeral HOST_INGRESS=0`,
@@ -140,10 +140,10 @@ Set a unique project name and unused port when the directory defaults are not
 suitable:
 
 ```bash
-make up-dev PROJECT_NAME=example-site DEV_HTTP_PORT=18123
-make migrate PROJECT_NAME=example-site DEV_HTTP_PORT=18123
-make verify-dev PROJECT_NAME=example-site DEV_HTTP_PORT=18123
-make down-dev PROJECT_NAME=example-site DEV_HTTP_PORT=18123
+make up-dev PROJECT_NAME=example-site HTTP_PORT_DEV=18123
+make migrate PROJECT_NAME=example-site HTTP_PORT_DEV=18123
+make verify-dev PROJECT_NAME=example-site HTTP_PORT_DEV=18123
+make down-dev PROJECT_NAME=example-site HTTP_PORT_DEV=18123
 ```
 
 ## Downstream boundary

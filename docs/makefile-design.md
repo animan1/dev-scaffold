@@ -31,12 +31,34 @@ Internal targets that run inside a container put `-in-container` last, as in
 
 Reserve environment suffixes `_DEV`, `_PROD`, and `_EPHEMERAL` for primitive
 Make inputs such as a Compose project name, env file, port, or list of Compose
-files. A primitive may have a computed default, for example
+files. Each Compose invocation requires its selected env file. A primitive may have a computed default, for example
 `COMPOSE_PROJECT_DEV ?= $(PROJECT_NAME)-dev`. Keep the corresponding inputs
 for each environment together so their differences are directly inspectable.
 
-Use one environment-neutral recipe or Make function to assemble commands from
-these inputs. A complete command such as `COMPOSE_DEV` is outside the convention. The same rule applies in profile includes. Changes to
+Environment-qualified variables and assignments on environment-qualified targets
+hold only data values, including arguments to flags. Shared code owns command
+names, subcommands, flags, and workflow decisions. Every environment variant of
+a target explicitly assigns the same set of variables. An empty value can
+represent an unset optional input, with the same meaning in every environment.
+It cannot implicitly disable a workflow step.
+
+Use the environment name to select inputs. A workflow step may differ when an
+actual input differs, or when an agreed carve-out requires it. This applies to
+Make, scripts, and Compose, including booleans derived from the environment.
+Test shared behavior with matching inputs and test approved exceptions separately.
+
+Use one environment-neutral recipe or shared variable to assemble commands from
+these inputs. Select the environment at the target or call site. Shared Make
+variables and functions must use that selection to look up the corresponding
+inputs. Shared variables must never hardcode an environment. For example,
+`COMPOSE_DEV` and a shared `COMPOSE_MONITOR` that always resolves to prod are
+outside the convention. Use named inputs set on the target instead of custom
+Make functions invoked with `$(call ...)` and positional arguments.
+Concrete environment-qualified targets only set target-specific inputs or
+provide help text. Define dependencies and recipes in wildcard rules such as
+`shell-%: .shell-% ;`. Keep the execution separate for each environment when
+multiple goals are requested in one Make invocation.
+The same rule applies in profile includes. Changes to
 behavior across environments require agreement under the
 [environment carve-outs](makefile-environment-carve-outs.md).
 
@@ -71,11 +93,11 @@ Subcommands are listed as **Invokes:** at the end of the result.
 | `restart-<env>[-<service>]` | Stop and start selected services using normal startup behavior, preserving configuration and data; stop on failure. **Invokes:** `down-<env>[-<service>]`, then `up-<env>[-<service>]` with the same selectors | Lifecycle |
 | `rollback-<env>` | Restore the previous release and pre-migration snapshot from the most recent release-changing deployment attempt, requiring per-invocation `CONFIRM=rollback-<env>` to authorize database replacement. Resolve the pair once and check out its release commit before downloading; reject missing records, artifacts or snapshots before changing services or application data, and stop on failure. Optional `RELEASE_REVISION` and `BACKUP_SNAPSHOT` must be supplied together to override the pair. **Invokes:** `download`, `image-check`, `restore-<env>`, `up-<env>`, then `verify-<env>` using that pair | Lifecycle |
 | `down-<env>[-<service>]` | Selected services stopped, with configuration and data preserved. Without a service selector, stop the environment's services | Lifecycle |
-| `rm-<env>` | Remove environment containers and Compose-managed data. For dev, require a per-invocation `CONFIRM` list drawn from `containers volumes env sqlite legacy-backups caches`. For prod, require per-invocation `CONFIRM=rm-prod` and clear the project's local deployment history, retained releases, and generated release manifests and validation evidence in the checkout. Preserve host-owned configuration, backup repositories, and shared Docker images | Lifecycle |
+| `rm-<env>` | Remove the resources named in the per-invocation `CONFIRM` list. The suggested prod list is `containers release-records env caches`. Prod volumes require explicit selection. Ephemeral defaults to removing its disposable containers, volumes, release records, and env file. Preserve custom env files, published backups, and shared Docker images | Lifecycle |
 | `backup-<env>` | Create an encrypted database snapshot with its database-compatible full release revision and immutable release identity stored in the backup repository, apply configured retention, and check backup integrity; no application deployment. Identify the logical deployment independently of the host name; reject an unknown compatible revision rather than inferring it from the checkout. Report the exact snapshot ID created. **Invokes:** `prepare-<env>` for standalone runs to validate backup credentials and prepare backup storage | Data administration |
 | `snapshots-<env>` | List restorable database snapshots and their release revisions for the configured logical deployment; no repository initialization, snapshot creation, or application-data changes. With `SELECT=newest ENV_FILE=<path>`, select the newest snapshot once and atomically write owner-only shell-quoted exports of `BACKUP_SNAPSHOT` and `RELEASE_REVISION`; reject missing or inconsistent release metadata without falling back, and invalidate an existing output file on failure | Data administration |
 | `restore-<env>` | Replace the environment's database from `BACKUP_SNAPSHOT`, requiring an explicit snapshot ID and per-invocation `CONFIRM=restore-<env>`. Stop application writers before replacement and leave them stopped for explicit startup; use normal database startup and storage initialization. No application deployment or automatic migration reversal. **Invokes:** `down-<env>-<service>` for each configured writer, then `up-<env>-<service>` for the database service before restoring | Data administration |
-| `migrate-<env>` | Apply existing migration files using the environment's application runtime, only after a successful backup; no migration-file generation or application deployment. Backup failure prevents migration. **Invokes:** `backup-<env>` | Data administration |
+| `migrate-<env>` | Apply existing migration files using the environment's application runtime. When backups are enabled, require a successful backup first. No migration-file generation or application deployment. **Invokes:** `backup-<env>` when enabled | Data administration |
 | `superuser-<env>` | Create an administrative application account interactively; no implicit migration or application deployment | Data administration |
 | `check` | Run all configured source-quality gates across the selected application's components: formatting checks, lint, type checks, tests and coverage thresholds, migration consistency, and framework checks. The required gates are identical locally and in CI; no source fixes or deployment. **Invokes:** `format-check`, `lint`, `typecheck`, `migrations-check`, `framework-check`, then `test COVERAGE=1`, stopping on failure | Validation |
 | `ci-ephemeral` | Reproduce unattended source and release acceptance using disposable resources; wait for readiness before runtime checks, stop on failure, and always clean up ephemeral resources. No publication or persistent deployment changes. **Invokes:** `setup`, `check`, `build`, `image-check`, `prepare-ephemeral`, `up-ephemeral`, `integration-test-ephemeral`, `verify-ephemeral`, then `rm-ephemeral` | Validation |

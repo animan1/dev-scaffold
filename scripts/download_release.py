@@ -206,10 +206,7 @@ def stage_retained_release(work, options, platform):
     for path in sorted((directory / "deployments").glob("*.json"), reverse=True):
         attempt = json.loads(path.read_text())
         previous = attempt.get("previous", {})
-        if (
-            attempt.get("compose_project") != options.compose_project
-            or previous.get("revision") != options.revision
-        ):
+        if previous.get("revision") != options.revision:
             continue
         artifacts = previous.get("artifacts", "")
         require(re.fullmatch(r"releases/[0-9a-f]{32}", artifacts), "invalid retained release path")
@@ -314,7 +311,6 @@ def main():
     parser.add_argument("--backup", action="store_true")
     parser.add_argument("--state")
     parser.add_argument("--project")
-    parser.add_argument("--compose-project")
     parser.add_argument("files", nargs="*", type=Path)
     try:
         options = parser.parse_intermixed_args()
@@ -328,7 +324,6 @@ def main():
                 options.files,
                 options.state,
                 options.project,
-                options.compose_project,
             )
         ):
             download(options)

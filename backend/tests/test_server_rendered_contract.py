@@ -65,31 +65,19 @@ def test_server_rendered_make_contract_and_quality_gates() -> None:
         assert command in check
 
 
-def test_server_rendered_teardown_is_safe_and_removal_is_guarded() -> None:
-    down = _make("--dry-run", "down-dev").stdout
-    assert "down --remove-orphans" in down
-    assert "down -v" not in down
-
-    removal = _make("rm-dev", check=False)
-    assert removal.returncode != 0
-    assert 'make rm-dev CONFIRM="containers volumes' in removal.stderr
-
-    confirmed = _make("--dry-run", "rm-dev", "CONFIRM=containers volumes caches").stdout
-    assert "down -v --remove-orphans" in confirmed
-    assert "node_modules" not in confirmed
-    assert " up " not in confirmed
-
-
 def test_server_rendered_diagnostics_use_selected_compose_and_help() -> None:
     help_output = _make("help").stdout
-    logs = _make("--dry-run", "logs-dev", "DEV_ENV_FILE=").stdout
-    ps = _make("--dry-run", "ps-dev", "DEV_ENV_FILE=").stdout
+    logs = _make("--dry-run", "logs-dev", "ENV_FILE_DEV=/dev/null").stdout
+    ps = _make("--dry-run", "ps-dev", "ENV_FILE_DEV=/dev/null").stdout
 
     assert "logs-dev" in help_output
     assert "ps-dev" in help_output
-    assert "profiles/server-rendered-django/compose.yml logs -f --tail=200" in logs
+    assert (
+        'profiles/server-rendered-django/compose.yml --env-file "/dev/null" logs -f --tail=200'
+        in logs
+    )
     assert "COMPOSE_PROJECT_NAME=" in logs
-    assert "profiles/server-rendered-django/compose.yml ps" in ps
+    assert 'profiles/server-rendered-django/compose.yml --env-file "/dev/null" ps' in ps
     assert "COMPOSE_PROJECT_NAME=" in ps
 
 
@@ -111,11 +99,23 @@ def test_prod_and_ephemeral_use_the_same_recorded_release_workflow() -> None:
         "--dry-run",
         "deploy-release",
         "HOST_INGRESS=1",
-        "COMPOSE=$(COMPOSE_PROD)",
+        "SELECTED_ENV=PROD",
+        "COMPOSE_MODE=release",
+        "COMPOSE=$(COMPOSE_COMMAND)",
         "RELEASE_PULL=true",
         "RELEASE_START_FLAGS=--pull never",
     ).stdout
-    ephemeral = _make("--dry-run", "up-ephemeral", "HOST_INGRESS=0").stdout
+    startup = _make("--dry-run", "up-ephemeral", "HOST_INGRESS=0").stdout
+    assert "--deploy" in startup and "deploy-release" in startup
+    ephemeral = _make(
+        "--dry-run",
+        "deploy-release",
+        "HOST_INGRESS=0",
+        "SELECTED_ENV=EPHEMERAL",
+        "COMPOSE_MODE=release",
+        "COMPOSE=$(COMPOSE_COMMAND)",
+        "RELEASE_PULL=true",
+    ).stdout
     for suffix, output in (("prod", production), ("ephemeral", ephemeral)):
         assert f"COMPOSE_PROJECT_NAME={project_name}-{suffix}" in output
         assert "profiles/server-rendered-django/backend.Dockerfile" not in output
@@ -132,14 +132,9 @@ def test_prod_and_ephemeral_use_the_same_recorded_release_workflow() -> None:
     assert "release-ci-only" not in production
     assert "pull app web" not in production
     assert "standalone.compose.yml" in ephemeral
-    assert "release-ci-only" in ephemeral
+    assert ".env.ephemeral.example" in startup
     assert "pull app web" not in ephemeral
     assert "deploy/.env.prod" not in ephemeral
-
-    down = _make("--dry-run", "down-prod").stdout
-    assert f"COMPOSE_PROJECT_NAME={project_name}-prod" in down
-    assert "down --remove-orphans" in down
-    assert "down -v" not in down
 
 
 def test_server_rendered_ephemeral_uses_local_tls_ingress() -> None:
@@ -165,9 +160,10 @@ def test_server_rendered_ephemeral_uses_local_tls_ingress() -> None:
         "SCAFFOLD_BACKUP_PROFILE=none",
         "HOST_INGRESS=0",
     ).stdout
-    assert "-subj '/CN=tenant.example'" in custom
+    assert "validate_prod_config.py" in custom
+    assert "--tls-directory" in custom
     assert "docker build" not in custom
-    assert '--cacert "' in custom
+    assert "--cacert '" in custom
     assert "DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,tenant.example" in custom
     assert "DJANGO_CSRF_TRUSTED_ORIGINS=https://tenant.example" in custom
     assert "Host: tenant.example" in custom
@@ -231,7 +227,7 @@ def test_server_rendered_dependency_lock_selects_its_python_project() -> None:
 
 def test_server_rendered_django_migration_commands_use_docker() -> None:
     migrations = _make("--dry-run", "migrations").stdout
-    migrate = _make("--dry-run", "migrate").stdout
+    migrate = _make("--dry-run", "migrate-dev").stdout
 
     assert "docker compose" in migrations
     assert "python -m app.manage makemigrations" in migrations
@@ -260,7 +256,7 @@ def test_development_startup_uses_selected_port_without_migrations(
             "ps-dev",
             f"SCAFFOLD_PROFILE={profile}",
             "PROJECT_NAME=tenant",
-            "DEV_HTTP_PORT=18123",
+            "HTTP_PORT_DEV=18123",
             "APP_HOST=dev.example",
         ],
         cwd=root,
@@ -305,8 +301,8 @@ def test_development_startup_uses_selected_port_without_migrations(
 
 def test_server_rendered_django_development_helpers_use_docker() -> None:
     help_output = _make("help").stdout
-    superuser = _make("--dry-run", "superuser").stdout
-    shell = _make("--dry-run", "shell").stdout
+    superuser = _make("--dry-run", "superuser-dev").stdout
+    shell = _make("--dry-run", "django-shell-dev").stdout
 
     assert "superuser" in help_output
     assert "shell" in help_output

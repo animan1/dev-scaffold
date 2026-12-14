@@ -34,14 +34,21 @@ def test_react_release_path_remains_selected_by_the_react_profile() -> None:
     verify = _make("react-vite", "--dry-run", "up-ephemeral", "verify-ephemeral", "HOST_INGRESS=0")
     integration = _make("react-vite", "--dry-run", "integration-test-ephemeral", "HOST_INGRESS=0")
     logs = _make("react-vite", "--dry-run", "logs-ephemeral", "HOST_INGRESS=0")
-    initialize = _make("react-vite", "--dry-run", "initialize-release", "COMPOSE=$(COMPOSE_PROD)")
+    initialize = _make(
+        "react-vite",
+        "--dry-run",
+        "initialize-release",
+        "SELECTED_ENV=PROD",
+        "COMPOSE_MODE=release",
+        "COMPOSE=$(COMPOSE_COMMAND)",
+    )
 
     assert 'backend/Dockerfile" --target prod' in build
     assert 'docker build -f "$context/deploy/nginx/Dockerfile"' in build
     assert "profiles/server-rendered-django" not in build
     assert "deploy/docker-compose.release.yml" in verify
     assert "--env-file deploy/releases/" in verify
-    assert "HOST_INGRESS_PORT=18082 PROD_HTTPS_PORT=18445" in verify
+    assert "HOST_INGRESS_PORT=18082" in verify
     assert "https://127.0.0.1:18445/api/healthz" in verify
     assert '"runtime-check"' in verify
     write_probe = integration.index("exec -T backend python -m app.manage test_deployment")
@@ -61,36 +68,13 @@ def test_react_release_path_remains_selected_by_the_react_profile() -> None:
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-def test_environment_namespaces_do_not_inherit_global_compose_project(
-    profile: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("COMPOSE_PROJECT_NAME", "tenant-prod")
-    for suffix, targets in (
-        ("dev", ("up-dev", "down-dev", "rm-dev", "logs-dev", "ps-dev")),
-        ("prod", ("up-prod", "down-prod", "prepare-prod")),
-        ("ephemeral", ("up-ephemeral", "verify-ephemeral", "logs-ephemeral", "down-ephemeral")),
-    ):
-        output = _make(profile, "PROJECT_NAME=tenant", "--dry-run", *targets)
-        projects = re.findall(r"COMPOSE_PROJECT_NAME=([^\s]+)", output)
-        assert projects
-        assert set(projects) == {f"tenant-{suffix}"}
-    verification = _make(profile, "--dry-run", "verify-ephemeral", "HOST_INGRESS=0")
-    assert "docker compose" in verification and " logs || true" in verification
-    assert "migrate" not in verification
+@pytest.mark.parametrize("environment", ["prod", "ephemeral"])
+def test_recorded_release_teardown_needs_no_manifest(profile: str, environment: str) -> None:
     missing_release = "RELEASE_FILE=/nonexistent/current-release.env"
-    stopped_prod = _make(profile, "--dry-run", "down-prod", missing_release)
-    stopped = _make(profile, "--dry-run", "down-ephemeral", missing_release)
-    removed = _make(profile, "--dry-run", "rm-ephemeral", missing_release)
-    assert '--environment "ephemeral" --remove env' in removed
-    for cleanup in (stopped_prod, stopped, removed):
-        assert "/nonexistent/current-release.env" not in cleanup
-        assert "COMPOSE_PROJECT_NAME=" in cleanup
-        assert "RELEASE_BACKEND_IMAGE=" in cleanup
-        assert "RELEASE_BACKUP_IMAGE=" in cleanup
-    assert "down -v" not in stopped
-    assert "down --remove-orphans" in stopped_prod
-    assert "down -v" not in stopped_prod
-    assert "down -v" in removed
+    output = _make(profile, "--dry-run", f"down-{environment}", missing_release)
+    assert "/nonexistent/current-release.env" not in output
+    assert "RELEASE_BACKEND_IMAGE=" in output
+    assert "RELEASE_BACKUP_IMAGE=" in output
 
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="Needs Docker Compose client")
@@ -118,11 +102,11 @@ def test_release_configuration_resolves_production_project_and_volumes(
                 "-s",
                 "release-bundle-config",
                 "PROJECT_NAME=tenant",
-                f"PROD_COMPOSE_PROJECT={project}",
+                f"COMPOSE_PROJECT_PROD={project}",
                 "SCAFFOLD_BACKUP_PROFILE=none",
                 f"HOST_INGRESS={host_ingress}",
-                "PROD_HTTPS_PORT=28043",
-                f"PROD_ENV_FILE={os.path.relpath(private, _repository_root())}",
+                "HTTPS_PORT_PROD=28043",
+                f"ENV_FILE_PROD={os.path.relpath(private, _repository_root())}",
                 f"RELEASE_FILE={manifest}",
             )
         )
@@ -150,10 +134,9 @@ def test_release_configuration_resolves_production_project_and_volumes(
         if profile == "react-vite" and host_ingress == "0":
             nginx = config["services"]["nginx"]
             assert nginx["ports"][1]["published"] == "28043"
-            assert nginx["environment"]["PROD_HTTPS_PORT"] == "28043"
+            assert nginx["environment"]["HTTPS_PORT"] == "28043"
             assert (
-                nginx["environment"]["NGINX_ENVSUBST_FILTER"].replace("$$", "$")
-                == "^PROD_HTTPS_PORT$"
+                nginx["environment"]["NGINX_ENVSUBST_FILTER"].replace("$$", "$") == "^HTTPS_PORT$"
             )
         assert all(
             volume["name"].startswith(f"{project}_") for volume in config["volumes"].values()
@@ -171,14 +154,16 @@ def test_release_configuration_resolves_production_project_and_volumes(
             profile,
             "-s",
             "release-bundle-config",
-            "COMPOSE_PROD=$(COMPOSE_EPHEMERAL)",
+            "SELECTED_ENV=EPHEMERAL",
+            "COMPOSE_MODE=release",
+            "COMPOSE=$(COMPOSE_COMMAND)",
             "SCAFFOLD_BACKUP_PROFILE=none",
-            "EPHEMERAL_COMPOSE_PROJECT=tenant-ephemeral",
-            f"EPHEMERAL_ENV_FILE={os.path.relpath(private, _repository_root())}",
+            "COMPOSE_PROJECT_EPHEMERAL=tenant-ephemeral",
+            f"ENV_FILE_EPHEMERAL={os.path.relpath(private, _repository_root())}",
             f"RELEASE_FILE={manifest}",
-            "EPHEMERAL_HTTP_PORT=28081",
-            "EPHEMERAL_HTTPS_PORT=28044",
-            "PROD_HTTPS_PORT=28043",
+            "HTTP_PORT_EPHEMERAL=28081",
+            "HTTPS_PORT_EPHEMERAL=28044",
+            "HTTPS_PORT_PROD=28043",
             f"HOST_INGRESS={host_ingress}",
         )
     )
@@ -198,7 +183,7 @@ def test_release_configuration_resolves_production_project_and_volumes(
         assert ingress["environment"]["INGRESS_HTTPS_PORT"] == "28044"
     else:
         ingress = ephemeral["services"]["nginx"]
-        assert ingress["environment"]["PROD_HTTPS_PORT"] == "28044"
+        assert ingress["environment"]["HTTPS_PORT"] == "28044"
     assert [(port["host_ip"], port["published"]) for port in ingress["ports"]] == [
         ("127.0.0.1", "28081"),
         ("127.0.0.1", "28044"),
@@ -210,40 +195,49 @@ def test_release_configuration_resolves_production_project_and_volumes(
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-def test_shared_lifecycle_commands_select_each_requested_environment(profile: str) -> None:
+@pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
+def test_lifecycle_commands_use_the_requested_project(
+    profile: str, environment: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("COMPOSE_PROJECT_NAME", "unrelated")
+    for commands in (("up",), ("down", "logs", "ps")):
+        output = _make(
+            profile,
+            "--dry-run",
+            "PROJECT_NAME=tenant",
+            *(f"{command}-{environment}" for command in commands),
+        )
+        projects = re.findall(r"COMPOSE_PROJECT_NAME=([^\s]+)", output)
+        assert set(projects) == {f"tenant-{environment}"}
+    assert "down --remove-orphans" in output
+    assert "down -v" not in output
+    assert "--volumes" not in output
+
+
+@pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
+def test_verify_dev_uses_configured_http_endpoint(profile: str) -> None:
     default_dev = _make(profile, "--dry-run", "verify-dev")
     assert "http://127.0.0.1:8080/api/healthz" in default_dev
     assert "http://localhost" not in default_dev
     if profile == "server-rendered-django":
         assert "Host: 127.0.0.1" in default_dev
         assert "Host: localhost" not in default_dev
-    dev = _make(profile, "--dry-run", "verify-dev", "DEV_URL_ROOT=http://dev.example")
-    assert "http://dev.example/api/healthz" in dev
-    assert "http://dev.example/static/smoketest.txt" in dev
     custom_port = _make(
-        profile, "--dry-run", "verify-dev", "DEV_HTTP_PORT=18123", "APP_HOST=dev.example"
+        profile, "--dry-run", "verify-dev", "HTTP_PORT_DEV=18123", "APP_HOST=dev.example"
     )
     assert "http://127.0.0.1:18123/api/healthz" in custom_port
     assert "Host: dev.example" in custom_port
-    for command in ("down", "logs", "ps"):
-        output = _make(
-            profile,
-            "--dry-run",
-            "PROJECT_NAME=tenant",
-            *(f"{command}-{env}" for env in ("dev", "prod", "ephemeral")),
-        )
-        assert re.findall(r"COMPOSE_PROJECT_NAME=([^\s]+)", output) == [
-            "tenant-dev",
-            "tenant-prod",
-            "tenant-ephemeral",
-        ]
+
+
+@pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
+def test_verify_prod_uses_configured_https_endpoint(profile: str) -> None:
     waiting = _make(
         profile,
         "--dry-run",
         "PROJECT_NAME=tenant",
         "wait-prod",
-        "DEV_URL_ROOT=http://dev.example",
-        "PROD_HTTPS_URL=https://tenant.example:9443",
+        "URL_ROOT_DEV=http://dev.example",
+        "URL_ROOT_PROD=https://tenant.example:9443",
     )
     assert "COMPOSE_PROJECT_NAME=tenant-prod" in waiting
     assert "tenant-dev" not in waiting
@@ -278,35 +272,56 @@ def test_shared_lifecycle_commands_select_each_requested_environment(profile: st
     assert "--cacert 'deploy/nginx/certs/server.crt'" in direct
     assert "X-Forwarded-Proto" not in direct
     assert "curl -k" not in direct
-    assert "X-Forwarded-Proto" not in smoke
+    assert "X-Forwarded-Proto" not in smoke.split("validate_ingress.py", 1)[0]
+    assert "validate_ingress.py" in smoke
+
+
+@pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
+@pytest.mark.parametrize("environment", ["prod", "ephemeral"])
+def test_verify_recorded_release_checks_both_ingress_modes(profile: str, environment: str) -> None:
     standalone = _make(
-        profile, "--dry-run", "verify-ephemeral", "HOST_INGRESS=0", "EPHEMERAL_HTTP_PORT=28081"
+        profile,
+        "--dry-run",
+        f"verify-{environment}",
+        "HOST_INGRESS=0",
+        "HTTP_PORT_EPHEMERAL=28081",
+        "HOST_INGRESS_PORT=28081",
     )
     assert "http://127.0.0.1:28081/" in standalone
     assert "location: https://127.0.0.1:" in standalone
     assert "/admin/login/\\?next=/admin/" in standalone
     assert "set-cookie: csrftoken=.*; secure" in standalone
     origin = _make(
-        profile, "--dry-run", "verify-ephemeral", "HOST_INGRESS=1", "EPHEMERAL_HTTP_PORT=28081"
+        profile,
+        "--dry-run",
+        f"verify-{environment}",
+        "HOST_INGRESS=1",
+        "HTTP_PORT_EPHEMERAL=28081",
+        "HOST_INGRESS_PORT=28081",
     )
     assert "http://127.0.0.1:28081/api/healthz" in origin
     assert "Django admin slash redirect was not routed" in origin
     assert "X-Forwarded-Proto: https" in origin
     assert "config --format json" in origin
     assert "validate_ingress" in origin
+    assert "docker compose" in standalone and " logs || true" in standalone
     assert "migrate" not in origin
     assert "up -d" not in origin
+    assert ("record_runtime_check.py" in origin) == (environment == "ephemeral")
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-def test_restart_aborts_before_startup_when_teardown_fails(profile: str) -> None:
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+def test_restart_aborts_before_startup_when_teardown_fails(profile: str, environment: str) -> None:
     result = subprocess.run(
         [
             "make",
             "--no-print-directory",
             f"SCAFFOLD_PROFILE={profile}",
-            "COMPOSE_DEV=false",
-            "restart-dev",
+            "COMPOSE=false",
+            "CHECK_RELEASE_TLS=true",
+            "RECORDED_HISTORY=true",
+            f"restart-{environment}",
         ],
         cwd=_repository_root(),
         capture_output=True,
@@ -314,26 +329,34 @@ def test_restart_aborts_before_startup_when_teardown_fails(profile: str) -> None
     )
     assert result.returncode != 0
     assert "false down --remove-orphans" in result.stdout
-    assert "up-dev" not in result.stdout
+    assert f"up-{environment}" not in result.stdout
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-@pytest.mark.parametrize("target", ["verify-dev", "verify-prod"])
+@pytest.mark.parametrize("environment", ["dev", "prod"])
 @pytest.mark.parametrize("missing_static", [False, True])
 def test_smoke_requires_static_delivery_in_both_profiles(
-    profile: str, target: str, missing_static: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    profile: str,
+    environment: str,
+    missing_static: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    target = f"verify-{environment}"
     curl = tmp_path / "curl"
     log = tmp_path / "requests"
-    scheme = "http" if target == "verify-dev" else "https"
+    scheme = "http" if environment == "dev" else "https"
     url_root = f"{scheme}://smoke.test"
-    url_variable = "DEV_URL_ROOT" if target == "verify-dev" else "PROD_HTTPS_URL"
+    url_variable = "URL_ROOT_DEV" if environment == "dev" else "URL_ROOT_PROD"
     curl.write_text(
         "#!/bin/sh\n"
         "for url; do :; done\n"
         'printf "%s\\n" "$url" >> "$REQUEST_LOG"\n'
-        'case "$url" in */static/smoketest.txt)\n'
-        '  if [ "$MISSING_STATIC" = 1 ]; then exit 22; fi ;;\n'
+        'case "$url" in\n'
+        '  */static/smoketest.txt) if [ "$MISSING_STATIC" = 1 ]; then exit 22; fi ;;\n'
+        '  http://127.0.0.1:*/ ) printf "location: https://127.0.0.1:18443/\\n" ;;\n'
+        '  */admin/) printf "location: /admin/login/?next=/admin/\\n" ;;\n'
+        '  */admin/login/) printf "set-cookie: csrftoken=test; secure\\n" ;;\n'
         "esac\n"
         'printf "%s\\n" "$HOME_BODY"\n'
     )
@@ -352,6 +375,8 @@ def test_smoke_requires_static_delivery_in_both_profiles(
             f"SCAFFOLD_PROFILE={profile}",
             "HOST_INGRESS=0",
             f"{url_variable}={url_root}",
+            "HOST_INGRESS_HOST=127.0.0.1",
+            "HTTPS_PORT_PROD=18443",
             target,
         ],
         cwd=_repository_root(),
@@ -383,15 +408,25 @@ def test_server_rendered_release_path_builds_and_tests_its_exact_images() -> Non
     assert "--backend-user app" in build
     assert "--web-user nginx" in build
     assert "profiles/server-rendered-django/release.compose.yml" in verify
-    db_start = verify.index("up -d --no-build db")
-    production_check = verify.index("python -m app.manage check --deploy")
-    migration = verify.index("python -m app.manage migrate")
-    static_collection = verify.index("python -m app.manage collectstatic --noinput --clear")
-    application_start = verify.index("up -d --no-build\n")
+    assert "--deploy" in verify and "deploy-release" in verify
+    deploy = _make(
+        "server-rendered-django",
+        "--dry-run",
+        "deploy-release",
+        "HOST_INGRESS=0",
+        "SELECTED_ENV=EPHEMERAL",
+        "COMPOSE_MODE=release",
+        "COMPOSE=$(COMPOSE_COMMAND)",
+    )
+    db_start = deploy.index("up -d --no-build db")
+    production_check = deploy.index("python -m app.manage check --deploy")
+    migration = deploy.index("python -m app.manage migrate")
+    static_collection = deploy.index("python -m app.manage collectstatic --noinput --clear")
+    application_start = deploy.index("up -d --no-build\n")
     assert db_start < production_check < migration < static_collection < application_start
-    assert verify.count("run --rm --no-deps app") == 3
-    assert "up -d --no-build db app" not in verify
-    assert "exec -T app python -m app.manage migrate" not in verify
+    assert deploy.count("run --rm --no-deps app") == 3
+    assert "up -d --no-build db app" not in deploy
+    assert "exec -T app python -m app.manage migrate" not in deploy
     assert "/static/smoketest.txt" in smoke
     assert " logs || true" in smoke
     before_stop, after_stop = integration.split("stop app", 1)
@@ -435,15 +470,24 @@ def test_server_rendered_release_preserves_manifest_deploy_and_rollback_contract
     (
         (
             "up-ephemeral",
-            ("EPHEMERAL_ENV_FILE={ci_env_file}", "RELEASE_FILE={release_file}"),
+            ("ENV_FILE_EPHEMERAL={ci_env_file}", "RELEASE_FILE={release_file}"),
             False,
         ),
         (
             "up-ephemeral",
-            ("EPHEMERAL_ENV_FILE={ci_env_file}", "RELEASE_FILE={release_file}"),
+            ("ENV_FILE_EPHEMERAL={ci_env_file}", "RELEASE_FILE={release_file}"),
             True,
         ),
-        ("deploy-release", ("RELEASE_FILE={release_file}", "COMPOSE=$(COMPOSE_PROD)"), False),
+        (
+            "deploy-release",
+            (
+                "RELEASE_FILE={release_file}",
+                "SELECTED_ENV=PROD",
+                "COMPOSE_MODE=release",
+                "COMPOSE=$(COMPOSE_COMMAND)",
+            ),
+            False,
+        ),
     ),
 )
 def test_failed_migration_never_starts_a_persistent_application(
@@ -467,7 +511,7 @@ def test_failed_migration_never_starts_a_persistent_application(
         'printf "%s %s\\n" "${COMPOSE_PROJECT_NAME:-build}" "$*" >> "$DOCKER_LOG"\n'
         'case "$*" in\n'
         + config_check
-        + '  *" config --format json") printf "%s\\n" "$COMPOSE_JSON" ;;\n'
+        + '  *" config --format json") test -f "$ENV_FILE" || exit 24; printf "%s\\n" "$COMPOSE_JSON" ;;\n'
         f"  image*) echo linux/arm64 {image} ;;\n"
         '  *"run --rm --no-deps app python -m app.manage migrate"*) exit 23 ;;\n'
         "esac\n"
@@ -493,11 +537,27 @@ def test_failed_migration_never_starts_a_persistent_application(
     environment["DOCKER_DEFAULT_PLATFORM"] = "linux/arm64"
     environment["COMPOSE_JSON"] = json.dumps(
         {
+            "name": f"{_repository_root().name}-ephemeral",
             "services": {
-                "app": {"image": image, "environment": {"RELEASE_REVISION": revision}},
+                "app": {
+                    "image": image,
+                    "environment": {
+                        "RELEASE_REVISION": revision,
+                        "DJANGO_SECRET_KEY": "test-only",
+                        "DJANGO_ALLOWED_HOSTS": "127.0.0.1",
+                        "DATABASE_URL": "postgresql://app:release-ci-only@db:5432/app",
+                    },
+                },
                 "web": {"image": image},
-                "db": {"image": "postgres@" + image},
-            }
+                "db": {
+                    "image": "postgres@" + image,
+                    "environment": {
+                        "POSTGRES_USER": "app",
+                        "POSTGRES_PASSWORD": "release-ci-only",
+                        "POSTGRES_DB": "app",
+                    },
+                },
+            },
         }
     )
 
@@ -507,7 +567,9 @@ def test_failed_migration_never_starts_a_persistent_application(
             "--no-print-directory",
             "SCAFFOLD_PROFILE=server-rendered-django",
             "SCAFFOLD_BACKUP_PROFILE=none",
-            f"PROD_ENV_FILE={prod_file}",
+            "HOST_INGRESS=0",
+            f"ENV_FILE_PROD={prod_file}",
+            f"DEPLOYMENT_STATE_DIR={tmp_path / 'state'}",
             target,
             *arguments,
         ],
@@ -519,17 +581,23 @@ def test_failed_migration_never_starts_a_persistent_application(
     )
 
     assert result.returncode != 0
-    commands = docker_log.read_text().splitlines()
+    assert docker_log.is_file(), result.stderr
+    commands = [
+        command
+        for command in docker_log.read_text().splitlines()
+        if not command.endswith(" config --environment")
+    ]
     if stale:
         assert "recorded release revision does not match HEAD" in result.stderr
-        assert all(" config --format json" in command for command in commands)
+        assert all(" config --format json" in command for command in commands), commands
         return
     suffix = "ephemeral" if target == "up-ephemeral" else "prod"
     assert all(
         command.startswith(f"{_repository_root().name}-{suffix} ")
         for command in commands
         if " compose " in command
-    )
+    ), commands
+    assert any(" up -d " in command for command in commands), result.stderr
     database_start = next(
         index for index, command in enumerate(commands) if "up -d --no-build db" in command
     )
@@ -591,3 +659,61 @@ def test_server_rendered_only_selector_runs_the_shared_release_publication() -> 
     assert "RELEASE_BACKEND_IMAGE=//p" in release_job
     assert "RELEASE_WEB_IMAGE=//p" in release_job
     assert "RELEASE_BACKUP_IMAGE=//p" in release_job
+
+
+@pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
+def test_prepare_rejects_mismatched_compose_database_credentials(
+    environment: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_file = tmp_path / "private.env"
+    env_file.write_text(
+        "HOST_INGRESS=0\nLOCAL_TLS=0\n"
+        "POSTGRES_USER=app\nPOSTGRES_PASSWORD=correct\nPOSTGRES_DB=app\n"
+        "DATABASE_URL=postgresql://app:correct@db/app\n"
+    )
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    docker = tmp_path / "docker"
+    docker.write_text('#!/bin/sh\nprintf "%s\\n" "$COMPOSE_MODEL"\n')
+    docker.chmod(0o755)
+    monkeypatch.setenv(
+        "COMPOSE_MODEL",
+        json.dumps(
+            {
+                "services": {
+                    "backend": {
+                        "environment": {
+                            "DJANGO_SECRET_KEY": "test-only",
+                            "DJANGO_ALLOWED_HOSTS": "127.0.0.1",
+                            "DATABASE_URL": "postgresql://app:incorrect@db/app",
+                        }
+                    },
+                    "db": {
+                        "environment": {
+                            "POSTGRES_USER": "app",
+                            "POSTGRES_PASSWORD": "correct",
+                            "POSTGRES_DB": "app",
+                        }
+                    },
+                }
+            }
+        ),
+    )
+    result = subprocess.run(
+        [
+            "make",
+            "--no-print-directory",
+            "SCAFFOLD_PROFILE=react-vite",
+            "SCAFFOLD_BACKUP_PROFILE=none",
+            "HOST_INGRESS=0",
+            f"ENV_FILE_{environment.upper()}={env_file}",
+            f"DEPLOYMENT_STATE_DIR={tmp_path / 'state'}",
+            f"prepare-{environment}",
+        ],
+        cwd=_repository_root(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "DATABASE_URL does not match the database credentials" in result.stderr
+    assert not (tmp_path / "state").exists()

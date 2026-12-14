@@ -2,7 +2,7 @@ services:
   db:
     image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     env_file:
-      - "${PROD_ENV_FILE:-.env.prod}"
+      - "${ENV_FILE:-.env.prod}"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
@@ -16,7 +16,7 @@ services:
       context: ../backend
       target: prod
     env_file:
-      - "${PROD_ENV_FILE:-.env.prod}"
+      - "${ENV_FILE:-.env.prod}"
     environment:
       DEPLOYMENT_ENVIRONMENT: production
       RELEASE_REVISION: "${RELEASE_REVISION:-unknown}"
@@ -35,7 +35,7 @@ services:
       context: ../backend
       target: prod
     env_file:
-      - "${PROD_ENV_FILE:-.env.prod}"
+      - "${ENV_FILE:-.env.prod}"
     environment:
       BACKUP_STATUS_DIR: /backup-status
       DEPLOYMENT_ENVIRONMENT: production
@@ -64,11 +64,11 @@ services:
       context: ..
       dockerfile: deploy/nginx/Dockerfile
     environment:
-      PROD_HTTPS_PORT: "${PROD_HTTPS_PORT:-443}"
-      NGINX_ENVSUBST_FILTER: "^PROD_HTTPS_PORT$"
+      HTTPS_PORT: "${HTTPS_PORT:-443}"
+      NGINX_ENVSUBST_FILTER: "^HTTPS_PORT$"
     ports:
       - "${RELEASE_BIND_ADDRESS:-0.0.0.0}:${HOST_INGRESS_PORT:-18080}:80"
-      - "${RELEASE_BIND_ADDRESS:-0.0.0.0}:${PROD_HTTPS_PORT:-443}:443"
+      - "${RELEASE_BIND_ADDRESS:-0.0.0.0}:${HTTPS_PORT:-443}:443"
     volumes:
       - ./nginx/certs:/etc/nginx/certs:ro
       - ./nginx/default.prod.conf:/etc/nginx/templates/default.conf.template:ro

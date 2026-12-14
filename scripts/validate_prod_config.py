@@ -436,8 +436,8 @@ def prepare_ingress_port(*, path, port="", fix=True, interactive=False):
         save_prod_input(name, port, path=path)
 
 
-def prepare_local_tls(host, *, generate, fix):
-    directory = Path("deploy/nginx/certs")
+def prepare_local_tls(host, *, generate, fix, directory="deploy/nginx/certs"):
+    directory = Path(directory)
     key, certificate = directory / "server.key", directory / "server.crt"
     check = ["openssl", "x509", "-in", str(certificate), "-noout", "-checkend"]
     seconds = "86400" if fix and generate else "0"
@@ -655,7 +655,7 @@ def deployment_state_path(directory, project, environment="prod"):
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project):
         raise ConfigurationError("Deployment state needs a valid Compose project name")
     project_dir = base.resolve() / project
-    if environment not in ("prod", "ephemeral"):
+    if environment not in ("dev", "prod", "ephemeral"):
         raise ConfigurationError("Invalid deployment state environment")
     state = project_dir / environment
     if project_dir.is_symlink() or state.is_symlink():
@@ -670,7 +670,7 @@ def prepare_deployment_state(directory, project, environment="prod"):
     except OSError:
         raise ConfigurationError("Unable to prepare the deployment state directory") from None
     verify_deployment_state(state)
-    label = "Production" if environment == "prod" else "Ephemeral"
+    label = {"dev": "Development", "prod": "Production", "ephemeral": "Ephemeral"}[environment]
     print(f"{label} deployment state directory ready: {state}")
 
 
@@ -679,7 +679,7 @@ def verify_deployment_state(state):
         info = state.stat()
     except FileNotFoundError:
         raise ConfigurationError(
-            "Deployment state is missing. Run make prepare-prod first."
+            f"Deployment state is missing. Run make prepare-{state.name} first."
         ) from None
     if (
         not stat.S_ISDIR(info.st_mode)
@@ -707,13 +707,19 @@ def make_config(target, *settings):
 
 
 class ConfigurationPreparation:
-    def __init__(self, path, *, dev, mode):
+    def __init__(
+        self, path, *, environment, mode, host_ingress=None, tls_directory=None,
+        state_directory=None,
+    ):
         self.path = path
-        self.dev = dev
+        self.dev = environment == "dev"
+        self.host_ingress = host_ingress
+        self.tls_directory = tls_directory or "deploy/nginx/certs"
+        self.state_directory = state_directory
         self.fix = mode != "check"
         self.interactive = mode == "interactive"
-        self.target = "dev" if dev else "prod"
-        self.env_file_setting = f"{self.target.upper()}_ENV_FILE={path}"
+        self.target = environment
+        self.env_file_setting = f"ENV_FILE_{self.target.upper()}={path}"
 
     def render_config(self, *settings):
         return make_config(
@@ -723,11 +729,11 @@ class ConfigurationPreparation:
     def backup_enabled(self, values):
         selected = make_config("profiles", self.env_file_setting)["selected"]
         return selected["backup"] != "none" and (
-            not self.dev or "backup" in values.get("DEV_COMPOSE_PROFILES", "").split()
+            not self.dev or "backup" in values.get("COMPOSE_PROFILES_DEV", "").split()
         )
 
     def validate_ingress_inputs(self, values):
-        ingress = values.get("HOST_INGRESS", "0" if self.dev else "1")
+        ingress = self.host_ingress or values.get("HOST_INGRESS", "0" if self.dev else "1")
         local_tls = values.get("LOCAL_TLS", "0")
         port = values.get("HOST_INGRESS_PORT", "")
         if ingress not in ("0", "1") or local_tls not in ("0", "1"):
@@ -738,14 +744,15 @@ class ConfigurationPreparation:
             )
             values.update(saved)
             port = saved.get("HOST_INGRESS_PORT", "")
-        if values.get("HOST_INGRESS", ingress) == "1":
+        ingress = self.host_ingress or values.get("HOST_INGRESS", ingress)
+        if ingress == "1":
             prepare_ingress_port(
                 path=self.path,
                 port=port,
                 fix=self.fix,
                 interactive=self.interactive,
             )
-        return values.get("HOST_INGRESS", ingress), values.get("LOCAL_TLS", local_tls)
+        return ingress, values.get("LOCAL_TLS", local_tls)
 
     def validate_model(self, config, *, ingress, public_host, interactive=False):
         return validate(
@@ -801,19 +808,21 @@ class ConfigurationPreparation:
             prepare_backup_paths(config, fix=False)
         if ingress == "0" and (not self.dev or local_tls == "1"):
             prepare_local_tls(
-                public_host or "127.0.0.1", generate=local_tls == "1", fix=self.fix
+                public_host or "127.0.0.1",
+                generate=local_tls == "1",
+                fix=self.fix,
+                directory=self.tls_directory,
             )
-        if self.dev:
-            return
-        directory = values.get("DEPLOYMENT_STATE_DIR") or str(
+        directory = self.state_directory or values.get("DEPLOYMENT_STATE_DIR") or str(
             Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state")
             / "dev-scaffold"
         )
-        project = config["name"].removesuffix("-prod")
+        environment = self.target
+        project = config["name"].removesuffix(f"-{environment}")
         if self.fix:
-            prepare_deployment_state(directory, project)
+            prepare_deployment_state(directory, project, environment)
         else:
-            verify_deployment_state(deployment_state_path(directory, project))
+            verify_deployment_state(deployment_state_path(directory, project, environment))
 
     def run(self):
         values = read_prod_inputs(self.path)
@@ -828,11 +837,24 @@ class ConfigurationPreparation:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-f", "--env-file", required=True)
-    parser.add_argument("-d", "--dev", action="store_true")
+    environment = parser.add_mutually_exclusive_group()
+    environment.add_argument("-d", "--dev", dest="environment", action="store_const", const="dev")
+    environment.add_argument("--environment", choices=("dev", "prod", "ephemeral"))
+    parser.set_defaults(environment="prod")
+    parser.add_argument("--host-ingress", choices=("0", "1"))
+    parser.add_argument("--tls-directory")
+    parser.add_argument("--state-directory")
     parser.add_argument("-m", "--mode", choices=("check", "fix", "interactive"), default="check")
     options = parser.parse_args()
     try:
-        ConfigurationPreparation(options.env_file, dev=options.dev, mode=options.mode).run()
+        ConfigurationPreparation(
+            options.env_file,
+            environment=options.environment,
+            mode=options.mode,
+            host_ingress=options.host_ingress,
+            tls_directory=options.tls_directory,
+            state_directory=options.state_directory,
+        ).run()
     except ConfigurationError as error:
         parser.exit(1, f"{error}\n")
     except (OSError, subprocess.CalledProcessError, KeyboardInterrupt):

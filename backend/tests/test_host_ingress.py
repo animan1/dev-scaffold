@@ -144,7 +144,7 @@ def test_host_ingress_origin_is_loopback_http_only() -> None:
 
 def test_application_tls_redirect_uses_the_configured_https_port() -> None:
     nginx = (_repo_root() / "deploy/nginx/default.prod.conf").read_text()
-    assert "return 301 https://$host:${PROD_HTTPS_PORT}$request_uri;" in nginx
+    assert "return 301 https://$host:${HTTPS_PORT}$request_uri;" in nginx
 
 
 def test_react_standalone_tls_routes_admin_to_django() -> None:
@@ -437,7 +437,7 @@ def test_preparation_prompts_for_missing_backup_key_and_preserves_it_on_repeat(
         check=True,
         env={
             **os.environ,
-            "PROD_ENV_FILE": str(private_env),
+            "ENV_FILE": str(private_env),
             "COMPOSE_PROJECT_NAME": "dev-scaffold",
             "RELEASE_BACKUP_IMAGE": f"local/dev-scaffold-backup:{revision}",
             "BACKUP_LOCAL_PATH": str(tmp_path / "repository"),
@@ -530,7 +530,7 @@ def test_preparation_prompts_only_for_publication_directory_and_reuses_selection
         check=True,
         env={
             **os.environ,
-            "PROD_ENV_FILE": str(private_env),
+            "ENV_FILE": str(private_env),
             "COMPOSE_PROJECT_NAME": "dev-scaffold",
             "RELEASE_BACKUP_IMAGE": f"local/dev-scaffold-backup:{revision}",
             "BACKUP_DATABASE_BACKEND": "postgresql",

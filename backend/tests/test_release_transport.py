@@ -93,7 +93,7 @@ def test_rollback_validates_pair_before_database_restore(
             "switch",
             "download",
             "image-check",
-            ".check-prod-restart",
+            ".check-restart-prod",
             "restore-prod",
             "up-prod",
         ],
@@ -323,9 +323,12 @@ def test_download_prepares_the_exact_revision(
 
 
 @pytest.mark.parametrize("compose_succeeds", [True, False])
-@pytest.mark.parametrize("environment", ["prod", "ephemeral"])
+@pytest.mark.parametrize(
+    ("environment", "keep_records"),
+    [("prod", False), ("ephemeral", False), ("prod", True), ("dev", True)],
+)
 def test_remove_environment_clears_only_owned_release_state(
-    tmp_path: Path, compose_succeeds: bool, environment: str
+    tmp_path: Path, compose_succeeds: bool, environment: str, keep_records: bool
 ) -> None:
     checkout = tmp_path / "checkout"
     checkout.mkdir()
@@ -359,6 +362,7 @@ def test_remove_environment_clears_only_owned_release_state(
             "tenant",
             "--environment",
             environment,
+            *(["--keep-release-records"] if keep_records else []),
             "--remove",
             "true" if compose_succeeds else "false",
         ],
@@ -367,29 +371,30 @@ def test_remove_environment_clears_only_owned_release_state(
         text=True,
     )
     assert (result.returncode == 0) == compose_succeeds, result.stderr
-    assert all(path.exists() != compose_succeeds for path in removed)
-    assert all(
-        path.exists() == (environment != "prod" or not compose_succeeds) for path in evidence
-    )
+    assert (directory / "deployment.lock").is_file()
+    records_removed = compose_succeeds and not keep_records
+    assert all(path.exists() != records_removed for path in removed)
+    assert all(path.exists() == (environment != "prod" or not records_removed) for path in evidence)
     assert all(path.exists() for path in kept)
 
 
-def test_rm_prod_requires_confirmation_and_uses_production_compose() -> None:
-    rejected = subprocess.run(
-        ["make", "rm-prod", "CONFIRM="], cwd=ROOT, capture_output=True, text=True
-    )
-    assert rejected.returncode != 0
-    assert "make rm-prod CONFIRM=rm-prod" in rejected.stderr
+def test_rm_prod_can_clear_local_release_records_without_a_manifest() -> None:
     output = dry_run(
         "react-vite",
         "rm-prod",
-        "CONFIRM=rm-prod",
+        "CONFIRM=containers release-records env",
         "PROJECT_NAME=tenant",
+        "ENV_FILE_PROD=deploy/.env.prod",
         "RELEASE_FILE=/nonexistent/release.env",
     )
     assert "COMPOSE_PROJECT_NAME=tenant-prod" in output
-    assert "down -v --remove-orphans" in output
+    assert "down --remove-orphans" in output
+    assert "down -v" not in output
+    assert "rm -f -- deploy/.env.prod" in output
     assert "/nonexistent/release.env" not in output
+    explicit = dry_run("react-vite", "rm-prod", "CONFIRM=containers volumes")
+    assert "--keep-release-records --remove" in explicit
+    assert "down -v --remove-orphans" in explicit
 
 
 def test_build_prepares_each_missing_pinned_runtime_dependency_once(
@@ -453,14 +458,19 @@ def prepared_prod_config(services: dict[str, dict[str, object]], revision: str) 
 
 
 @pytest.mark.parametrize("mode", ["resume", "backup-fails"])
-def test_uncertain_deployment_takes_backup_before_retry(tmp_path: Path, mode: str) -> None:
-    state = tmp_path / "tenant" / "prod"
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+def test_uncertain_deployment_takes_backup_before_retry(
+    tmp_path: Path, mode: str, environment: str
+) -> None:
+    state = tmp_path / "tenant" / environment
     state.mkdir(parents=True, mode=0o700)
     entries = state / "deployments"
     entries.mkdir()
     previous = "a" * 40
     (entries / "previous.json").write_text(
-        json.dumps({"revision": previous, "compose_project": "tenant-prod", "outcome": "failed"})
+        json.dumps(
+            {"revision": previous, "compose_project": f"tenant-{environment}", "outcome": "failed"}
+        )
     )
     manifest = tmp_path / "release.env"
     target = "b" * 40
@@ -470,10 +480,13 @@ def test_uncertain_deployment_takes_backup_before_retry(tmp_path: Path, mode: st
             f"RELEASE_{role}_IMAGE=sha256:{'c' * 64}\n" for role in ("BACKEND", "WEB", "BACKUP")
         )
     )
+    if environment == "dev":
+        target = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     make = tmp_path / "make"
     make.write_text(
         "#!/bin/sh\n"
         'if [ "$1" = "-o" ]; then\n'
+        f'  [ "$3" = "backup-{environment}" ] || exit 1\n'
         f"  [ '{mode}' != backup-fails ] || exit 1\n"
         '  printf "BACKUP_SNAPSHOT_ID=%064d\\n" 1\n'
         '  touch "$0.backed-up"\n'
@@ -488,14 +501,16 @@ def test_uncertain_deployment_takes_backup_before_retry(tmp_path: Path, mode: st
             str(ROOT / "scripts/deployment_history.py"),
             str(tmp_path),
             "tenant",
-            "--manifest",
-            str(manifest),
+            "--environment",
+            environment,
+            *(["--manifest", str(manifest)] if environment == "prod" else []),
             "--compose-project",
-            "tenant-prod",
+            f"tenant-{environment}",
             "--backup",
             "--deploy",
             str(make),
         ],
+        cwd=ROOT,
         capture_output=True,
         text=True,
     )
@@ -507,7 +522,7 @@ def test_uncertain_deployment_takes_backup_before_retry(tmp_path: Path, mode: st
     assert logged["resumed_after"] == previous
     assert logged.get("snapshot") == (f"{1:064d}" if mode == "resume" else None)
     assert logged["deployment_started"] == (mode == "resume")
-    assert "\n  make history-prod\n" in result.stdout
+    assert f"\n  make history-{environment}\n" in result.stdout
 
 
 def test_up_prod_recommends_build_before_calling_docker(
@@ -804,15 +819,23 @@ def test_build_checks_revision_and_uses_committed_context(
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 def test_normal_release_keeps_native_build_and_pull_behavior(profile: str) -> None:
     assert "--platform" not in dry_run(profile, "build", "RELEASE_PLATFORM=")
-    output = dry_run(profile, "deploy-release", "COMPOSE=$(COMPOSE_PROD)")
+    output = dry_run(
+        profile,
+        "deploy-release",
+        "SELECTED_ENV=PROD",
+        "COMPOSE_MODE=release",
+        "COMPOSE=$(COMPOSE_COMMAND)",
+    )
     assert "pull " in output
     assert output.index("pull ") < output.index("up -d")
 
 
-@pytest.mark.parametrize("backup_fails", [False, True])
-def test_standalone_migration_requires_a_backup(
-    backup_fails: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+@pytest.mark.parametrize("backup", ["disabled", "succeeds", "fails"])
+def test_standalone_migration_checks_enabled_backups(
+    environment: str, backup: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    profile = "none" if environment == "prod" and backup == "disabled" else "immutable-backup"
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     image = "sha256:" + "a" * 64
     manifest = tmp_path / "release.env"
@@ -821,7 +844,7 @@ def test_standalone_migration_requires_a_backup(
         f"RELEASE_BACKEND_IMAGE={image}\nRELEASE_WEB_IMAGE={image}\nRELEASE_BACKUP_IMAGE={image}\n"
     )
     state = tmp_path / "state"
-    (state / "migration-test" / "prod").mkdir(parents=True, mode=0o700)
+    (state / "migration-test" / environment).mkdir(parents=True, mode=0o700)
     log = tmp_path / "docker.log"
     docker = tmp_path / "docker"
     docker.write_text(
@@ -837,7 +860,7 @@ def test_standalone_migration_requires_a_backup(
     docker.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     monkeypatch.setenv("DOCKER_LOG", str(log))
-    monkeypatch.setenv("BACKUP_FAILS", str(int(backup_fails)))
+    monkeypatch.setenv("BACKUP_FAILS", str(int(backup == "fails")))
     monkeypatch.delenv("DOCKER_DEFAULT_PLATFORM", raising=False)
     monkeypatch.setenv(
         "COMPOSE_JSON",
@@ -853,10 +876,11 @@ def test_standalone_migration_requires_a_backup(
         [
             "make",
             "-o",
-            "prepare-prod",
-            "migrate-prod",
+            f"prepare-{environment}",
+            f"migrate-{environment}",
             "SCAFFOLD_PROFILE=react-vite",
-            "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
+            f"SCAFFOLD_BACKUP_PROFILE={profile}",
+            f"COMPOSE_PROFILES_DEV={'backup' if backup != 'disabled' else ''}",
             "PROJECT_NAME=migration-test",
             f"DEPLOYMENT_STATE_DIR={state}",
             f"RELEASE_FILE={manifest}",
@@ -865,29 +889,44 @@ def test_standalone_migration_requires_a_backup(
         capture_output=True,
         text=True,
     )
-    assert (result.returncode != 0) == backup_fails, result.stderr
+    assert (result.returncode != 0) == (backup == "fails"), result.stderr
     calls = log.read_text()
-    assert "backup once" in calls
+    assert ("backup once" in calls) == (backup != "disabled")
     assert "collectstatic" not in calls
     assert not any(line.endswith("up -d --no-build") for line in calls.splitlines())
-    (record,) = (state / "migration-test" / "prod" / "deployments").glob("*.json")
+    (record,) = (state / "migration-test" / environment / "deployments").glob("*.json")
     entry = json.loads(record.read_text())
     assert entry["operation"] == "migrate"
-    if backup_fails:
+    if backup == "fails":
         assert "app.manage migrate" not in calls
         assert entry["outcome"] == "failed"
     else:
-        migration = "run --rm --no-deps backend python -m app.manage migrate"
-        assert calls.index("backup once") < calls.index(migration)
-        assert entry["snapshot"] == f"{1:064d}"
+        assert "app.manage migrate" in calls
+        if backup == "succeeds":
+            assert calls.index("backup once") < calls.index("app.manage migrate")
+        assert entry.get("snapshot") == (f"{1:064d}" if backup == "succeeds" else None)
         assert entry["outcome"] == "succeeded"
+
+
+@pytest.fixture
+def host_ingress_env_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    development = tmp_path / ".env.dev"
+    development.write_text("HOST_INGRESS=0\n")
+    monkeypatch.setenv("ENV_FILE_DEV", str(development))
+    private = tmp_path / ".env.prod"
+    private.write_text("HOST_INGRESS=1\nLOCAL_TLS=0\n")
+    return private
 
 
 @pytest.mark.parametrize(
     ("target", "stale"), [("up-prod-db", False), ("up-prod-db", True), ("restart-prod", True)]
 )
 def test_prod_lifecycle_validates_before_changing_services(
-    target: str, stale: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    target: str,
+    stale: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    host_ingress_env_file: Path,
 ) -> None:
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     image = "sha256:" + "a" * 64
@@ -928,7 +967,8 @@ def test_prod_lifecycle_validates_before_changing_services(
             target,
             "SCAFFOLD_PROFILE=react-vite",
             "SCAFFOLD_BACKUP_PROFILE=none",
-            "COMPOSE_PROD=docker",
+            "COMPOSE_COMMAND=docker",
+            f"ENV_FILE_PROD={host_ingress_env_file}",
             f"RELEASE_FILE={manifest}",
         ],
         cwd=ROOT,
@@ -1002,7 +1042,10 @@ def assert_same_release_starts_without_evidence(
     ],
 )
 def test_up_prod_checks_local_images_before_starting_services(
-    failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    failure: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    host_ingress_env_file: Path,
 ) -> None:
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     backend = "sha256:" + "a" * 64
@@ -1128,6 +1171,7 @@ def test_up_prod_checks_local_images_before_starting_services(
         "restart-prod" if failure == "restart-source-check" else "up-prod",
         "SCAFFOLD_PROFILE=react-vite",
         f"SCAFFOLD_BACKUP_PROFILE={'immutable-backup' if with_backup else 'none'}",
+        f"ENV_FILE_PROD={host_ingress_env_file}",
         f"RELEASE_FILE={manifest}",
         *state_args,
     ]
@@ -1233,9 +1277,9 @@ def test_shared_deploy_requires_an_explicit_compose_command() -> None:
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 def test_runtime_inventory_includes_optional_services(profile: str) -> None:
-    output = dry_run(profile, "release-bundle-config", "PROD_ENV_FILE=/tmp/private-production.env")
+    output = dry_run(profile, "release-bundle-config", "ENV_FILE_PROD=/tmp/private-production.env")
     assert "--profile '*' config --format json" in output
-    assert "PROD_ENV_FILE=/tmp/private-production.env" in output
+    assert "ENV_FILE=/tmp/private-production.env" in output
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
