@@ -101,12 +101,13 @@ setup-backend:
 
 .PHONY: build
 RELEASE_RUNTIME_FILES = $(sort $(filter-out -f,$(PROD_COMPOSE_FILES) $(EPHEMERAL_COMPOSE_FILES)) $(STANDALONE_COMPOSE_FILE))
+build: RELEASE_REVISION = $(shell git rev-parse HEAD)
 build: ## Build and record production images and prepare pinned runtime dependencies
 	@set -e -o pipefail; \
 		head="$$(git rev-parse --verify HEAD)"; \
 		changes="$$(git status --porcelain=v1 --untracked-files=all)"; \
 		test -z "$$changes" || { echo 'Commit changes before building a release.' >&2; exit 1; }; \
-		test "$$head" = '$(RELEASE_REVISION)' || { echo 'RELEASE_REVISION must match HEAD.' >&2; exit 1; }; \
+		test "$$head" = '$(RELEASE_REVISION)' || { echo "RELEASE_REVISION must match HEAD ($$head). Run make build without a revision override." >&2; exit 1; }; \
 		context="$$(mktemp -d)"; trap 'rm -rf -- "$$context"' EXIT; \
 		git archive "$$head" | tar -xf - -C "$$context"; \
 		docker build -f "$$context/$(RELEASE_BACKEND_DOCKERFILE)" --target prod \
@@ -127,6 +128,12 @@ build: ## Build and record production images and prepare pinned runtime dependen
 			$(if $(RELEASE_PLATFORM),--platform $(RELEASE_PLATFORM)) --output $(RELEASE_FILE)
 
 .PHONY: download download-latest
+.PHONY: deploy-dev deploy-prod
+deploy-dev: ## Set up, start, and verify development at the current revision
+deploy-prod: ## Download, validate, start, and verify the current production revision
+deploy-dev deploy-prod:
+	@python3 "$(SCAFFOLD_ROOT)scripts/deploy_environment.py" "$(@:deploy-%=%)" "$(MAKE_COMMAND)"
+
 download: ## Obtain the recorded release for the exact revision without changing the checkout
 	@python3 "$(SCAFFOLD_ROOT)scripts/download_release.py" "$(RELEASE_REVISION)" "$(SCAFFOLD_PROFILE)" \
 		"$(RELEASE_FILE)" --state "$(DEPLOYMENT_STATE_DIR)" --project "$(PROJECT_NAME)" \
@@ -372,8 +379,8 @@ verify-dev: .verify-http ## Check development health, static delivery, and homep
 verify-prod: .verify-http ## Check production health, static delivery, and homepage over HTTPS
 .verify-http: wait
 	$(CURL_CMD) "$(URL_ROOT)/api/healthz" >/dev/null
-	$(CURL_CMD) "$(URL_ROOT)/static/smoketest.txt" >/dev/null
-	$(CURL_CMD) "$(URL_ROOT)/" | grep -qi '$(SMOKE_HOME_PATTERN)'
+	$(CURL_CMD) --retry 5 --retry-delay 1 "$(URL_ROOT)/static/smoketest.txt" >/dev/null
+	$(CURL_CMD) --retry 5 --retry-delay 1 "$(URL_ROOT)/" | grep -qi '$(SMOKE_HOME_PATTERN)'
 
 restart-dev: ENV := dev
 restart-prod: ENV := prod
@@ -391,7 +398,7 @@ restart restart-dev restart-prod:
 .PHONY: up-dev down-dev logs-dev ps-dev up-prod down-prod logs-prod
 up-dev: ## Build and start development services
 	@$(DEV_RUNTIME_IMAGES)
-	$(COMPOSE_DEV) up -d --build
+	$(COMPOSE_DEV) up -d --build$(if $(DEV_UP_FLAGS), $(DEV_UP_FLAGS))
 
 down-dev: ## Stop development services and orphans while preserving volumes
 
@@ -404,27 +411,42 @@ ps-ephemeral: ## List ephemeral containers
 down-prod: ## Stop production services while preserving volumes
 
 .PHONY: rm-dev rm-prod rm-ephemeral check-project
-RM_DEV_ITEMS := containers volumes env sqlite legacy-backups caches
+RM_DEV_ITEMS := containers volumes env sqlite legacy-backups published-backups caches
+RM_PROD_DEFAULT_ITEMS := containers release-records env
+RM_PROD_ITEMS := $(RM_PROD_DEFAULT_ITEMS) volumes published-backups
+RM_PROD_HELP := https://github.com/animan1/dev-scaffold/blob/main/docs/makefile-workflows.md\#production-cleanup
 rm-dev: CHECKED_ENV = DEV
+rm-dev: COMPOSE = $(COMPOSE_DEV)
+rm-dev: RM_ITEMS = $(RM_DEV_ITEMS)
+rm-dev: RM_DEFAULT_ITEMS = $(RM_DEV_ITEMS)
+rm-dev: RM_PUBLICATION_ARGS = dev "$(DEV_ENV_FILE)" "$(PROD_ENV_FILE)" "$(DEV_COMPOSE_PROJECT)"
 rm-dev: ## Remove selected development resources listed in CONFIRM
-	@$(if $(and $(strip $(CONFIRM)),$(if $(filter-out $(RM_DEV_ITEMS),$(CONFIRM)),,yes)),true,echo 'Run make rm-dev CONFIRM="$(RM_DEV_ITEMS)" or list only the items to remove.' >&2; exit 1)
-	@$(if $(and $(filter volumes,$(CONFIRM)),$(if $(filter containers,$(CONFIRM)),,yes)),echo 'Include containers in CONFIRM when removing volumes.' >&2; exit 1,true)
+
+RM_STATE_COMMAND = python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --environment "$(@:rm-%=%)"
+RM_DOWN = $(COMPOSE) --profile '*' down $(if $(filter volumes,$(CONFIRM)),-v )--remove-orphans
+RM_DEFAULT_ENV = deploy/.env.$(@:rm-%=%)
+rm-prod: CHECKED_ENV = PROD
+rm-prod: COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
+rm-prod: RM_ITEMS = $(RM_PROD_ITEMS)
+rm-prod: RM_DEFAULT_ITEMS = $(RM_PROD_DEFAULT_ITEMS)
+rm-prod: RM_HELP = $(RM_PROD_HELP)
+rm-prod: RM_PUBLICATION_ARGS = prod "$(PROD_ENV_FILE)" "$(DEV_ENV_FILE)" "$(PROD_COMPOSE_PROJECT)"
+rm-prod: RM_STATE_WRAPPER = $(RM_STATE_COMMAND) $(if $(filter release-records,$(CONFIRM)),,--keep-release-records) --remove env
+rm-prod: ## Remove selected production resources listed in CONFIRM
+
+rm-dev rm-prod:
+	@$(if $(and $(strip $(CONFIRM)),$(if $(filter-out $(RM_ITEMS),$(CONFIRM)),,yes)),true,echo 'Run make $@ CONFIRM="$(RM_DEFAULT_ITEMS)" or list only the items to remove.' >&2; $(if $(RM_HELP),echo 'See $(RM_HELP) for database and backup cleanup.' >&2;) exit 1)
+	@$(if $(and $(filter volumes published-backups,$(CONFIRM)),$(if $(filter containers,$(CONFIRM)),,yes)),echo 'Include containers in CONFIRM when removing volumes or published backups.' >&2; exit 1,true)
 	@$(MAKE) check-project CHECKED_ENV="$(CHECKED_ENV)"
-	@$(if $(filter containers,$(CONFIRM)),$(COMPOSE_DEV) --profile '*' down $(if $(filter volumes,$(CONFIRM)),-v )--remove-orphans)
+	@$(if $(filter containers,$(CONFIRM)),$(RM_STATE_WRAPPER) $(RM_DOWN),$(if $(filter release-records,$(CONFIRM)),$(RM_STATE_WRAPPER) true))
+	@$(if $(filter published-backups,$(CONFIRM)),python3 "$(SCAFFOLD_ROOT)scripts/remove_publication.py" $(RM_PUBLICATION_ARGS))
 	@$(if $(filter caches,$(CONFIRM)),$(RM_DEPENDENCY_CACHE))
 	@$(if $(filter sqlite,$(CONFIRM)),rm -f -- backend/src/app/db.sqlite3 backend/src/app/db.sqlite3-journal backend/src/app/db.sqlite3-wal backend/src/app/db.sqlite3-shm)
 	@$(if $(filter legacy-backups,$(CONFIRM)),if [ ! -L .local ]; then rm -rf -- .local/backups-dev .local/backups-dev.password .local/recovery-dev.env; fi)
-	@$(if $(and $(filter env,$(CONFIRM)),$(filter $(abspath deploy/.env.dev),$(abspath $(DEV_ENV_FILE)))),rm -f -- deploy/.env.dev)
-
-rm-prod rm-ephemeral: RM_STATE_WRAPPER = python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --environment "$(@:rm-%=%)" --remove env
-rm-prod: CHECKED_ENV = PROD
-rm-prod: COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
-rm-prod: RM_PRECHECK = test "$(CONFIRM)" = rm-prod || { echo 'Run make rm-prod CONFIRM=rm-prod to remove production containers, volumes, and local release records.' >&2; exit 1; };
-rm-prod: ## Remove production volumes and local release records; requires CONFIRM=rm-prod
+	@$(if $(and $(filter env,$(CONFIRM)),$(filter $(abspath $(RM_DEFAULT_ENV)),$(abspath $($(CHECKED_ENV)_ENV_FILE)))),rm -f -- $(RM_DEFAULT_ENV))
 
 rm-ephemeral: CHECKED_ENV = EPHEMERAL
 rm-ephemeral: COMPOSE = $(RELEASE_CONFIG_IMAGES) $(COMPOSE_EPHEMERAL_BASE)
-rm-ephemeral: RM_PRECHECK = test -f "$(EPHEMERAL_ENV_FILE)" || exit 0;
 rm-ephemeral: ## Remove ephemeral services and disposable test volumes
 
 CHECKED_PROJECT = $($(CHECKED_ENV)_COMPOSE_PROJECT)
@@ -435,9 +457,10 @@ check-project:
 	@test -n "$(CHECKED_PROJECT)" || { echo 'Select a Compose project to check.' >&2; exit 1; }
 	@$(if $(filter $(CHECKED_PROJECT),$(OTHER_PROJECTS)),echo 'The Compose project must be distinct from both $(firstword $(OTHER_ENVIRONMENTS)) and $(lastword $(OTHER_ENVIRONMENTS)).' | tr '[:upper:]' '[:lower:]' >&2; exit 1,true)
 
-rm-prod rm-ephemeral:
+rm-ephemeral:
 	@$(MAKE) check-project CHECKED_ENV="$(CHECKED_ENV)"
-	@$(RM_PRECHECK) $(RM_STATE_WRAPPER) $(COMPOSE) --profile '*' down -v --remove-orphans
+	@test -f "$(EPHEMERAL_ENV_FILE)" || exit 0; \
+		$(RM_STATE_COMMAND) --remove env $(COMPOSE) --profile '*' down -v --remove-orphans
 
 logs-prod: ## Follow recent production logs
 

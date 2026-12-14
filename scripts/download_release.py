@@ -252,6 +252,7 @@ def stage_retained_release(work, options, platform):
 
 
 def select_release(work, options, platform):
+    local_failures = []
     if not os.environ.get("SCAFFOLD_DOWNLOAD_RUN_ID"):
         local_release = False
         try:
@@ -259,20 +260,28 @@ def select_release(work, options, platform):
             local_release = True
             prepare(work, options.files, platform, pull=False)
             return None
-        except UNUSABLE_RELEASE:
-            pass
+        except UNUSABLE_RELEASE as error:
+            local_failures.append(f"checkout release: {error}")
         try:
             retained = stage_retained_release(work, options, platform)
             if retained:
                 return retained
-        except UNUSABLE_RELEASE:
-            pass
+        except UNUSABLE_RELEASE as error:
+            local_failures.append(f"retained release: {error}")
         if local_release:
             return None
     stage = work / "publication"
-    prefix = fetch_publication(stage, options.revision, platform)
-    manifest = stage / f"{options.revision}.env"
-    check_release(manifest, options, platform, prefix=prefix)
+    try:
+        prefix = fetch_publication(stage, options.revision, platform)
+        manifest = stage / f"{options.revision}.env"
+        check_release(manifest, options, platform, prefix=prefix)
+    except UNUSABLE_RELEASE as error:
+        if not local_failures:
+            raise
+        details = "\n".join([*local_failures, f"published release: {error}"])
+        raise Rejected(
+            f"No usable recorded release for {options.revision}\n{details}"
+        ) from None
     return manifest
 
 

@@ -332,6 +332,9 @@ def test_smoke_requires_static_delivery_in_both_profiles(
         "#!/bin/sh\n"
         "for url; do :; done\n"
         'printf "%s\\n" "$url" >> "$REQUEST_LOG"\n'
+        'case "$url" in */static/smoketest.txt|*/)\n'
+        '  case " $* " in *" --retry 5 --retry-delay 1 "*) ;; *) exit 2 ;; esac ;;\n'
+        "esac\n"
         'case "$url" in */static/smoketest.txt)\n'
         '  if [ "$MISSING_STATIC" = 1 ]; then exit 22; fi ;;\n'
         "esac\n"

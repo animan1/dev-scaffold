@@ -17,8 +17,155 @@ def _repository_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
+@pytest.mark.parametrize(
+    ("newest_has_metadata", "list_only", "unreadable"),
+    [(True, False, False), (False, False, False), (False, True, False), (True, False, True)],
+)
+def test_disaster_recovery_selects_the_newest_snapshot(
+    tmp_path: Path, newest_has_metadata: bool, list_only: bool, unreadable: bool
+) -> None:
+    state = tmp_path / ".local"
+    state.mkdir()
+    output = state / "recovery.env"
+    output.write_text("stale")
+    tags = ["release-revision:" + "a" * 40]
+    snapshots = [
+        {"id": "c" * 64, "time": "2026-12-05T00:00:00+00:00", "tags": tags},
+        {
+            "id": "d" * 64,
+            "time": "2026-12-06T00:00:00+00:00",
+            "tags": tags if newest_has_metadata else [],
+        },
+    ]
+    docker = tmp_path / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        'case " $* " in '
+        '*"target=/publication,readonly "*"-r /publication --no-cache snapshots "*) ;; '
+        "*) exit 2 ;; esac\n"
+        f"echo '{json.dumps(snapshots)}'\n"
+        + (
+            "echo 'Ignoring snapshot: failed to load snapshot: ciphertext verification failed' >&2\n"
+            if unreadable
+            else ""
+        )
+    )
+    docker.chmod(0o755)
+    config = {
+        "services": {
+            "backup": {
+                "user": "10001:10001",
+                "environment": {
+                    "RESTIC_PASSWORD": "private-fixture",
+                    "BACKUP_HOST": "tenant",
+                    "BACKUP_TAG": "postgres",
+                },
+                "volumes": [
+                    {"target": "/backups", "type": "volume", "source": "backup_working"},
+                    {"target": "/publication", "type": "bind", "source": str(tmp_path)},
+                ],
+            }
+        },
+    }
+    result = subprocess.run(
+        [
+            "python3",
+            str(_repository_root() / "scripts/select_recovery_snapshot.py"),
+            "--list" if list_only else f"--output={output}",
+            "restic/restic@sha256:" + "f" * 64,
+            "printf",
+            "%s",
+            json.dumps(config),
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"},
+    )
+    assert (result.returncode == 0) == (not unreadable and (newest_has_metadata or list_only)), (
+        result.stderr
+    )
+    if unreadable:
+        assert "Restic skipped unreadable snapshots" in result.stderr
+        assert not output.exists()
+        return
+    assert "private-fixture" not in result.stdout + result.stderr
+    if list_only:
+        assert json.loads(result.stdout) == snapshots
+        assert output.read_text() == "stale"
+        return
+    assert output.exists() == newest_has_metadata
+    if newest_has_metadata:
+        assert f"export BACKUP_SNAPSHOT={'d' * 64}\n" in output.read_text()
+        assert output.stat().st_mode & 0o777 == 0o600
+    else:
+        assert "newest snapshot has missing" in result.stderr
+
+
 def _script() -> str:
     return (_repository_root() / "profiles/immutable-backup/backup.sh").read_text()
+
+
+@pytest.mark.parametrize(
+    ("environment", "recover"),
+    [
+        ("dev", False),
+        ("prod", False),
+        ("dev", True),
+        ("prod", True),
+    ],
+)
+def test_deploy_environment_runs_the_ordered_make_workflow(
+    tmp_path: Path, environment: str, recover: bool
+) -> None:
+    revision = "a" * 40
+    snapshot = "c" * 64
+    git = tmp_path / "git"
+    git.write_text(
+        "#!/bin/sh\n"
+        f'case "$1" in rev-parse) echo {revision} ;; status) ;; '
+        'switch) echo "$*" >> calls ;; *) exit 1 ;; esac\n'
+    )
+    make = tmp_path / "make"
+    make.write_text(
+        "#!/bin/sh\n"
+        'echo "$1" >> calls\n'
+        'case "$1" in snapshots-*) mkdir -p .local; '
+        f"printf '%s\\n' 'export RELEASE_REVISION={revision}' "
+        f"'export BACKUP_SNAPSHOT={snapshot}' > .local/recovery.env ;; "
+        'restore-*) test "$3" = BACKUP_REPOSITORY=/publication && '
+        f'test "$4" = BACKUP_SNAPSHOT={snapshot} ;; '
+        'download) test -z "${RELEASE_IDENTITY:-}" ;; esac\n'
+    )
+    git.chmod(0o755)
+    make.chmod(0o755)
+    command = [
+        "python3",
+        str(_repository_root() / "scripts/deploy_environment.py"),
+        environment,
+        str(make),
+    ]
+    expected = []
+    if recover:
+        command += ["--recover", f"--confirm=recover-{environment}"]
+        expected += [f"snapshots-{environment}", f"switch --detach {revision}"]
+    expected += ["download", "image-check"] if environment == "prod" else ["setup"]
+    if recover:
+        expected.append(f"restore-{environment}")
+    expected += [f"up-{environment}", f"verify-{environment}"]
+    result = subprocess.run(
+        command,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "RELEASE_IDENTITY": "b" * 64,
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "calls").read_text().splitlines() == expected
 
 
 def _operation(start: str, end: str) -> str:
@@ -316,17 +463,28 @@ def test_active_make_targets_dispatch_through_selected_backup_container() -> Non
         )
         backup = _make(*common, "backup-prod").stdout
         verification = _make(*common, "backup-test-prod").stdout
-        snapshots = _make(*common, "snapshots-prod").stdout
+        snapshots = _make(*common, "snapshots-prod", "STORE=working").stdout
+        published = _make(*common, "snapshots-prod").stdout
 
         for output in (backup, verification, snapshots):
             assert primary_compose in output
             assert "profiles/immutable-backup/compose.yml" in output
-            assert "run --rm --no-deps backup" in output
-        assert "backup once" in backup
+        assert "run --rm --no-deps backup" in verification
+        assert "run --rm --no-deps --pull never backup snapshots" in snapshots
+        assert "--only-service backup" in snapshots
+        assert 'backup-storage-ready-prod RELEASE_START_FLAGS="--pull never"' in snapshots
+        assert "build-backup-image" not in snapshots
+        assert "exec -T backup" in backup
+        assert "BACKUP_RELEASE_REVISION" in backup
+        assert "BACKUP_RELEASE_IDENTITY" in backup
+        assert "scaffold-backup once" in backup
         assert "build-backup-image" not in backup
         assert "docker build" not in backup
         assert "backup verify" in verification
         assert "backup snapshots" in snapshots
+        assert "select_recovery_snapshot.py" in published and "--list" in published
+        assert "backup-storage-ready-prod" not in published
+        assert "backup snapshots" not in published
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
@@ -348,12 +506,24 @@ def test_development_backup_uses_shared_worker_and_separate_store(
     assert f' --env-file "{env_file}"' in result
     assert "BACKUP_PASSWORD=test-only" not in result
     assert "profiles/immutable-backup/publication.compose.yml" in result
-    assert ".build-backup-image-dev" in result
     assert "backup-storage-ready-dev" in result
     assert "backup-database-ready-dev" in result
     assert "backup once" in result
-    assert "backup snapshots" in result
+    assert "select_recovery_snapshot.py" in result and "--list" in result
+    assert "backup snapshots" not in result
     assert "COMPOSE_PROJECT_NAME=dev-scaffold-prod" not in result
+    selection = _make(
+        f"SCAFFOLD_PROFILE={profile}",
+        "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
+        "PROJECT_NAME=dev-scaffold",
+        f"DEV_ENV_FILE={env_file}",
+        "snapshots-dev",
+        "SELECT=newest",
+        "ENV_FILE=.local/recovery.env",
+    ).stdout
+    assert '--output=".local/recovery.env"' in selection
+    assert "--list" not in selection
+    assert "COMPOSE_PROJECT_NAME=dev-scaffold-dev" in selection
 
 
 def test_setup_builds_and_up_dev_checks_the_configured_backup_image(tmp_path: Path) -> None:
@@ -367,6 +537,8 @@ def test_setup_builds_and_up_dev_checks_the_configured_backup_image(tmp_path: Pa
     assert "docker image inspect" in enabled
     assert "Run make setup" in enabled
     assert "docker build -f profiles/immutable-backup/Dockerfile" not in enabled
+    assert "up -d --build --scale backup=0" in enabled
+    assert "--scale backup=0" not in disabled
     assert "docker build -f profiles/immutable-backup/Dockerfile" in setup
     assert "-backup:dev" in setup
     assert "--profile backup" in enabled
@@ -586,6 +758,28 @@ def test_restore_stops_configured_writers_before_destructive_container() -> None
     assert "BACKUP_RESTORE_CONFIRMATION=restore-production-database" in output
 
 
+@pytest.mark.parametrize(
+    ("profile", "service"), [("react-vite", "backend"), ("server-rendered-django", "app")]
+)
+def test_restore_dev_uses_development_project(profile: str, service: str) -> None:
+    output = _make(
+        f"SCAFFOLD_PROFILE={profile}",
+        "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
+        "PROJECT_NAME=dev-scaffold",
+        "DEV_COMPOSE_PROFILES=--profile backup",
+        "restore-dev",
+        "CONFIRM=restore-dev",
+        "BACKUP_REPOSITORY=/publication",
+        "BACKUP_SNAPSHOT=selected-snapshot",
+    ).stdout
+    assert "check-project CHECKED_ENV=DEV" in output
+    assert "COMPOSE_PROJECT_NAME=dev-scaffold-dev" in output
+    assert "COMPOSE_PROJECT_NAME=dev-scaffold-prod" not in output
+    assert f"stop {service} backup" in output
+    assert output.index(f"stop {service} backup") < output.index("backup restore")
+    assert "BACKUP_RESTORE_SNAPSHOT=selected-snapshot" in output
+
+
 def test_backup_configuration_boundaries_remain_project_owned() -> None:
     compose = (_repository_root() / "profiles/immutable-backup/compose.yml").read_text()
 
@@ -640,7 +834,9 @@ def test_routine_teardown_preserves_all_persistent_volume_classes() -> None:
 def test_non_root_storage_is_prepared_without_initializing_restic() -> None:
     compose = (_repository_root() / "profiles/immutable-backup/compose.yml").read_text()
     initialization = compose.split("  backup-init:", 1)[1].split("  backup:", 1)[0]
-    snapshots = _make("SCAFFOLD_BACKUP_PROFILE=immutable-backup", "snapshots-prod").stdout
+    snapshots = _make(
+        "SCAFFOLD_BACKUP_PROFILE=immutable-backup", "snapshots-prod", "STORE=working"
+    ).stdout
 
     assert 'user: "0:0"' in initialization
     assert "install -d" in initialization

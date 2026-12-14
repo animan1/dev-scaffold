@@ -285,6 +285,10 @@ verify_restore() {
 }
 
 list_snapshots() {
+  if [[ "${RESTIC_REPOSITORY}" == /backups && -d /backups && ! -e /backups/config ]]; then
+    echo "No initialized backup repository at /backups. To create the first snapshot, run make backup-dev or make backup-prod for this environment." >&2
+    return 1
+  fi
   require_repository
   restic snapshots --host "${BACKUP_HOST}" --tag "${BACKUP_TAG}" --tag "${ROLLBACK_SCOPE}"
 }

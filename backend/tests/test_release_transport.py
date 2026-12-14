@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -294,6 +295,8 @@ def test_download_prepares_the_exact_revision(
     monkeypatch.setenv("GH_LOG", str(log))
     local = source in ("cached", "retained", "archived")
     monkeypatch.setenv("DOWNLOAD_TEST_SOURCE", "cached" if source == "retained" else source)
+    if source == "cached":
+        monkeypatch.setenv("RELEASE_IDENTITY", "0" * 64)
     docker_log = tmp_path / "docker.log"
     monkeypatch.setenv("DOCKER_LOG", str(docker_log))
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
@@ -323,9 +326,11 @@ def test_download_prepares_the_exact_revision(
 
 
 @pytest.mark.parametrize("compose_succeeds", [True, False])
-@pytest.mark.parametrize("environment", ["prod", "ephemeral"])
+@pytest.mark.parametrize(
+    ("environment", "keep_records"), [("prod", False), ("ephemeral", False), ("prod", True)]
+)
 def test_remove_environment_clears_only_owned_release_state(
-    tmp_path: Path, compose_succeeds: bool, environment: str
+    tmp_path: Path, compose_succeeds: bool, environment: str, keep_records: bool
 ) -> None:
     checkout = tmp_path / "checkout"
     checkout.mkdir()
@@ -359,6 +364,7 @@ def test_remove_environment_clears_only_owned_release_state(
             "tenant",
             "--environment",
             environment,
+            *(["--keep-release-records"] if keep_records else []),
             "--remove",
             "true" if compose_succeeds else "false",
         ],
@@ -367,10 +373,9 @@ def test_remove_environment_clears_only_owned_release_state(
         text=True,
     )
     assert (result.returncode == 0) == compose_succeeds, result.stderr
-    assert all(path.exists() != compose_succeeds for path in removed)
-    assert all(
-        path.exists() == (environment != "prod" or not compose_succeeds) for path in evidence
-    )
+    records_removed = compose_succeeds and not keep_records
+    assert all(path.exists() != records_removed for path in removed)
+    assert all(path.exists() == (environment != "prod" or not records_removed) for path in evidence)
     assert all(path.exists() for path in kept)
 
 
@@ -379,17 +384,28 @@ def test_rm_prod_requires_confirmation_and_uses_production_compose() -> None:
         ["make", "rm-prod", "CONFIRM="], cwd=ROOT, capture_output=True, text=True
     )
     assert rejected.returncode != 0
-    assert "make rm-prod CONFIRM=rm-prod" in rejected.stderr
+    assert 'make rm-prod CONFIRM="containers release-records env"' in rejected.stderr
+    assert "makefile-workflows.md#production-cleanup" in rejected.stderr
     output = dry_run(
         "react-vite",
         "rm-prod",
-        "CONFIRM=rm-prod",
+        "CONFIRM=containers release-records env",
         "PROJECT_NAME=tenant",
+        "PROD_ENV_FILE=deploy/.env.prod",
         "RELEASE_FILE=/nonexistent/release.env",
     )
     assert "COMPOSE_PROJECT_NAME=tenant-prod" in output
-    assert "down -v --remove-orphans" in output
+    assert "down --remove-orphans" in output
+    assert "down -v" not in output
+    assert "remove_publication.py" not in output
+    assert "rm -f -- deploy/.env.prod" in output
     assert "/nonexistent/release.env" not in output
+    custom = dry_run("react-vite", "rm-prod", "CONFIRM=env", "PROD_ENV_FILE=/custom/prod.env")
+    assert "rm -f" not in custom
+    explicit = dry_run("react-vite", "rm-prod", "CONFIRM=containers volumes published-backups")
+    assert "--keep-release-records --remove" in explicit
+    assert "down -v --remove-orphans" in explicit
+    assert 'scripts/remove_publication.py" prod' in explicit
 
 
 def test_build_prepares_each_missing_pinned_runtime_dependency_once(
@@ -733,7 +749,9 @@ def test_release_build_targets_platform_and_labels_exact_revision(profile: str) 
     assert output.count('--label org.opencontainers.image.revision="$head"') == 2
 
 
-@pytest.mark.parametrize("change", ["clean", "tracked", "staged", "untracked", "wrong-revision"])
+@pytest.mark.parametrize(
+    "change", ["clean", "tracked", "staged", "untracked", "wrong-revision", "inherited-revision"]
+)
 def test_build_checks_revision_and_uses_committed_context(
     change: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -790,10 +808,12 @@ def test_build_checks_revision_and_uses_committed_context(
     command = ["make", "build", "SCAFFOLD_PROFILE=react-vite", "SCAFFOLD_BACKUP_PROFILE=none"]
     if change == "wrong-revision":
         command.append(f"RELEASE_REVISION={'0' * 40}")
+    if change == "inherited-revision":
+        monkeypatch.setenv("RELEASE_REVISION", "0" * 40)
     result = subprocess.run(command, cwd=checkout, capture_output=True, text=True)
     assert result.returncode != 0
-    assert log.exists() == (change == "clean"), result.stderr
-    if change == "clean":
+    assert log.exists() == (change in {"clean", "inherited-revision"}), result.stderr
+    if change in {"clean", "inherited-revision"}:
         assert "Error 23" in result.stderr
     elif change == "wrong-revision":
         assert "RELEASE_REVISION must match HEAD" in result.stderr
@@ -1005,6 +1025,16 @@ def test_up_prod_checks_local_images_before_starting_services(
     failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    if failure in ("source-check", "restart-source-check"):
+        # The operator may have valid source evidence for the real checkout.
+        revision = hashlib.sha1(os.fsencode(tmp_path)).hexdigest()
+        git = tmp_path / "git"
+        git.write_text(
+            "#!/bin/sh\n"
+            f'if [ "$*" = "rev-parse HEAD" ]; then echo {revision}; exit 0; fi\n'
+            'command -p git "$@"\n'
+        )
+        git.chmod(0o755)
     backend = "sha256:" + "a" * 64
     web = "sha256:" + "b" * 64
     database = "sha256:" + "c" * 64
@@ -1049,6 +1079,9 @@ def test_up_prod_checks_local_images_before_starting_services(
         '      grep -q \'"snapshot":\' "$ATTEMPT_RECORD_DIR"/*.json || exit 98\n'
         "    fi\n"
         '    [ "$FAILURE" != migration ] ;;\n'
+        '  *"up -d --no-build")\n'
+        '    printf "%s %s\\n" "$BACKUP_RELEASE_REVISION" "$BACKUP_RELEASE_IDENTITY" '
+        '> "$DOCKER_LOG.release" ;;\n'
         "esac\n"
     )
     docker.chmod(0o755)
@@ -1177,9 +1210,19 @@ def test_up_prod_checks_local_images_before_starting_services(
         assert entry["compose_project"] == f"{project}-prod"
         assert entry["outcome"] == ("failed" if expected_failure else "succeeded")
         if failure == "backup":
-            backup = (
-                "--pull never -e BACKUP_ROLLBACK_TAG -e BACKUP_PREVIOUS_ROLLBACK_TAG backup once"
+            backup = next(line for line in calls.splitlines() if line.endswith("backup once"))
+            assert (
+                calls.index(backup)
+                < calls.index(" stop backup")
+                < calls.index("app.manage migrate")
             )
+            identity = hashlib.sha256(
+                json.dumps(expected_images, sort_keys=True).encode()
+            ).hexdigest()
+            assert (tmp_path / "docker.log.release").read_text().split() == [revision, identity]
+            assert "--pull never -e BACKUP_ROLLBACK_TAG -e BACKUP_PREVIOUS_ROLLBACK_TAG" in backup
+            assert f"-e BACKUP_RELEASE_REVISION={previous_revision}" in backup
+            assert re.search(r"-e BACKUP_RELEASE_IDENTITY=[0-9a-f]{64}", backup)
             assert calls.index(backup) < calls.index("app.manage migrate")
             artifact_path = entries.parent / entry["previous"]["artifacts"]
             assert entry["previous"]["revision"] == previous_revision
@@ -1197,10 +1240,14 @@ def test_up_prod_checks_local_images_before_starting_services(
             assert (
                 artifact_path / "runtime-check.json"
             ).read_bytes() == runtime_evidence.read_bytes()
-            for name in ("source-check", "integration-check"):
-                assert (artifact_path / f"{name}.json").read_bytes() == manifest.with_name(
-                    f"{previous_revision}-{name}.json"
-                ).read_bytes()
+            source_check = json.loads((artifact_path / "source-check.json").read_text())
+            assert source_check["revision"] == previous_revision
+            assert source_check["profile"] == "react-vite"
+            assert source_check["schema"] == 1
+            assert source_check["source"] == "source-checks"
+            assert (artifact_path / "integration-check.json").read_bytes() == manifest.with_name(
+                f"{previous_revision}-integration-check.json"
+            ).read_bytes()
             assert (artifact_path / "release.env").read_bytes() == (
                 manifest.with_name(f"{previous_revision}.env").read_bytes()
             )

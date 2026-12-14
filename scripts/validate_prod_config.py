@@ -584,8 +584,11 @@ def prepare_backup_paths(config, *, fix=True, interactive=False):
             ):
                 continue
             path = Path(mount["source"].replace("$$", "$"))
-            if path.is_symlink() or Path.cwd().is_relative_to(path):
-                raise ConfigurationError("Backup preparation cannot own this path")
+            setting = (
+                "BACKUP_PUBLICATION_PATH" if mount["target"] == "/publication" else "BACKUP_LOCAL_PATH"
+            )
+            if Path.cwd().is_relative_to(path):
+                raise ConfigurationError(f"Backup preparation cannot own {setting}={path}")
             for name, service in services.items():
                 if name in ("backup", "backup-init"):
                     continue
@@ -603,21 +606,36 @@ def prepare_backup_paths(config, *, fix=True, interactive=False):
                         )
             # The operator and fixed-UID worker always share host storage.
             mode = 0o2770
-            existing = path.stat() if path.exists() else None
+            try:
+                existing = path.lstat()
+            except FileNotFoundError:
+                existing = None
+            except OSError as error:
+                raise ConfigurationError(
+                    f"Cannot inspect {setting}={path}: {error.strerror or error}. "
+                    "Check search permissions on its parent directories."
+                ) from None
             if existing:
+                if stat.S_ISLNK(existing.st_mode):
+                    raise ConfigurationError(f"Backup preparation cannot own {setting}={path}")
                 if not stat.S_ISDIR(existing.st_mode):
-                    raise ConfigurationError("Backup preparation requires directories")
-                if existing.st_gid != gid and any(path.iterdir()):
-                    setting = (
-                        "BACKUP_PUBLICATION_PATH"
-                        if mount["target"] == "/publication"
-                        else "BACKUP_LOCAL_PATH"
-                    )
-                    raise ConfigurationError(
-                        f"{setting} points to {path}, a nonempty directory with GID "
-                        f"{existing.st_gid}. BACKUP_RUNTIME_GID requires GID {gid}. "
-                        "An explicit ownership migration is required."
-                    )
+                    raise ConfigurationError(f"{setting} must name a directory: {path}")
+                if existing.st_gid != gid:
+                    try:
+                        nonempty = next(path.iterdir(), None) is not None
+                    except OSError as error:
+                        raise ConfigurationError(
+                            f"Cannot list {setting}={path}: {error.strerror or error}. "
+                            f"The directory has GID {existing.st_gid}, but BACKUP_RUNTIME_GID "
+                            f"requires GID {gid}. Ask the directory owner to check access "
+                            "and migrate ownership if this is the intended repository."
+                        ) from None
+                    if nonempty:
+                        raise ConfigurationError(
+                            f"{setting} points to {path}, a nonempty directory with GID "
+                            f"{existing.st_gid}. BACKUP_RUNTIME_GID requires GID {gid}. "
+                            "An explicit ownership migration is required."
+                        )
                 actual = (
                     existing.st_uid,
                     existing.st_gid,
@@ -633,16 +651,23 @@ def prepare_backup_paths(config, *, fix=True, interactive=False):
             ) or gid not in {os.getgid(), *os.getgroups()}
             if privileged:
                 owner += ["-o", str(existing.st_uid if existing else os.getuid())]
-            changes.append(["install", "-d", *owner, "-m", f"{mode:o}", str(path)])
-        for command in changes:
-            run_host_command(command, privileged="-o" in command, interactive=interactive)
+            changes.append((setting, path, ["install", "-d", *owner, "-m", f"{mode:o}", str(path)]))
+        for setting, path, command in changes:
+            try:
+                run_host_command(command, privileged="-o" in command, interactive=interactive)
+            except (OSError, subprocess.CalledProcessError) as error:
+                detail = (
+                    f"command exited with status {error.returncode}"
+                    if isinstance(error, subprocess.CalledProcessError)
+                    else error.strerror or str(error)
+                )
+                raise ConfigurationError(
+                    f"Could not prepare {setting}={path} with GID {gid} "
+                    f"and mode {mode:o}: {detail}. Check the command output above."
+                ) from None
     except (KeyError, TypeError, ValueError):
         raise ConfigurationError(
             "Backup path consumers must declare numeric UID:GID ownership"
-        ) from None
-    except (OSError, subprocess.CalledProcessError, KeyboardInterrupt):
-        raise ConfigurationError(
-            "Backup directory preparation requires host ownership privileges"
         ) from None
 
 

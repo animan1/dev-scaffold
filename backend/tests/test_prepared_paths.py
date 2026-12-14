@@ -301,6 +301,37 @@ def test_shared_paths_require_a_declared_common_group_before_creation(tmp_path: 
     assert not (tmp_path / "rclone").exists()
 
 
+@pytest.mark.parametrize("phase", ["list", "install"])
+def test_backup_ownership_failures_identify_the_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    module = _module()
+    repository = tmp_path / "repository"
+    config = _configuration(tmp_path, "", "/publication")
+    if phase == "list":
+        repository.mkdir()
+        if repository.stat().st_gid == 10001:
+            pytest.skip("Fixture already belongs to the service group")
+
+        def deny_listing(path: Path) -> None:
+            raise PermissionError(13, "Permission denied", str(path))
+
+        monkeypatch.setattr(Path, "iterdir", deny_listing)
+        expected = f"Cannot list BACKUP_PUBLICATION_PATH={repository}: Permission denied"
+    else:
+
+        def deny_install(command: list[str], **kwargs: object) -> None:
+            raise subprocess.CalledProcessError(1, command)
+
+        monkeypatch.setitem(
+            module.prepare_backup_paths.__globals__, "run_host_command", deny_install
+        )
+        expected = f"Could not prepare BACKUP_PUBLICATION_PATH={repository} with GID 10001"
+    with pytest.raises(module.ConfigurationError) as error:
+        module.prepare_backup_paths(config)
+    assert expected in str(error.value)
+
+
 @pytest.mark.parametrize("interactive", ["0", "1"])
 def test_privileged_commands_are_displayed_before_execution(
     tmp_path: Path,

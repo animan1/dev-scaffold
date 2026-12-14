@@ -20,6 +20,10 @@ class Rejected(Exception):
     pass
 
 
+def release_identity(images):
+    return hashlib.sha256(json.dumps(images, sort_keys=True).encode()).hexdigest()
+
+
 def require(condition, message):
     if not condition:
         raise Rejected(message)

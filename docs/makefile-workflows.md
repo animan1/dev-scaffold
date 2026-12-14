@@ -199,18 +199,43 @@ make snapshots-<env>
 ```
 
 Development uses a Compose-managed working repository under its own project.
+`make snapshots-dev` reads the host publication repository, including after
+the development working volume has been removed.
+Run `make snapshots-dev SELECT=newest ENV_FILE=.local/recovery.env` to
+write recovery inputs for the newest development snapshot. The snapshot must
+have a recorded release revision.
+From a checkout with the restore command, source the recovery file and restore
+the development database from that snapshot.
+
+```sh
+. .local/recovery.env
+make restore-dev BACKUP_REPOSITORY=/publication BACKUP_SNAPSHOT="$BACKUP_SNAPSHOT" CONFIRM=restore-dev
+```
+
+If the selected revision predates `restore-dev`, switch to that revision
+after the database restore and before starting the application.
+For a snapshot whose revision has the restore target, `make recover-dev
+CONFIRM=recover-dev` selects, restores, starts, and verifies it in one command.
+Use `make deploy-dev` to set up, start, and verify the current checkout.
 `make backup-dev` records the checkout's `HEAD` at capture time because the running
 development app reloads source changes after `make up-dev`. The checkout can
 have uncommitted changes, so the recorded commit may describe only part of the
 source the app was running.
-`make rm-dev CONFIRM="containers volumes env sqlite legacy-backups caches"`
-removes the entire development stack and its checkout-local state. List only
+Development captures run through `make backup-dev` so every published snapshot
+has checkout metadata. The scheduled backup worker runs in production.
+`make rm-dev CONFIRM="containers volumes env sqlite legacy-backups published-backups caches"`
+removes the entire development stack, checkout-local state, and configured
+development publication repository. List only
 the items you want to remove. `volumes` requires `containers` and includes
 the Compose database and working backup repository. `env` removes the
 default `deploy/.env.dev`. `sqlite`, `legacy-backups`, and `caches` remove
 the checkout SQLite files, legacy backup artifacts, and generated dependency
-caches respectively. Save the env file with any dev repository you keep for
-recovery. Custom env files and host publication repositories are preserved.
+caches respectively. Omit `published-backups` to keep the host repository.
+Save the env file with any repository you keep for recovery. Custom env files
+are preserved.
+
+Run `make backup-prod` against the running production backup worker. It uses the
+same release metadata and repository as a scheduled backup.
 
 The configured backup worker periodically creates a backup and runs the same
 restore test as `backup-test-prod` after each successful backup. It records
@@ -261,7 +286,7 @@ Run `make verify-prod` separately to exercise the configured HTTPS endpoint.
 
 Rollback uses automatically retained local release artifacts and the recorded
 snapshot pair, not the latest published release or scheduled backup. For a
-different recovery point, inspect `history-prod` and `snapshots-prod`, then supply
+different recovery point, inspect `history-prod` and `snapshots-prod STORE=working`, then supply
 both the full revision and compatible snapshot explicitly:
 
 ```sh
@@ -283,7 +308,7 @@ then `make download`, `make image-check`, `make up-prod`, and
 Run `make history-prod` and find the newest entry for the affected Compose
 project. If it records both `previous.revision` and `snapshot`, use that pair
 as the pre-migration recovery point. If either field is missing, check whether
-`make backup-prod` succeeded before the failed attempt. Run `make snapshots-prod`
+`make backup-prod` succeeded before the failed attempt. Run `make snapshots-prod STORE=working`
 to list existing snapshots and confirm which release was running when the
 chosen snapshot was taken. A backup taken now captures the current database.
 
@@ -308,19 +333,22 @@ artifacts must be retained off-host, including locally built releases. Restore
 any application-specific non-database persistent data through its own procedure.
 Keep traffic and writers on the old host fenced off before cutover.
 
-Select the newest backup once and use its recorded revision, not the latest
-published release. Run in order, stopping at the first failure:
+Point `BACKUP_PUBLICATION_PATH` at the recovered Restic repository and supply
+its original password. Keep the working repository in its Docker volume.
+`make snapshots-prod` lists the snapshots in the configured publication repository.
+
+Recover the newest backup using its recorded Git revision.
+Start from a clean checkout with the recovery target.
 
 ```sh
-make snapshots-prod SELECT=newest ENV_FILE=.local/recovery.env
-. .local/recovery.env
-git switch --detach "$RELEASE_REVISION"
-make download
-make image-check
-make restore-prod BACKUP_SNAPSHOT="$BACKUP_SNAPSHOT" CONFIRM=restore-prod
-make up-prod
-make verify-prod
+make recover-prod CONFIRM=recover-prod
 ```
+
+The command writes `.local/recovery.env`, checks out the recorded revision,
+finds or downloads a verified release of that revision for the recovery host,
+restores the database from publication storage, then starts and verifies prod.
+`make deploy-prod` runs the download,
+image check, startup, and verification for the current checkout.
 
 Snapshot discovery requires neither the lost host nor its deployment history.
 Missing release metadata or unavailable matching artifacts stop recovery rather
@@ -331,6 +359,19 @@ Database-only startup does not migrate or start the application; `up-prod`
 follows only after successful restore. Infra directs traffic to
 the replacement after verification. Database writes after the selected snapshot
 are not recovered by this workflow.
+
+### Production cleanup
+
+`make rm-prod CONFIRM="containers release-records env"` removes the production
+containers, local release records, and default `deploy/.env.prod`. It
+preserves custom env files, the database, and backup repositories. Omit
+`env` to keep the default configuration for the next startup or recovery.
+
+Add `volumes` to also remove the Compose volumes, including the database and
+working backup repository. Add `published-backups` to remove the entire Restic
+repository at `BACKUP_PUBLICATION_PATH` in the production env file. Use this
+only for a publication repository dedicated to this project. Either item
+requires `containers` in the list.
 
 ## Service-level operations
 

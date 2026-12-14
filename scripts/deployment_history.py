@@ -3,6 +3,7 @@
 import argparse
 import fcntl
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -12,7 +13,14 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
-from release_bundle import Rejected, image_id, manifest_values, revision, write_json_atomic
+from release_bundle import (
+    Rejected,
+    image_id,
+    manifest_values,
+    release_identity,
+    revision,
+    write_json_atomic,
+)
 from validate_prod_config import (
     ConfigurationError,
     deployment_state_path,
@@ -127,9 +135,11 @@ def checkout_release_records():
     return [Path(name) for name in files if re.fullmatch(f"{release_file}|{source_check}", name)]
 
 
-def remove_environment(directory, command):
-    files = checkout_release_records() if directory.name == "prod" else []
+def remove_environment(directory, command, *, clear_records=True):
+    files = checkout_release_records() if clear_records and directory.name == "prod" else []
     subprocess.run(command, check=True)
+    if not clear_records:
+        return
     for path in files:
         path.unlink(missing_ok=True)
     for name in ("deployments", "releases"):
@@ -138,16 +148,24 @@ def remove_environment(directory, command):
             shutil.rmtree(path)
 
 
-def take_snapshot(make, tag="", previous_tag=""):
+def take_snapshot(make, tag="", previous_tag="", release=None):
     result = subprocess.run(
         [
             make,
             "-o",
             "prepare-prod",
-            "backup-prod",
+            ".backup-prod",
             "RELEASE_START_FLAGS=--pull never",
             f"BACKUP_ROLLBACK_TAG={tag}",
             f"BACKUP_PREVIOUS_ROLLBACK_TAG={previous_tag}",
+            *(
+                [
+                    f"BACKUP_RELEASE_REVISION={release['revision']}",
+                    f"BACKUP_RELEASE_IDENTITY={release_identity(release['images'])}",
+                ]
+                if release
+                else []
+            ),
         ],
         stdout=subprocess.PIPE,
         text=True,
@@ -277,14 +295,19 @@ def deploy(
             entry["previous"]["artifacts"] = retain_release(directory, attempt, previous, manifest)
             tag = f"rollback:{attempt}"
             entry["snapshot"] = take_snapshot(
-                command[0], tag, previous_rollback_tag(entries, compose_project)
+                command[0], tag, previous_rollback_tag(entries, compose_project), previous
             )
             entry["rollback_tag"] = tag
         elif migration_only:
             entry["snapshot"] = take_snapshot(command[0])
+        environment = os.environ.copy()
+        if backup:
+            subprocess.run([command[0], "down-prod-backup"], check=True)
+            environment["BACKUP_RELEASE_REVISION"] = entry["revision"]
+            environment["BACKUP_RELEASE_IDENTITY"] = release_identity(entry["images"])
         entry["deployment_started"] = True
         write_json_atomic(destination, entry)
-        result = subprocess.run(command, check=False)
+        result = subprocess.run(command, check=False, env=environment)
     except (OSError, Rejected, subprocess.CalledProcessError):
         entry["outcome"] = "failed"
         write_json_atomic(destination, entry)
@@ -306,6 +329,7 @@ def main():
     parser.add_argument("--promotion-services", nargs=2, metavar=("BACKEND", "WEB"))
     parser.add_argument("--deploy", nargs=argparse.REMAINDER)
     parser.add_argument("--environment", choices=("prod", "ephemeral"), default="prod")
+    parser.add_argument("--keep-release-records", action="store_true")
     parser.add_argument("--remove", nargs=argparse.REMAINDER)
     options = parser.parse_args()
     try:
@@ -316,7 +340,9 @@ def main():
             verify_deployment_state(directory)
             with (directory / "deployment.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                remove_environment(directory, options.remove)
+                remove_environment(
+                    directory, options.remove, clear_records=not options.keep_release_records
+                )
         elif options.deploy or options.promotion_services:
             if not (options.manifest and options.compose_project):
                 parser.error("production preflight requires --manifest and --compose-project")
