@@ -29,16 +29,14 @@ Internal targets that run inside a container put `-in-container` last, as in
 
 ## Environment variables
 
-Reserve environment-qualified Make variables for primitive inputs such as a
-Compose project name, env file, port, or list of Compose files. A primitive
-may have a computed default, for example
-`DEV_COMPOSE_PROJECT ?= $(PROJECT_NAME)-dev`. Keep the corresponding inputs
+Reserve environment suffixes `_DEV`, `_PROD`, and `_EPHEMERAL` for primitive
+Make inputs such as a Compose project name, env file, port, or list of Compose
+files. A primitive may have a computed default, for example
+`COMPOSE_PROJECT_DEV ?= $(PROJECT_NAME)-dev`. Keep the corresponding inputs
 for each environment together so their differences are directly inspectable.
 
 Use one environment-neutral recipe or Make function to assemble commands from
-these inputs. Apply this rule to prefixes and suffixes alike. A complete Compose
-command such as `COMPOSE_DEV`, or a helper such as `DEV_RELEASE_HISTORY`, is
-outside the convention. The same rule applies in profile includes. Changes to
+these inputs. A complete command such as `COMPOSE_DEV` is outside the convention. The same rule applies in profile includes. Changes to
 behavior across environments require agreement under the
 [environment carve-outs](makefile-environment-carve-outs.md).
 
