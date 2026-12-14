@@ -458,14 +458,19 @@ def prepared_prod_config(services: dict[str, dict[str, object]], revision: str) 
 
 
 @pytest.mark.parametrize("mode", ["resume", "backup-fails"])
-def test_uncertain_deployment_takes_backup_before_retry(tmp_path: Path, mode: str) -> None:
-    state = tmp_path / "tenant" / "prod"
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+def test_uncertain_deployment_takes_backup_before_retry(
+    tmp_path: Path, mode: str, environment: str
+) -> None:
+    state = tmp_path / "tenant" / environment
     state.mkdir(parents=True, mode=0o700)
     entries = state / "deployments"
     entries.mkdir()
     previous = "a" * 40
     (entries / "previous.json").write_text(
-        json.dumps({"revision": previous, "compose_project": "tenant-prod", "outcome": "failed"})
+        json.dumps(
+            {"revision": previous, "compose_project": f"tenant-{environment}", "outcome": "failed"}
+        )
     )
     manifest = tmp_path / "release.env"
     target = "b" * 40
@@ -475,10 +480,13 @@ def test_uncertain_deployment_takes_backup_before_retry(tmp_path: Path, mode: st
             f"RELEASE_{role}_IMAGE=sha256:{'c' * 64}\n" for role in ("BACKEND", "WEB", "BACKUP")
         )
     )
+    if environment == "dev":
+        target = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     make = tmp_path / "make"
     make.write_text(
         "#!/bin/sh\n"
         'if [ "$1" = "-o" ]; then\n'
+        f'  [ "$3" = "backup-{environment}" ] || exit 1\n'
         f"  [ '{mode}' != backup-fails ] || exit 1\n"
         '  printf "BACKUP_SNAPSHOT_ID=%064d\\n" 1\n'
         '  touch "$0.backed-up"\n'
@@ -493,14 +501,16 @@ def test_uncertain_deployment_takes_backup_before_retry(tmp_path: Path, mode: st
             str(ROOT / "scripts/deployment_history.py"),
             str(tmp_path),
             "tenant",
-            "--manifest",
-            str(manifest),
+            "--environment",
+            environment,
+            *(["--manifest", str(manifest)] if environment == "prod" else []),
             "--compose-project",
-            "tenant-prod",
+            f"tenant-{environment}",
             "--backup",
             "--deploy",
             str(make),
         ],
+        cwd=ROOT,
         capture_output=True,
         text=True,
     )
@@ -512,7 +522,7 @@ def test_uncertain_deployment_takes_backup_before_retry(tmp_path: Path, mode: st
     assert logged["resumed_after"] == previous
     assert logged.get("snapshot") == (f"{1:064d}" if mode == "resume" else None)
     assert logged["deployment_started"] == (mode == "resume")
-    assert "\n  make history-prod\n" in result.stdout
+    assert f"\n  make history-{environment}\n" in result.stdout
 
 
 def test_up_prod_recommends_build_before_calling_docker(
@@ -814,10 +824,12 @@ def test_normal_release_keeps_native_build_and_pull_behavior(profile: str) -> No
     assert output.index("pull ") < output.index("up -d")
 
 
-@pytest.mark.parametrize("backup_fails", [False, True])
-def test_standalone_migration_requires_a_backup(
-    backup_fails: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+@pytest.mark.parametrize("backup", ["disabled", "succeeds", "fails"])
+def test_standalone_migration_checks_enabled_backups(
+    environment: str, backup: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    profile = "none" if environment == "prod" and backup == "disabled" else "immutable-backup"
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     image = "sha256:" + "a" * 64
     manifest = tmp_path / "release.env"
@@ -826,7 +838,7 @@ def test_standalone_migration_requires_a_backup(
         f"RELEASE_BACKEND_IMAGE={image}\nRELEASE_WEB_IMAGE={image}\nRELEASE_BACKUP_IMAGE={image}\n"
     )
     state = tmp_path / "state"
-    (state / "migration-test" / "prod").mkdir(parents=True, mode=0o700)
+    (state / "migration-test" / environment).mkdir(parents=True, mode=0o700)
     log = tmp_path / "docker.log"
     docker = tmp_path / "docker"
     docker.write_text(
@@ -842,7 +854,7 @@ def test_standalone_migration_requires_a_backup(
     docker.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     monkeypatch.setenv("DOCKER_LOG", str(log))
-    monkeypatch.setenv("BACKUP_FAILS", str(int(backup_fails)))
+    monkeypatch.setenv("BACKUP_FAILS", str(int(backup == "fails")))
     monkeypatch.delenv("DOCKER_DEFAULT_PLATFORM", raising=False)
     monkeypatch.setenv(
         "COMPOSE_JSON",
@@ -859,9 +871,10 @@ def test_standalone_migration_requires_a_backup(
             "make",
             "-o",
             "prepare-prod",
-            "migrate-prod",
+            "migrate" if environment == "dev" else "migrate-prod",
             "SCAFFOLD_PROFILE=react-vite",
-            "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
+            f"SCAFFOLD_BACKUP_PROFILE={profile}",
+            f"DEV_COMPOSE_PROFILES={'--profile backup' if backup != 'disabled' else ''}",
             "PROJECT_NAME=migration-test",
             f"DEPLOYMENT_STATE_DIR={state}",
             f"RELEASE_FILE={manifest}",
@@ -870,21 +883,22 @@ def test_standalone_migration_requires_a_backup(
         capture_output=True,
         text=True,
     )
-    assert (result.returncode != 0) == backup_fails, result.stderr
+    assert (result.returncode != 0) == (backup == "fails"), result.stderr
     calls = log.read_text()
-    assert "backup once" in calls
+    assert ("backup once" in calls) == (backup != "disabled")
     assert "collectstatic" not in calls
     assert not any(line.endswith("up -d --no-build") for line in calls.splitlines())
-    (record,) = (state / "migration-test" / "prod" / "deployments").glob("*.json")
+    (record,) = (state / "migration-test" / environment / "deployments").glob("*.json")
     entry = json.loads(record.read_text())
     assert entry["operation"] == "migrate"
-    if backup_fails:
+    if backup == "fails":
         assert "app.manage migrate" not in calls
         assert entry["outcome"] == "failed"
     else:
-        migration = "run --rm --no-deps backend python -m app.manage migrate"
-        assert calls.index("backup once") < calls.index(migration)
-        assert entry["snapshot"] == f"{1:064d}"
+        assert "app.manage migrate" in calls
+        if backup == "succeeds":
+            assert calls.index("backup once") < calls.index("app.manage migrate")
+        assert entry.get("snapshot") == (f"{1:064d}" if backup == "succeeds" else None)
         assert entry["outcome"] == "succeeded"
 
 

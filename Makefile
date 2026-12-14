@@ -237,8 +237,7 @@ shell-prod: ## Shell into the production application container
 	$(COMPOSE_PROD) exec $(APPLICATION_SERVICE) bash
 
 migrate-prod: prepare-prod ## Back up production and apply migrations without starting the application
-	$(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),,@echo 'migrate-prod requires the production backup profile.' >&2; exit 1)
-	@$(call RUN_PROD_RELEASE,.migrate-release,--migration-only --backup)
+	@$(call RUN_PROD_RELEASE,.migrate-release,--migration-only $(PROD_BACKUP_FLAG))
 
 .PHONY: .migrate-release
 .migrate-release: COMPOSE =
@@ -391,7 +390,7 @@ restart restart-dev restart-prod:
 .PHONY: up-dev down-dev logs-dev ps-dev up-prod down-prod logs-prod
 up-dev: ## Build and start development services
 	@$(DEV_RUNTIME_IMAGES)
-	$(COMPOSE_DEV) up -d --build
+	$(DEV_RELEASE_HISTORY) --deploy env $(COMPOSE_DEV) up -d --build
 
 down-dev: ## Stop development services and orphans while preserving volumes
 
@@ -405,10 +404,11 @@ down-prod: ## Stop production services while preserving volumes
 
 .PHONY: rm-dev rm-prod rm-ephemeral check-project
 rm-dev: CHECKED_ENV = DEV
-rm-dev: RM_DEFAULT_ITEMS = containers volumes env sqlite legacy-backups caches
+rm-dev: RM_DEFAULT_ITEMS = containers volumes env sqlite legacy-backups caches release-records
 rm-dev: ## Remove selected development resources listed in CONFIRM
 
-RM_STATE_COMMAND = python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --environment "$(@:rm-%=%)"
+HISTORY_COMMAND = python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)"
+RM_STATE_COMMAND = $(HISTORY_COMMAND) --environment "$(@:rm-%=%)"
 RM_DOWN = $(COMPOSE) --profile '*' down $(if $(filter volumes,$(CONFIRM)),-v )--remove-orphans
 RM_DEFAULT_ENV = deploy/.env.$(@:rm-%=%)
 rm-prod: CHECKED_ENV = PROD
@@ -580,11 +580,11 @@ CHECK_PROD_TLS = if [ "$(HOST_INGRESS)" != "1" ]; then \
 	test -f deploy/nginx/certs/server.key && \
 	openssl x509 -in deploy/nginx/certs/server.crt -noout -checkend 0 >/dev/null || \
 	{ echo 'Install valid production TLS inputs, or set LOCAL_TLS=1 in the production env file and run make prepare-prod for the local dummy' >&2; exit 1; }; fi
+DEV_RELEASE_HISTORY = $(HISTORY_COMMAND) --environment dev --compose-project "$(DEV_COMPOSE_PROJECT)" --make "$(MAKE_COMMAND)" $(DEV_BACKUP_FLAG)
 PROD_RELEASE_HISTORY = set -e -o pipefail; runtime_images="$$( $(PROD_RUNTIME_IMAGES) $(PROD_INPUT_CHECK) )"; \
-	python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" \
-		"$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --manifest "$(RELEASE_FILE)" \
+		$(HISTORY_COMMAND) --manifest "$(RELEASE_FILE)" \
 		--compose-project "$(PROD_COMPOSE_PROJECT)" --runtime-images "$$runtime_images"
-PROD_PROMOTION_FLAGS = --promotion-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)" $(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),--backup)
+PROD_PROMOTION_FLAGS = --promotion-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)" $(PROD_BACKUP_FLAG)
 # MAKE_COMMAND avoids marking the history wrapper recursive during --dry-run.
 RUN_PROD_RELEASE = $(PROD_RELEASE_HISTORY) \
 		$(2) --deploy "$(MAKE_COMMAND)" $(1) \
@@ -599,9 +599,11 @@ up-prod-db: ## Start only the prepared production database and wait for readines
 	@set -o pipefail; $(PROD_RUNTIME_IMAGES) $(PROD_INPUT_CHECK) --only-service db >/dev/null
 	$(COMPOSE_PROD) up -d --wait --no-deps --no-build --pull never db
 
-.PHONY: history-prod
+.PHONY: history-dev history-prod
+history-dev: ## List recorded development deployments
 history-prod: ## List recorded production deployments
-	@python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)"
+history-dev history-prod:
+	@$(HISTORY_COMMAND) --environment "$(@:history-%=%)"
 
 .PHONY: prepare-dev prepare-prod
 prepare-dev: ## Prepare and validate private development inputs without starting services
@@ -630,7 +632,7 @@ migrations-check: ## Reject model changes without migrations
 	$(call DJANGO_DEV_MANAGE,$(SOURCE_CHECK_ARGS)) makemigrations --check --dry-run
 
 migrate: ## Apply development database migrations
-	$(DJANGO_DEV_MANAGE) migrate
+	$(DEV_RELEASE_HISTORY) --migration-only --deploy env $(DJANGO_DEV_MANAGE) migrate
 
 superuser: migrate ## Migrate, then create an interactive Django superuser (development only)
 	$(DJANGO_DEV_MANAGE) createsuperuser

@@ -1,4 +1,4 @@
-"""Record production startup attempts outside the checkout."""
+"""Record deployment attempts outside the checkout."""
 
 import argparse
 import fcntl
@@ -140,13 +140,13 @@ def remove_environment(directory, command, *, clear_records=True):
             shutil.rmtree(path)
 
 
-def take_snapshot(make, tag="", previous_tag=""):
+def take_snapshot(make, environment, tag="", previous_tag=""):
     result = subprocess.run(
         [
             make,
             "-o",
-            "prepare-prod",
-            "backup-prod",
+            f"prepare-{environment}",
+            f"backup-{environment}",
             "RELEASE_START_FLAGS=--pull never",
             f"BACKUP_ROLLBACK_TAG={tag}",
             f"BACKUP_PREVIOUS_ROLLBACK_TAG={previous_tag}",
@@ -227,24 +227,28 @@ def deploy(
     runtime_images,
     migration_only,
     services,
+    make=None,
 ):
-    values = manifest_values(manifest)
     now = time.time_ns()
     entry = {
-        "revision": values["RELEASE_REVISION"],
-        "images": {
-            "backend": values["RELEASE_BACKEND_IMAGE"],
-            "web": values["RELEASE_WEB_IMAGE"],
-        },
         "compose_project": compose_project,
-        "runtime_images": runtime_images,
-        "manifest": str(manifest.resolve()),
         "deployment_started": False,
         "outcome": "pending",
         "recorded_at": datetime.fromtimestamp(now / 1_000_000_000).astimezone().isoformat(),
     }
-    if backup:
-        entry["images"]["backup"] = values["RELEASE_BACKUP_IMAGE"]
+    if manifest:
+        values = manifest_values(manifest)
+        roles = ("backend", "web", "backup") if backup else ("backend", "web")
+        entry.update(
+            revision=values["RELEASE_REVISION"],
+            images={role: values[f"RELEASE_{role.upper()}_IMAGE"] for role in roles},
+            runtime_images=runtime_images,
+            manifest=str(manifest.resolve()),
+        )
+    else:
+        entry["revision"] = revision(
+            subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        )
     if migration_only:
         entry["operation"] = "migrate"
     entries = directory / "deployments"
@@ -261,29 +265,28 @@ def deploy(
     attempt = uuid4().hex
     destination = entries / f"{now}-{attempt}.json"
     write_json_atomic(destination, entry)
+    environment = directory.name
+    make = make or command[0]
     try:
         if previous and previous["outcome"] != "succeeded":
             print(
                 f"Previous deployment {previous['revision']} was {previous['outcome']}. "
                 "Backing up the current database before retrying.\n"
-                "View deployment history:\n  make history-prod\n\n"
-                "Recovery guide:\n"
-                "  https://github.com/animan1/dev-scaffold/blob/main/"
-                "docs/makefile-workflows.md#retrying-after-an-uncertain-deployment",
+                f"View deployment history:\n  make history-{environment}\n",
                 flush=True,
             )
             entry["resumed_after"] = previous["revision"]
-            entry["snapshot"] = take_snapshot(command[0])
-        elif previous and previous["revision"] != entry["revision"]:
+            entry["snapshot"] = take_snapshot(make, environment)
+        elif manifest and previous and previous["revision"] != entry["revision"]:
             entry["previous"] = {"revision": previous["revision"], "images": previous["images"]}
             entry["previous"]["artifacts"] = retain_release(directory, attempt, previous, manifest)
             tag = f"rollback:{attempt}"
             entry["snapshot"] = take_snapshot(
-                command[0], tag, previous_rollback_tag(entries, compose_project)
+                make, environment, tag, previous_rollback_tag(entries, compose_project)
             )
             entry["rollback_tag"] = tag
-        elif migration_only:
-            entry["snapshot"] = take_snapshot(command[0])
+        elif backup and migration_only:
+            entry["snapshot"] = take_snapshot(make, environment)
         entry["deployment_started"] = True
         write_json_atomic(destination, entry)
         result = subprocess.run(command, check=False)
@@ -305,6 +308,7 @@ def main():
     parser.add_argument("--runtime-images", type=json.loads)
     parser.add_argument("--backup", action="store_true")
     parser.add_argument("--migration-only", action="store_true")
+    parser.add_argument("--make")
     parser.add_argument("--promotion-services", nargs=2, metavar=("BACKEND", "WEB"))
     parser.add_argument("--deploy", nargs=argparse.REMAINDER)
     parser.add_argument("--environment", choices=("dev", "prod", "ephemeral"), default="prod")
@@ -323,8 +327,10 @@ def main():
                     directory, options.remove, clear_records=not options.keep_release_records
                 )
         elif options.deploy or options.promotion_services:
-            if not (options.manifest and options.compose_project):
-                parser.error("production preflight requires --manifest and --compose-project")
+            if not options.compose_project:
+                parser.error("deployment requires --compose-project")
+            if (options.environment == "prod" or options.promotion_services) and not options.manifest:
+                parser.error("production preflight requires --manifest")
             verify_deployment_state(directory)
             with (directory / "deployment.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
@@ -337,6 +343,7 @@ def main():
                     options.runtime_images,
                     options.migration_only,
                     options.promotion_services,
+                    options.make,
                 )
         else:
             entries = sorted((directory / "deployments").glob("*.json"))
@@ -348,7 +355,8 @@ def main():
         Rejected,
         subprocess.CalledProcessError,
     ) as error:
-        parser.exit(1, f"Production history: {error}\n")
+        label = {"dev": "Development", "prod": "Production", "ephemeral": "Ephemeral"}
+        parser.exit(1, f"{label[options.environment]} history: {error}\n")
 
 
 if __name__ == "__main__":

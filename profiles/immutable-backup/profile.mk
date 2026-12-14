@@ -24,6 +24,7 @@ BACKUP_SNAPSHOT ?= latest
 BACKUP_RESTORE_CONFIRM_VALUE := restore-production-database
 
 PROD_COMPOSE_FILES += $(BACKUP_PROD_FILES)
+PROD_BACKUP_FLAG = --backup
 ifeq ($(SCAFFOLD_PROFILE),react-vite)
 EPHEMERAL_COMPOSE_FILES += $(BACKUP_PROD_FILES)
 BACKUP_COMPOSE_CONTRACT_FILES = -f deploy/docker-compose.prod.yml $(BACKUP_PROD_FILES)
@@ -164,6 +165,7 @@ backup-database-ready-prod backup-storage-ready-prod backup-prod $(BACKUP_PROD_O
 backup-database-ready-dev backup-storage-ready-dev backup-dev $(BACKUP_DEV_OPERATIONS): BACKUP_COMPOSE = $(COMPOSE_DEV)
 
 ifneq ($(filter backup,$(DEV_COMPOSE_PROFILES)),)
+DEV_BACKUP_FLAG = --backup
 DEV_COMPOSE_FILES += $(BACKUP_PUBLICATION_FILES) -f profiles/immutable-backup/development.compose.yml
 setup: .build-backup-image-dev
 DEV_RUNTIME_IMAGES = docker image inspect local/$(DEV_COMPOSE_PROJECT)-backup:dev >/dev/null 2>&1 || \
