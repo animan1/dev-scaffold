@@ -42,6 +42,11 @@ a target explicitly assigns the same set of variables. An empty value can
 represent an unset optional input, with the same meaning in every environment.
 It cannot implicitly disable a workflow step.
 
+Use the environment name to select inputs. A workflow step may differ when an
+actual input differs, or when an agreed carve-out requires it. This applies to
+Make, scripts, and Compose, including booleans derived from the environment.
+Test shared behavior with matching inputs and test approved exceptions separately.
+
 Use one environment-neutral recipe or shared variable to assemble commands from
 these inputs. Select the environment at the target or call site. Shared Make
 variables and functions must use that selection to look up the corresponding

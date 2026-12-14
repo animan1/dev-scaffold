@@ -68,6 +68,7 @@ GIT_COMMON_DIR ?= $(shell git rev-parse --path-format=absolute --git-common-dir)
 HOST_UID ?= $(shell id -u)
 HOST_GID ?= $(shell id -g)
 INGRESS_PORT_PROD = $(HOST_INGRESS_PORT)
+HTTP_PORT_PROD = $(or $(INGRESS_PORT_PROD),18080)
 INGRESS_PORT_EPHEMERAL = $(HTTP_PORT_EPHEMERAL)
 COMPOSE_MODE = $(if $(filter PROD EPHEMERAL,$(SELECTED_ENV)),release)
 COMPOSE_CONTEXT = $(or $(SELECTED_ENV),$(TOOLING_CONTEXT))
@@ -230,10 +231,10 @@ deploy-release: initialize-release ## Deploy the recorded images through normal 
 
 rollback-release: deploy-release ## Deploy a previously recorded release manifest
 
-.PHONY: .rollback
 rollback-prod: ## Restore the previous production release and snapshot; requires CONFIRM=rollback-prod
-rollback-%: .rollback ;
-.rollback:
+rollback-%: .rollback-% ;
+.rollback-%: .force
+	@test "$*" = prod || { echo 'Rollback requires make rollback-prod.' >&2; exit 1; }
 	@python3 "$(SCAFFOLD_ROOT)scripts/rollback_prod.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" \
 		"$(COMPOSE_PROJECT_$(SELECTED_ENV))" "$(MAKE_COMMAND)" --confirm "$(CONFIRM)" \
 		$(if $(filter command environment,$(origin RELEASE_REVISION)),--revision "$(RELEASE_REVISION)") \
@@ -373,7 +374,7 @@ setup-backend precommit-backend coverage-backend lint-backend typecheck-backend 
 coverage-backend migrations-check: RUN_FLAGS = $(SOURCE_CHECK_ARGS)
 lint-backend typecheck-backend: RUN_FLAGS = --no-deps
 test-backend: RUN_FLAGS = --env PYTEST_ADDOPTS
-.prod-compose-config: COMPOSE_MODE = config
+.prod-compose-config .ephemeral-compose-config: COMPOSE_MODE = config
 .down-% .remove-%: COMPOSE_MODE = $(if $(filter PROD EPHEMERAL,$(SELECTED_ENV)),config)
 
 .PHONY: .force
@@ -487,6 +488,7 @@ logs-prod: ## Follow recent production logs
 
 CERTS_PATH_EPHEMERAL := $(dir $(abspath $(ENV_FILE_EPHEMERAL)))certs
 SMOKE_HOST_EPHEMERAL = $(HOST_INGRESS_HOST)
+INGRESS_ORIGIN = http://127.0.0.1:$(HTTP_PORT_$(SELECTED_ENV))
 RECORD_RUNTIME_CHECK = containers="$$( $(COMPOSE) ps -q $(APPLICATION_SERVICE) $(RELEASE_WEB_SERVICE) )" && \
 	python3 "$(SCAFFOLD_ROOT)scripts/record_runtime_check.py" "$(RELEASE_FILE)" "$(SCAFFOLD_PROFILE)" \
 		"$(COMPOSE_PROJECT_$(SELECTED_ENV))" "$(HOST_INGRESS)" "$(APPLICATION_SERVICE)" "$(RELEASE_WEB_SERVICE)" "$(RUNTIME_CHECK_KIND)" "$$containers"
@@ -504,7 +506,7 @@ FORWARDED_PROTO_EPHEMERAL := https
 		python3 "$(SCAFFOLD_ROOT)scripts/validate_ingress.py" "$(APPLICATION_SERVICE)" "$(HOST_INGRESS_HOST)"
 	@location="$$(curl -fsS -D - -o /dev/null \
 		-H 'Host: $(HOST_INGRESS_HOST)' -H 'X-Forwarded-Proto: https' \
-		'$(URL_ROOT)/admin' \
+		'$(INGRESS_ORIGIN)/admin' \
 		| awk 'tolower($$1) == "location:" {sub(/\r$$/, "", $$2); print $$2}')"; \
 	test "$$location" = '/admin/' || { \
 		echo "Django admin slash redirect was not routed (got $$location)"; \
@@ -512,7 +514,7 @@ FORWARDED_PROTO_EPHEMERAL := https
 	}
 	@location="$$(curl -fsS -D - -o /dev/null \
 		-H 'Host: $(HOST_INGRESS_HOST)' -H 'X-Forwarded-Proto: https' \
-		'$(URL_ROOT)/admin/' \
+		'$(INGRESS_ORIGIN)/admin/' \
 		| awk 'tolower($$1) == "location:" {sub(/\r$$/, "", $$2); print $$2}')"; \
 	case "$$location" in \
 		/admin/login/*) ;; \
@@ -520,7 +522,7 @@ FORWARDED_PROTO_EPHEMERAL := https
 	esac
 	@code="$$(curl -sS -o /dev/null -w '%{http_code}' \
 		-H 'Host: $(HOST_INGRESS_HOST)' \
-		'$(URL_ROOT)/api/healthz')"; \
+		'$(INGRESS_ORIGIN)/api/healthz')"; \
 	test "$$code" = "301" || { \
 		echo "Origin must require the trusted ingress scheme header (got $$code)"; \
 		exit 1; \
@@ -530,7 +532,7 @@ URL_ROOT_EPHEMERAL = https://127.0.0.1:$(HTTPS_PORT_EPHEMERAL)
 HTTPS_CA_EPHEMERAL = $(CERTS_PATH_EPHEMERAL)/server.crt
 .verify-ingress-%: .check-project-%
 	@curl -fsSI -H 'Host: $(HOST_INGRESS_HOST)' \
-		'http://127.0.0.1:$(HTTP_PORT_$(SELECTED_ENV))/' \
+		'$(INGRESS_ORIGIN)/' \
 		| grep -Eiq '^location: https://$(HOST_INGRESS_HOST):$(HTTPS_PORT_$(SELECTED_ENV))/'
 	$(CURL_CMD) -D - -o /dev/null \
 		'$(URL_ROOT)/admin/' \
@@ -539,7 +541,7 @@ HTTPS_CA_EPHEMERAL = $(CERTS_PATH_EPHEMERAL)/server.crt
 		'$(URL_ROOT)/admin/login/' \
 		| grep -Eiq '^set-cookie: csrftoken=.*; secure(;|[[:space:]]*$$)'
 endif
-	@$(RECORD_RUNTIME_CHECK)
+	@$(if $(RUNTIME_CHECK_KIND),$(RECORD_RUNTIME_CHECK))
 
 .PHONY: .verify-monitoring-profile
 verify-monitoring-config-ephemeral: ## Validate the optional monitoring Compose profile
@@ -632,24 +634,17 @@ history-%: .history-% ;
 prepare-dev: ## Prepare and validate private development inputs without starting services
 prepare-prod: ## Prepare and validate private production inputs without starting services
 PREPARE_VALIDATE = mode=fix; if [ -t 0 ]; then mode=interactive; fi; \
-	python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --env-file "$(COMPOSE_ENV_FILE)" $(if $(filter DEV,$(SELECTED_ENV)),--dev) --mode "$$mode"
-DISPOSABLE_TEMPLATE_INPUTS = DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,$(HOST_INGRESS_HOST) \
-	DJANGO_CSRF_TRUSTED_ORIGINS=https://$(HOST_INGRESS_HOST) BACKUP_PUBLICATION_PATH="$(PREPARE_STORAGE)" BACKUP_RUNTIME_GID="$(HOST_GID)"
+	python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --env-file "$(COMPOSE_ENV_FILE)" --environment "$*" --mode "$$mode" \
+		--state-directory "$(DEPLOYMENT_STATE_DIR)" \
+		$(if $(filter command line,$(origin HOST_INGRESS)),--host-ingress "$(HOST_INGRESS)") \
+		$(if $(PREPARE_CERTS),--tls-directory "$(PREPARE_CERTS)")
+DISPOSABLE_TEMPLATE_INPUTS = HOST_INGRESS="$(HOST_INGRESS)" HOST_INGRESS_HOST="$(HOST_INGRESS_HOST)" \
+	DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,$(HOST_INGRESS_HOST) \
+	DJANGO_CSRF_TRUSTED_ORIGINS=https://$(HOST_INGRESS_HOST) BACKUP_PUBLICATION_PATH="$(PREPARE_STORAGE)" BACKUP_RUNTIME_GID="$(HOST_GID)" BACKUP_GROUP="$(shell id -gn)"
 prepare-%: .prepare-% ;
 .prepare-%: .check-project-% .force
 	@$(if $(filter ephemeral,$*),$(DISPOSABLE_TEMPLATE_INPUTS)) bash "$(SCAFFOLD_ROOT)deploy/setup-env.sh" "$(COMPOSE_ENV_FILE)" "$(SCAFFOLD_ROOT)deploy/.env.$*.example"
-	@$(if $(PREPARE_STORAGE),install -d -m 2770 "$(PREPARE_STORAGE)")
-	@$(if $(filter ephemeral,$*),$(HISTORY_COMMAND) --environment "$*" --prepare-state,$(PREPARE_VALIDATE))
-	@if [ -n "$(PREPARE_CERTS)" ]; then \
-		mkdir -p "$(PREPARE_CERTS)"; \
-		if [ ! -f "$(PREPARE_CERTS)/server.key" ] || \
-			! openssl x509 -in "$(PREPARE_CERTS)/server.crt" -noout -checkend 3600 >/dev/null 2>&1; then \
-			openssl req -x509 -nodes -newkey rsa:2048 \
-				-keyout "$(PREPARE_CERTS)/server.key" -out "$(PREPARE_CERTS)/server.crt" \
-				-days 1 -subj '/CN=$(HOST_INGRESS_HOST)' \
-				-addext 'subjectAltName=DNS:$(HOST_INGRESS_HOST),IP:127.0.0.1,DNS:localhost'; \
-		fi; \
-	fi
+	@$(PREPARE_VALIDATE)
 
 .%-compose-config: .compose-config-% ;
 .compose-config-%: .force
@@ -688,7 +683,7 @@ down-%: .down-% ;
 logs-%: .logs-% ;
 verify-%: .verify-% ;
 .verify-%: .verify-http-%
-	$(if $(filter ephemeral,$*),$(MAKE) .verify-ingress-$* RUNTIME_CHECK_KIND=$(RUNTIME_CHECK_KIND))
+	$(if $(filter release,$(COMPOSE_MODE)),$(MAKE) .verify-ingress-$* RUNTIME_CHECK_KIND=$(RUNTIME_CHECK_KIND))
 
 .start-%: RELEASE_TARGET = deploy-release
 .start-%: .force

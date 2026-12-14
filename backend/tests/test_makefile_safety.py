@@ -178,3 +178,16 @@ def test_rm_env_only_removes_the_default_file(environment: str) -> None:
     ).stdout
     assert f"rm -f -- deploy/.env.{environment}" in default
     assert "rm -f" not in custom
+
+
+@pytest.mark.parametrize("environment", ["dev", "ephemeral"])
+def test_rollback_refuses_nonproduction_targets(environment: str) -> None:
+    result = subprocess.run(
+        ["make", "--no-print-directory", f"rollback-{environment}", "CONFIRM=rollback-prod"],
+        cwd=_repository_root(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "Rollback requires make rollback-prod." in result.stderr

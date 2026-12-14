@@ -160,7 +160,8 @@ def test_server_rendered_ephemeral_uses_local_tls_ingress() -> None:
         "SCAFFOLD_BACKUP_PROFILE=none",
         "HOST_INGRESS=0",
     ).stdout
-    assert "-subj '/CN=tenant.example'" in custom
+    assert "validate_prod_config.py" in custom
+    assert "--tls-directory" in custom
     assert "docker build" not in custom
     assert "--cacert '" in custom
     assert "DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,tenant.example" in custom

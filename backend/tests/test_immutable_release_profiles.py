@@ -272,20 +272,32 @@ def test_verify_prod_uses_configured_https_endpoint(profile: str) -> None:
     assert "--cacert 'deploy/nginx/certs/server.crt'" in direct
     assert "X-Forwarded-Proto" not in direct
     assert "curl -k" not in direct
-    assert "X-Forwarded-Proto" not in smoke
+    assert "X-Forwarded-Proto" not in smoke.split("validate_ingress.py", 1)[0]
+    assert "validate_ingress.py" in smoke
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-def test_verify_ephemeral_checks_both_ingress_modes(profile: str) -> None:
+@pytest.mark.parametrize("environment", ["prod", "ephemeral"])
+def test_verify_recorded_release_checks_both_ingress_modes(profile: str, environment: str) -> None:
     standalone = _make(
-        profile, "--dry-run", "verify-ephemeral", "HOST_INGRESS=0", "HTTP_PORT_EPHEMERAL=28081"
+        profile,
+        "--dry-run",
+        f"verify-{environment}",
+        "HOST_INGRESS=0",
+        "HTTP_PORT_EPHEMERAL=28081",
+        "HOST_INGRESS_PORT=28081",
     )
     assert "http://127.0.0.1:28081/" in standalone
     assert "location: https://127.0.0.1:" in standalone
     assert "/admin/login/\\?next=/admin/" in standalone
     assert "set-cookie: csrftoken=.*; secure" in standalone
     origin = _make(
-        profile, "--dry-run", "verify-ephemeral", "HOST_INGRESS=1", "HTTP_PORT_EPHEMERAL=28081"
+        profile,
+        "--dry-run",
+        f"verify-{environment}",
+        "HOST_INGRESS=1",
+        "HTTP_PORT_EPHEMERAL=28081",
+        "HOST_INGRESS_PORT=28081",
     )
     assert "http://127.0.0.1:28081/api/healthz" in origin
     assert "Django admin slash redirect was not routed" in origin
@@ -295,6 +307,7 @@ def test_verify_ephemeral_checks_both_ingress_modes(profile: str) -> None:
     assert "docker compose" in standalone and " logs || true" in standalone
     assert "migrate" not in origin
     assert "up -d" not in origin
+    assert ("record_runtime_check.py" in origin) == (environment == "ephemeral")
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
@@ -339,8 +352,11 @@ def test_smoke_requires_static_delivery_in_both_profiles(
         "#!/bin/sh\n"
         "for url; do :; done\n"
         'printf "%s\\n" "$url" >> "$REQUEST_LOG"\n'
-        'case "$url" in */static/smoketest.txt)\n'
-        '  if [ "$MISSING_STATIC" = 1 ]; then exit 22; fi ;;\n'
+        'case "$url" in\n'
+        '  */static/smoketest.txt) if [ "$MISSING_STATIC" = 1 ]; then exit 22; fi ;;\n'
+        '  http://127.0.0.1:*/ ) printf "location: https://127.0.0.1:18443/\\n" ;;\n'
+        '  */admin/) printf "location: /admin/login/?next=/admin/\\n" ;;\n'
+        '  */admin/login/) printf "set-cookie: csrftoken=test; secure\\n" ;;\n'
         "esac\n"
         'printf "%s\\n" "$HOME_BODY"\n'
     )
@@ -359,6 +375,8 @@ def test_smoke_requires_static_delivery_in_both_profiles(
             f"SCAFFOLD_PROFILE={profile}",
             "HOST_INGRESS=0",
             f"{url_variable}={url_root}",
+            "HOST_INGRESS_HOST=127.0.0.1",
+            "HTTPS_PORT_PROD=18443",
             target,
         ],
         cwd=_repository_root(),
@@ -519,11 +537,27 @@ def test_failed_migration_never_starts_a_persistent_application(
     environment["DOCKER_DEFAULT_PLATFORM"] = "linux/arm64"
     environment["COMPOSE_JSON"] = json.dumps(
         {
+            "name": f"{_repository_root().name}-ephemeral",
             "services": {
-                "app": {"image": image, "environment": {"RELEASE_REVISION": revision}},
+                "app": {
+                    "image": image,
+                    "environment": {
+                        "RELEASE_REVISION": revision,
+                        "DJANGO_SECRET_KEY": "test-only",
+                        "DJANGO_ALLOWED_HOSTS": "127.0.0.1",
+                        "DATABASE_URL": "postgresql://app:release-ci-only@db:5432/app",
+                    },
+                },
                 "web": {"image": image},
-                "db": {"image": "postgres@" + image},
-            }
+                "db": {
+                    "image": "postgres@" + image,
+                    "environment": {
+                        "POSTGRES_USER": "app",
+                        "POSTGRES_PASSWORD": "release-ci-only",
+                        "POSTGRES_DB": "app",
+                    },
+                },
+            },
         }
     )
 
@@ -533,6 +567,7 @@ def test_failed_migration_never_starts_a_persistent_application(
             "--no-print-directory",
             "SCAFFOLD_PROFILE=server-rendered-django",
             "SCAFFOLD_BACKUP_PROFILE=none",
+            "HOST_INGRESS=0",
             f"ENV_FILE_PROD={prod_file}",
             f"DEPLOYMENT_STATE_DIR={tmp_path / 'state'}",
             target,
@@ -546,17 +581,23 @@ def test_failed_migration_never_starts_a_persistent_application(
     )
 
     assert result.returncode != 0
-    commands = docker_log.read_text().splitlines()
+    assert docker_log.is_file(), result.stderr
+    commands = [
+        command
+        for command in docker_log.read_text().splitlines()
+        if not command.endswith(" config --environment")
+    ]
     if stale:
         assert "recorded release revision does not match HEAD" in result.stderr
-        assert all(" config --format json" in command for command in commands)
+        assert all(" config --format json" in command for command in commands), commands
         return
     suffix = "ephemeral" if target == "up-ephemeral" else "prod"
     assert all(
         command.startswith(f"{_repository_root().name}-{suffix} ")
         for command in commands
         if " compose " in command
-    )
+    ), commands
+    assert any(" up -d " in command for command in commands), result.stderr
     database_start = next(
         index for index, command in enumerate(commands) if "up -d --no-build db" in command
     )
@@ -618,3 +659,61 @@ def test_server_rendered_only_selector_runs_the_shared_release_publication() -> 
     assert "RELEASE_BACKEND_IMAGE=//p" in release_job
     assert "RELEASE_WEB_IMAGE=//p" in release_job
     assert "RELEASE_BACKUP_IMAGE=//p" in release_job
+
+
+@pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
+def test_prepare_rejects_mismatched_compose_database_credentials(
+    environment: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_file = tmp_path / "private.env"
+    env_file.write_text(
+        "HOST_INGRESS=0\nLOCAL_TLS=0\n"
+        "POSTGRES_USER=app\nPOSTGRES_PASSWORD=correct\nPOSTGRES_DB=app\n"
+        "DATABASE_URL=postgresql://app:correct@db/app\n"
+    )
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    docker = tmp_path / "docker"
+    docker.write_text('#!/bin/sh\nprintf "%s\\n" "$COMPOSE_MODEL"\n')
+    docker.chmod(0o755)
+    monkeypatch.setenv(
+        "COMPOSE_MODEL",
+        json.dumps(
+            {
+                "services": {
+                    "backend": {
+                        "environment": {
+                            "DJANGO_SECRET_KEY": "test-only",
+                            "DJANGO_ALLOWED_HOSTS": "127.0.0.1",
+                            "DATABASE_URL": "postgresql://app:incorrect@db/app",
+                        }
+                    },
+                    "db": {
+                        "environment": {
+                            "POSTGRES_USER": "app",
+                            "POSTGRES_PASSWORD": "correct",
+                            "POSTGRES_DB": "app",
+                        }
+                    },
+                }
+            }
+        ),
+    )
+    result = subprocess.run(
+        [
+            "make",
+            "--no-print-directory",
+            "SCAFFOLD_PROFILE=react-vite",
+            "SCAFFOLD_BACKUP_PROFILE=none",
+            "HOST_INGRESS=0",
+            f"ENV_FILE_{environment.upper()}={env_file}",
+            f"DEPLOYMENT_STATE_DIR={tmp_path / 'state'}",
+            f"prepare-{environment}",
+        ],
+        cwd=_repository_root(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "DATABASE_URL does not match the database credentials" in result.stderr
+    assert not (tmp_path / "state").exists()
