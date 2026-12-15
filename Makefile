@@ -500,6 +500,7 @@ prepare-ephemeral: ## Prepare isolated, non-secret release smoke-test configurat
 		'HOST_INGRESS_HOST=$(HOST_INGRESS_HOST)' \
 		'HTTP_PORT=$(EPHEMERAL_HTTP_PORT)' \
 		'HTTPS_PORT=$(EPHEMERAL_HTTPS_PORT)' \
+		'HTTPS_CA=$(EPHEMERAL_CERTS_PATH)/server.crt' \
 		'COMPOSE_PROJECT_NAME=$(EPHEMERAL_COMPOSE_PROJECT)' \
 		'RELEASE_FILE=$(RELEASE_FILE)' \
 		'DJANGO_SECRET_KEY=release-ci-only-abcdefghijklmnopqrstuvwxyz-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ' \

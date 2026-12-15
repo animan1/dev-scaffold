@@ -279,7 +279,7 @@ def test_smoke_requires_static_delivery_in_both_profiles(
     dev.write_text("VERIFY_ROUTE=local-http\nHTTP_PORT=18123\n")
     prod = tmp_path / "prod.env"
     prod.write_text(
-        "VERIFY_ROUTE=public-https\nHTTP_PORT=19000\nHOST_INGRESS_HOST=smoke.test\nHOST_INGRESS=1\n"
+        "VERIFY_ROUTE=https\nHTTP_PORT=19000\nHOST_INGRESS_HOST=smoke.test\nHOST_INGRESS=1\n"
     )
     url_root = "http://127.0.0.1:18123" if target == "verify-dev" else "https://smoke.test"
     curl.write_text(
@@ -350,7 +350,7 @@ def test_verify_ephemeral_uses_private_ingress_settings(
     manifest = tmp_path / "release.env"
     manifest.write_text("SCAFFOLD_PROFILE=server-rendered-django\n")
     private.write_text(
-        "VERIFY_ROUTE=origin\nHOST_INGRESS=0\nHTTP_PORT=18082\nHTTPS_PORT=29445\n"
+        "VERIFY_ROUTE=origin\nHOST_INGRESS=0\nHTTP_PORT=18082\nHTTPS_PORT=29445\nHTTPS_CA=/example/certs/server.crt\n"
         f"COMPOSE_PROJECT_NAME=test-ephemeral\nRELEASE_FILE={manifest}\n"
     )
     prod = tmp_path / "prod.env"

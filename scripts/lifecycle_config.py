@@ -48,52 +48,60 @@ def require_port(value, key):
 
 @dataclass(frozen=True)
 class VerificationSettings:
-    route: str
-    profile: str
-    host: str
-    host_ingress: bool = False
-    http_port: int | None = None
-    https_port: int | None = None
-    ca: str | None = None
-    manifest: Path | None = None
-    project: str | None = None
+    common: Path
+    private: Path
+    values: dict[str, str]
+
+    def _required(self, key):
+        return require_input(self.values, key, self.common, self.private)
+
+    @property
+    def route(self):
+        route = self._required("VERIFY_ROUTE")
+        if route not in ("local-http", "https", "origin"):
+            raise ValueError("Invalid VERIFY_ROUTE")
+        return route
+
+    @property
+    def profile(self):
+        manifest = self.manifest if self.route == "origin" else None
+        return load_profile(self.common, manifest=manifest)
+
+    @property
+    def host(self):
+        return self._required("APP_HOST" if self.route == "local-http" else "HOST_INGRESS_HOST")
+
+    @property
+    def host_ingress(self):
+        value = self._required("HOST_INGRESS")
+        if value not in ("0", "1"):
+            raise ValueError("HOST_INGRESS must be 0 or 1")
+        return value == "1"
+
+    @property
+    def http_port(self):
+        return require_port(self._required("HTTP_PORT"), "HTTP_PORT")
+
+    @property
+    def https_port(self):
+        return require_port(self._required("HTTPS_PORT"), "HTTPS_PORT")
+
+    @property
+    def ca(self):
+        return self._required("HTTPS_CA")
+
+    @property
+    def manifest(self):
+        return Path(self._required("RELEASE_FILE"))
+
+    @property
+    def project(self):
+        return self._required("COMPOSE_PROJECT_NAME")
 
 
 def load_verification_settings(common, private):
     keys = (
         "VERIFY_ROUTE", "APP_HOST", "HOST_INGRESS", "HOST_INGRESS_HOST",
-        "HTTP_PORT", "HTTPS_PORT", "PROD_HTTPS_CA", "RELEASE_FILE", "COMPOSE_PROJECT_NAME",
+        "HTTP_PORT", "HTTPS_PORT", "HTTPS_CA", "RELEASE_FILE", "COMPOSE_PROJECT_NAME",
     )
-    values = load_inputs(common, private, keys)
-
-    def required(key):
-        return require_input(values, key, common, private)
-
-    def port(key):
-        return require_port(required(key), key)
-
-    route = required("VERIFY_ROUTE")
-    if route == "local-http":
-        return VerificationSettings(
-            route, load_profile(common), required("APP_HOST"), http_port=port("HTTP_PORT")
-        )
-    if route not in ("public-https", "origin"):
-        raise ValueError("Invalid VERIFY_ROUTE")
-    ingress = required("HOST_INGRESS")
-    if ingress not in ("0", "1"):
-        raise ValueError("HOST_INGRESS must be 0 or 1")
-    host_ingress = ingress == "1"
-    host = required("HOST_INGRESS_HOST")
-    https_port = None if host_ingress else port("HTTPS_PORT")
-    if route == "public-https":
-        return VerificationSettings(
-            route, load_profile(common), host, host_ingress,
-            https_port=https_port, ca=values.get("PROD_HTTPS_CA"),
-        )
-    manifest = Path(required("RELEASE_FILE"))
-    return VerificationSettings(
-        route, load_profile(common, manifest=manifest), host, host_ingress,
-        http_port=port("HTTP_PORT"), https_port=https_port,
-        ca=str(private.resolve().parent / "certs" / "server.crt"),
-        manifest=manifest, project=required("COMPOSE_PROJECT_NAME"),
-    )
+    return VerificationSettings(common, private, load_inputs(common, private, keys))

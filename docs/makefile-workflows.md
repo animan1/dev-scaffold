@@ -62,8 +62,10 @@ for the next startup. No production-image build or registry transfer is needed.
 verification. `APP_HOST` is shared in `deploy/.env.common` and may be overridden
 in the private dev file. `verify-dev` derives its URL from these inputs.
 When updating an existing private file, add `VERIFY_ROUTE=local-http` to
-`deploy/.env.dev` or `VERIFY_ROUTE=public-https` to `deploy/.env.prod`. Set
+`deploy/.env.dev` or `VERIFY_ROUTE=https` to `deploy/.env.prod`. Set
 `HTTP_PORT` in dev and `HTTPS_PORT` in prod to match the existing bindings.
+`verify-prod` with standalone TLS also requires `HTTPS_CA` to point to the
+certificate used to verify that local endpoint.
 `prepare-ephemeral` writes its disposable verification settings.
 
 Use `make help` for command discovery. To opt into local Git hooks:
