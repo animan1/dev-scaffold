@@ -58,11 +58,12 @@ The application runs from source in `<project>-dev`. Repeat `up-dev` and
 `verify-dev` after code changes when needed. `down-dev` retains development data
 for the next startup. No production-image build or registry transfer is needed.
 
-`deploy/.env.common` declares the development app host and port.
-Override `DEV_HTTP_PORT` or `APP_HOST` in `deploy/.env.dev` to change them for
-both startup and verification. `verify-dev` derives its URL from these inputs.
+`deploy/.env.dev` declares the development `HTTP_PORT` for startup and
+verification. `APP_HOST` is shared in `deploy/.env.common` and may be overridden
+in the private dev file. `verify-dev` derives its URL from these inputs.
 When updating an existing private file, add `VERIFY_ROUTE=local-http` to
-`deploy/.env.dev` or `VERIFY_ROUTE=public-https` to `deploy/.env.prod`.
+`deploy/.env.dev` or `VERIFY_ROUTE=public-https` to `deploy/.env.prod`. Set
+`HTTP_PORT` in dev and `HTTPS_PORT` in prod to match the existing bindings.
 `prepare-ephemeral` writes its disposable verification settings.
 
 Use `make help` for command discovery. To opt into local Git hooks:

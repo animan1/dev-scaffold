@@ -7,16 +7,9 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-from lifecycle_config import load_inputs, load_profile, require_input, require_port
+from lifecycle_config import load_verification_settings
 from record_runtime_check import record
 from release_bundle import Rejected
-
-
-INPUT_KEYS = (
-    "APP_HOST", "DEV_HTTP_PORT", "HOST_INGRESS", "HOST_INGRESS_HOST",
-    "PROD_HTTPS_PORT", "PROD_HTTPS_CA", "EPHEMERAL_HTTP_PORT", "EPHEMERAL_HTTPS_PORT",
-    "VERIFY_ROUTE", "RELEASE_FILE", "COMPOSE_PROJECT_NAME",
-)
 
 
 def verify(url, curl, homepage):
@@ -39,46 +32,31 @@ def verify(url, curl, homepage):
     return 0
 
 
-def endpoint(options, values, route):
-    def required(key):
-        return require_input(values, key, options.common, options.private)
-
-    def port(key):
-        return require_port(required(key), key)
-
+def endpoint(settings):
     curl = ["curl", "-fsS"]
-    if route == "local-http":
-        curl += ["-H", f"Host: {required('APP_HOST')}"]
-        return f"http://127.0.0.1:{port('DEV_HTTP_PORT')}", curl, None
+    if settings.route == "local-http":
+        curl += ["-H", f"Host: {settings.host}"]
+        return f"http://127.0.0.1:{settings.http_port}", curl, None
 
-    ingress = required("HOST_INGRESS")
-    if ingress not in ("0", "1"):
-        raise ValueError("HOST_INGRESS must be 0 or 1")
-    host = required("HOST_INGRESS_HOST")
-    if route == "public-https":
+    if settings.route == "public-https":
         curl += ["--proto", "=https", "--proto-redir", "=https", "-L"]
-        cert = values.get("PROD_HTTPS_CA")
-        if ingress == "0":
-            url = f"https://127.0.0.1:{port('PROD_HTTPS_PORT')}"
-            cert = cert or "deploy/nginx/certs/server.crt"
+        cert = settings.ca
+        if settings.host_ingress:
+            url = f"https://{settings.host}"
         else:
-            url = f"https://{host}"
+            url = f"https://127.0.0.1:{settings.https_port}"
+            cert = cert or "deploy/nginx/certs/server.crt"
         if cert:
             curl += ["--cacert", cert]
         return url, curl, None
 
-    http = f"http://127.0.0.1:{port('EPHEMERAL_HTTP_PORT')}"
-    curl += ["-H", f"Host: {host}"]
-    if ingress == "1":
-        return http, [*curl, "-H", "X-Forwarded-Proto: https"], (ingress, host, http, None)
+    http = f"http://127.0.0.1:{settings.http_port}"
+    curl += ["-H", f"Host: {settings.host}"]
+    ingress = (settings.host_ingress, settings.host, http, settings.https_port)
+    if settings.host_ingress:
+        return http, [*curl, "-H", "X-Forwarded-Proto: https"], ingress
 
-    https_port = port("EPHEMERAL_HTTPS_PORT")
-    cert = options.private.resolve().parent / "certs" / "server.crt"
-    return (
-        f"https://127.0.0.1:{https_port}",
-        [*curl, "--cacert", str(cert)],
-        (ingress, host, http, https_port),
-    )
+    return f"https://127.0.0.1:{settings.https_port}", [*curl, "--cacert", settings.ca], ingress
 
 
 def verify_ingress(url, curl, ingress):
@@ -88,7 +66,7 @@ def verify_ingress(url, curl, ingress):
     def headers(command, endpoint):
         return subprocess.check_output([*command, "-D", "-", "-o", "/dev/null", endpoint], text=True)
 
-    if mode == "1":
+    if mode:
         checks = (
             (headers(curl, f"{url}/admin"), r"^location: /admin/$"),
             (headers(curl, f"{url}/admin/"), r"^location: /admin/login/"),
@@ -133,26 +111,18 @@ def main():
     parser.add_argument("private", type=Path)
     options = parser.parse_args()
     try:
-        values = load_inputs(options.common, options.private, INPUT_KEYS)
-        route = require_input(values, "VERIFY_ROUTE", options.common, options.private)
-        if route not in ("local-http", "public-https", "origin"):
-            raise ValueError("Invalid VERIFY_ROUTE")
-        url, curl, ingress = endpoint(options, values, route)
-        manifest = None
-        if ingress:
-            project = require_input(values, "COMPOSE_PROJECT_NAME", options.common, options.private)
-            manifest = Path(require_input(values, "RELEASE_FILE", options.common, options.private))
-        profile = load_profile(options.common, manifest=manifest)
-        homepage, app, web = PROFILES[profile]
+        settings = load_verification_settings(options.common, options.private)
+        url, curl, ingress = endpoint(settings)
+        homepage, app, web = PROFILES[settings.profile]
         status = verify(url, curl, homepage)
         if status != 0:
             return status
         if ingress:
             verify_ingress(url, curl, ingress)
             record(SimpleNamespace(
-                manifest=manifest, profile=profile, project=project, backend=app, web=web,
-                check="runtime-check", host_ingress=ingress[0],
-                containers=running_containers(project, (app, web)), require_backup=False,
+                manifest=settings.manifest, profile=settings.profile, project=settings.project, backend=app, web=web,
+                check="runtime-check", host_ingress=str(int(settings.host_ingress)),
+                containers=running_containers(settings.project, (app, web)), require_backup=False,
             ))
         return 0
     except (ValueError, KeyError, Rejected, OSError, subprocess.CalledProcessError) as error:

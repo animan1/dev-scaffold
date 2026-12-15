@@ -19,14 +19,20 @@ UV_IMAGE ?= ghcr.io/astral-sh/uv:0.8.17-python3.12-bookworm-slim@sha256:c6fad5e0
 SCAFFOLD_BACKUP_PROFILE ?= immutable-backup
 CI_BACKUP_PROFILES ?= immutable-backup
 DEV_ENV_FILE ?= deploy/.env.dev
+include $(SCAFFOLD_ROOT)deploy/.env.ephemeral.example
+EPHEMERAL_HTTP_PORT := $(HTTP_PORT)
+EPHEMERAL_HTTPS_PORT := $(HTTPS_PORT)
+HTTP_PORT :=
+HTTPS_PORT :=
 -include $(DEV_ENV_FILE)
 # Save the dev URL before loading production settings.
 DEV_DATABASE_URL := $(DATABASE_URL)
 APP_HOST_DEV := $(APP_HOST)
-HTTP_PORT_DEV := $(DEV_HTTP_PORT)
+HTTP_PORT_DEV := $(or $(DEV_HTTP_PORT),$(HTTP_PORT))
 DEV_COMPOSE_FILES = -f $(DEV_COMPOSE_FILE)
 PROD_ENV_FILE ?= deploy/.env.prod
 -include $(PROD_ENV_FILE)
+PROD_HTTPS_PORT ?= $(HTTPS_PORT)
 DEPLOYMENT_STATE_DIR ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/dev-scaffold
 COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) \
 	$(if $(HOST_INGRESS_PORT),HOST_INGRESS_PORT="$(HOST_INGRESS_PORT)") \
@@ -492,8 +498,8 @@ prepare-ephemeral: ## Prepare isolated, non-secret release smoke-test configurat
 		'VERIFY_ROUTE=origin' \
 		'HOST_INGRESS=$(HOST_INGRESS)' \
 		'HOST_INGRESS_HOST=$(HOST_INGRESS_HOST)' \
-		'EPHEMERAL_HTTP_PORT=$(EPHEMERAL_HTTP_PORT)' \
-		'EPHEMERAL_HTTPS_PORT=$(EPHEMERAL_HTTPS_PORT)' \
+		'HTTP_PORT=$(EPHEMERAL_HTTP_PORT)' \
+		'HTTPS_PORT=$(EPHEMERAL_HTTPS_PORT)' \
 		'COMPOSE_PROJECT_NAME=$(EPHEMERAL_COMPOSE_PROJECT)' \
 		'RELEASE_FILE=$(RELEASE_FILE)' \
 		'DJANGO_SECRET_KEY=release-ci-only-abcdefghijklmnopqrstuvwxyz-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ' \

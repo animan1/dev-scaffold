@@ -15,7 +15,7 @@ def test_saved_tls_mode_selects_the_production_verification_url(
     root = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
     private = tmp_path / "prod.env"
     private.write_text(
-        'VERIFY_ROUTE=public-https\nHOST_INGRESS="0"\nLOCAL_TLS="1"\nHOST_INGRESS_PORT="18080"\n'
+        'VERIFY_ROUTE=public-https\nHTTPS_PORT=18443\nHOST_INGRESS="0"\nLOCAL_TLS="1"\nHOST_INGRESS_PORT="18080"\n'
         'RELEASE_REVISION=local\nRELEASE_IMAGE_PREFIX=local/app\nOTHER_SETTING="keep this"\n'
     )
     subprocess.run(
@@ -29,7 +29,7 @@ def test_saved_tls_mode_selects_the_production_verification_url(
         check=True,
     )
     assert private.read_text() == (
-        'VERIFY_ROUTE=public-https\nHOST_INGRESS=0\nLOCAL_TLS=1\nHOST_INGRESS_PORT=18080\nOTHER_SETTING="keep this"\n'
+        'VERIFY_ROUTE=public-https\nHTTPS_PORT=18443\nHOST_INGRESS=0\nLOCAL_TLS=1\nHOST_INGRESS_PORT=18080\nOTHER_SETTING="keep this"\n'
     )
     curl = tmp_path / "curl"
     curl.write_text("#!/bin/sh\nprintf '<main id=\"root\">dev-scaffold</main>\\n'\n")

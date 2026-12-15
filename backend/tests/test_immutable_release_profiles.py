@@ -276,10 +276,10 @@ def test_smoke_requires_static_delivery_in_both_profiles(
     common = tmp_path / "common.env"
     common.write_text(f"SCAFFOLD_PROFILE={profile}\nAPP_HOST=127.0.0.1\n")
     dev = tmp_path / "dev.env"
-    dev.write_text("VERIFY_ROUTE=local-http\nDEV_HTTP_PORT=18123\n")
+    dev.write_text("VERIFY_ROUTE=local-http\nHTTP_PORT=18123\n")
     prod = tmp_path / "prod.env"
     prod.write_text(
-        "VERIFY_ROUTE=public-https\nDEV_HTTP_PORT=19000\nHOST_INGRESS_HOST=smoke.test\nHOST_INGRESS=1\n"
+        "VERIFY_ROUTE=public-https\nHTTP_PORT=19000\nHOST_INGRESS_HOST=smoke.test\nHOST_INGRESS=1\n"
     )
     url_root = "http://127.0.0.1:18123" if target == "verify-dev" else "https://smoke.test"
     curl.write_text(
@@ -340,7 +340,7 @@ def test_verify_dev_requires_a_configured_port(tmp_path: Path) -> None:
         text=True,
     )
     assert result.returncode != 0
-    assert f"Missing DEV_HTTP_PORT. Checked {common} and {private}." in result.stderr
+    assert f"Missing HTTP_PORT. Checked {common} and {private}." in result.stderr
 
 
 def test_verify_ephemeral_uses_private_ingress_settings(
@@ -350,11 +350,11 @@ def test_verify_ephemeral_uses_private_ingress_settings(
     manifest = tmp_path / "release.env"
     manifest.write_text("SCAFFOLD_PROFILE=server-rendered-django\n")
     private.write_text(
-        "VERIFY_ROUTE=origin\nHOST_INGRESS=0\nEPHEMERAL_HTTPS_PORT=29445\n"
+        "VERIFY_ROUTE=origin\nHOST_INGRESS=0\nHTTP_PORT=18082\nHTTPS_PORT=29445\n"
         f"COMPOSE_PROJECT_NAME=test-ephemeral\nRELEASE_FILE={manifest}\n"
     )
     prod = tmp_path / "prod.env"
-    prod.write_text("HOST_INGRESS=1\nEPHEMERAL_HTTPS_PORT=19445\n")
+    prod.write_text("HOST_INGRESS=1\nHTTPS_PORT=19445\n")
     curl = tmp_path / "curl"
     curl.write_text(
         "#!/bin/sh\n"
@@ -449,12 +449,12 @@ def test_server_rendered_release_preserves_manifest_deploy_and_rollback_contract
     (
         (
             "up-ephemeral",
-            ("EPHEMERAL_ENV_FILE={ci_env_file}", "RELEASE_FILE={release_file}"),
+            ("EPHEMERAL_ENV_FILE={ci_env_file}", "RELEASE_FILE={release_file}", "HOST_INGRESS=0"),
             False,
         ),
         (
             "up-ephemeral",
-            ("EPHEMERAL_ENV_FILE={ci_env_file}", "RELEASE_FILE={release_file}"),
+            ("EPHEMERAL_ENV_FILE={ci_env_file}", "RELEASE_FILE={release_file}", "HOST_INGRESS=0"),
             True,
         ),
         ("deploy-release", ("RELEASE_FILE={release_file}", "COMPOSE=$(COMPOSE_PROD)"), False),
