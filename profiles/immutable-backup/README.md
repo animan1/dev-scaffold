@@ -16,11 +16,11 @@ the image.
 ## Select the profile
 
 The backup profile is independent of `SCAFFOLD_PROFILE` and enabled by default in
-the committed `.scaffold-profile` file:
+the committed `deploy/.env.common` file:
 
 ```make
-SCAFFOLD_BACKUP_PROFILE ?= immutable-backup
-CI_BACKUP_PROFILES ?= immutable-backup
+SCAFFOLD_BACKUP_PROFILE=immutable-backup
+CI_BACKUP_PROFILES=immutable-backup
 ```
 
 Leave `SCAFFOLD_BACKUP_PROFILE` as `none` when the project does not use the

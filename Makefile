@@ -1,5 +1,4 @@
 SCAFFOLD_ROOT := $(dir $(abspath $(firstword $(MAKEFILE_LIST))))
-include $(SCAFFOLD_ROOT).scaffold-profile
 COMMON_ENV_FILE := $(SCAFFOLD_ROOT)deploy/.env.common
 include $(COMMON_ENV_FILE)
 SHELL := /bin/bash
@@ -36,7 +35,6 @@ COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) \
 COMPOSE_PROD = $(COMPOSE_PROD_BASE) --env-file $(RELEASE_FILE)
 COMPOSE_MONITOR = MONITOR_SECRETS_DIR="$(abspath deploy/secrets)" $(COMPOSE_PROD) \
 	-f $(if $(MONITORING_COMPOSE_FILE),$(MONITORING_COMPOSE_FILE),deploy/docker-compose.external-monitoring.yml) --profile monitoring
-EPHEMERAL_INGRESS_OVERLAY = $(if $(filter 1,$(HOST_INGRESS)),$(EPHEMERAL_HOST_OVERLAY),$(EPHEMERAL_STANDALONE_OVERLAY))
 COMPOSE_EPHEMERAL_BASE = COMPOSE_PROJECT_NAME=$(EPHEMERAL_COMPOSE_PROJECT) \
 	PROD_ENV_FILE=$(abspath $(EPHEMERAL_ENV_FILE)) HOST_INGRESS_PORT=$(EPHEMERAL_HTTP_PORT) \
 	PROD_HTTPS_PORT=$(EPHEMERAL_HTTPS_PORT) INGRESS_CERTS_PATH="$(EPHEMERAL_CERTS_PATH)" \
@@ -367,28 +365,17 @@ wait-prod: wait ## Wait for production health
 .PHONY: verify-dev verify-prod
 verify-dev: ## Check development health, static delivery, and homepage
 verify-dev verify-prod verify-ephemeral: verify-%:
-	@python3 "$(SCAFFOLD_ROOT)scripts/verify.py" "$(COMMON_ENV_FILE)" "$(VERIFY_ENV_FILE_$*)" \
-		'$(subst \|,|,$(SMOKE_HOME_PATTERN))' --route "$(VERIFY_ROUTE_$*)" \
-		$(foreach key,$(VERIFY_OVERRIDE_KEYS),$(if $(filter command line,$(origin $(key))),--setting "$(key)=$($(key))")) \
-		$(if $(filter origin,$(VERIFY_ROUTE_$*)),--overlays "$(EPHEMERAL_HOST_OVERLAY)" "$(EPHEMERAL_STANDALONE_OVERLAY)") \
-		$(if $(filter ephemeral,$*),--evidence "$(RELEASE_FILE)" "$(SCAFFOLD_PROFILE)" "$(EPHEMERAL_COMPOSE_PROJECT)" "$(PROD_WEB_SERVICE)") \
-		--application "$(APPLICATION_SERVICE)" \
-		--compose env $(COMPOSE_$(VERIFY_CONTEXT_$*))
+	@SCAFFOLD_PROFILE="$(SCAFFOLD_PROFILE)" python3 "$(SCAFFOLD_ROOT)scripts/verify.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)"
+
 verify-prod: ## Check production health, static delivery, and homepage over HTTPS
-verify-ephemeral: EPHEMERAL_INGRESS_OVERLAY =
 verify-ephemeral: ## Verify the running ephemeral release in its selected ingress mode
 
-VERIFY_OVERRIDE_KEYS = APP_HOST DEV_HTTP_PORT HOST_INGRESS HOST_INGRESS_HOST PROD_HTTPS_PORT \
-	PROD_HTTPS_CA EPHEMERAL_HTTP_PORT EPHEMERAL_HTTPS_PORT
-VERIFY_ENV_FILE_dev = $(DEV_ENV_FILE)
-VERIFY_ENV_FILE_prod = $(PROD_ENV_FILE)
-VERIFY_ENV_FILE_ephemeral = $(EPHEMERAL_ENV_FILE)
-VERIFY_ROUTE_dev = local-http
-VERIFY_ROUTE_prod = public-https
-VERIFY_ROUTE_ephemeral = origin
-VERIFY_CONTEXT_dev = DEV
-VERIFY_CONTEXT_prod = PROD
-VERIFY_CONTEXT_ephemeral = EPHEMERAL
+%-dev: ENV_FILE = $(DEV_ENV_FILE)
+%-prod: ENV_FILE = $(PROD_ENV_FILE)
+%-ephemeral: ENV_FILE = $(EPHEMERAL_ENV_FILE)
+%-dev: ENV = DEV
+%-prod: ENV = PROD
+%-ephemeral: ENV = EPHEMERAL
 
 restart-dev: ENV := dev
 restart-prod: ENV := prod
@@ -468,9 +455,9 @@ RECORD_EPHEMERAL_CHECK = containers="$$( $(COMPOSE_EPHEMERAL) ps -q $(APPLICATIO
 		"$(EPHEMERAL_COMPOSE_PROJECT)" "$(HOST_INGRESS)" "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)" "$(1)" "$$containers"
 
 .PHONY: verify-ephemeral
-integration-test-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
-integration-test-ephemeral: URL_ROOT = $(EPHEMERAL_URL_ROOT)
-integration-test-ephemeral: CURL_CMD = $(EPHEMERAL_CURL_CMD)
+%-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
+%-ephemeral: URL_ROOT = $(EPHEMERAL_URL_ROOT)
+%-ephemeral: CURL_CMD = $(EPHEMERAL_CURL_CMD)
 ifeq ($(HOST_INGRESS),1)
 EPHEMERAL_URL_ROOT = http://127.0.0.1:$(EPHEMERAL_HTTP_PORT)
 EPHEMERAL_CURL_CMD = curl -fsS -H 'Host: $(HOST_INGRESS_HOST)' -H 'X-Forwarded-Proto: https'
@@ -502,6 +489,13 @@ prepare-ephemeral: ## Prepare isolated, non-secret release smoke-test configurat
 	@mkdir -p "$(dir $(EPHEMERAL_ENV_FILE))publication" "$(EPHEMERAL_CERTS_PATH)"
 	@chmod 2770 "$(dir $(EPHEMERAL_ENV_FILE))publication"
 	@printf '%s\n' \
+		'VERIFY_ROUTE=origin' \
+		'HOST_INGRESS=$(HOST_INGRESS)' \
+		'HOST_INGRESS_HOST=$(HOST_INGRESS_HOST)' \
+		'EPHEMERAL_HTTP_PORT=$(EPHEMERAL_HTTP_PORT)' \
+		'EPHEMERAL_HTTPS_PORT=$(EPHEMERAL_HTTPS_PORT)' \
+		'COMPOSE_PROJECT_NAME=$(EPHEMERAL_COMPOSE_PROJECT)' \
+		'RELEASE_FILE=$(RELEASE_FILE)' \
 		'DJANGO_SECRET_KEY=release-ci-only-abcdefghijklmnopqrstuvwxyz-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ' \
 		'DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,$(HOST_INGRESS_HOST)' \
 		'DJANGO_CSRF_TRUSTED_ORIGINS=https://$(HOST_INGRESS_HOST)' \
@@ -525,6 +519,7 @@ prepare-ephemeral: ## Prepare isolated, non-secret release smoke-test configurat
 .PHONY: .check-ephemeral-release
 .check-ephemeral-release: prepare-ephemeral
 	@set -o pipefail; $(call RELEASE_RUNTIME_IMAGES,$(COMPOSE_EPHEMERAL)) >/dev/null
+	@$(if $(filter 1,$(HOST_INGRESS)),set -o pipefail; $(COMPOSE_EPHEMERAL) config --format json | python3 "$(SCAFFOLD_ROOT)scripts/validate_ingress.py" "$(APPLICATION_SERVICE)" "$(HOST_INGRESS_HOST)")
 
 initialize-ephemeral: .check-ephemeral-release ## Initialize test data through the recorded-release workflow
 	$(MAKE) initialize-release 'COMPOSE=$(COMPOSE_EPHEMERAL)' RELEASE_PULL=true

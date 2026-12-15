@@ -15,9 +15,8 @@ MONITORING ?= 0
 MONITORING_COMPOSE_FILE := deploy/docker-compose.external-monitoring.yml
 RELEASE_COMPOSE_FILES := -f deploy/docker-compose.prod.yml -f deploy/docker-compose.release.yml
 PROD_COMPOSE_FILES := $(RELEASE_COMPOSE_FILES)
-EPHEMERAL_HOST_OVERLAY := deploy/docker-compose.host-ingress.yml
-EPHEMERAL_STANDALONE_OVERLAY := deploy/docker-compose.ephemeral.yml
-EPHEMERAL_COMPOSE_FILES = $(RELEASE_COMPOSE_FILES) $(addprefix -f ,$(EPHEMERAL_INGRESS_OVERLAY))
+EPHEMERAL_COMPOSE_FILES = $(RELEASE_COMPOSE_FILES) \
+	-f $(if $(filter 1,$(HOST_INGRESS)),deploy/docker-compose.host-ingress.yml,deploy/docker-compose.ephemeral.yml)
 PROD_COMPOSE_PROFILES :=
 ifeq ($(HOST_INGRESS),1)
 PROD_COMPOSE_FILES += -f deploy/docker-compose.host-ingress.yml

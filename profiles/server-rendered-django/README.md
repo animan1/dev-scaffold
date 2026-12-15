@@ -104,11 +104,11 @@ HOST_INGRESS=0` removes disposable test volumes.
 
 ## Select the profile
 
-Edit `.scaffold-profile`:
+Edit `deploy/.env.common`:
 
 ```make
-SCAFFOLD_PROFILE ?= server-rendered-django
-CI_PROFILES ?= server-rendered-django
+SCAFFOLD_PROFILE=server-rendered-django
+CI_PROFILES=server-rendered-django
 ```
 
 The first setting selects the behavior used by developers. The second lists

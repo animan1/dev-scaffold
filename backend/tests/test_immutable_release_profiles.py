@@ -42,8 +42,7 @@ def test_react_release_path_remains_selected_by_the_react_profile() -> None:
     assert "deploy/docker-compose.release.yml" in verify
     assert "--env-file deploy/releases/" in verify
     assert "HOST_INGRESS_PORT=18082 PROD_HTTPS_PORT=18445" in verify
-    assert '--route "origin"' in verify
-    assert "--evidence" in verify
+    assert "VERIFY_ROUTE=origin" in verify
     write_probe = integration.index("exec -T backend python -m app.manage test_deployment")
     ready_probe = integration.index("Waiting for backend on https://127.0.0.1:18445/api/healthz")
     assert ready_probe < write_probe
@@ -68,14 +67,15 @@ def test_environment_namespaces_do_not_inherit_global_compose_project(
     for suffix, targets in (
         ("dev", ("up-dev", "down-dev", "rm-dev", "logs-dev", "ps-dev")),
         ("prod", ("up-prod", "down-prod", "prepare-prod")),
-        ("ephemeral", ("up-ephemeral", "verify-ephemeral", "logs-ephemeral", "down-ephemeral")),
+        ("ephemeral", ("up-ephemeral", "logs-ephemeral", "down-ephemeral")),
     ):
         output = _make(profile, "PROJECT_NAME=tenant", "--dry-run", *targets)
-        projects = re.findall(r"COMPOSE_PROJECT_NAME=([^\s]+)", output)
+        projects = re.findall(r"(?:^|\s)COMPOSE_PROJECT_NAME=([^\s]+)", output)
         assert projects
         assert set(projects) == {f"tenant-{suffix}"}
     verification = _make(profile, "--dry-run", "verify-ephemeral", "HOST_INGRESS=0")
-    assert "docker compose" in verification and "scripts/verify.py" in verification
+    assert "scripts/verify.py" in verification
+    assert "docker compose" not in verification
     assert "migrate" not in verification
     missing_release = "RELEASE_FILE=/nonexistent/current-release.env"
     stopped_prod = _make(profile, "--dry-run", "down-prod", missing_release)
@@ -215,11 +215,6 @@ def test_shared_lifecycle_commands_select_each_requested_environment(profile: st
     assert "scripts/verify.py" in default_dev
     assert "deploy/.env.common" in default_dev
     assert '"deploy/.env.dev"' in default_dev
-    custom_port = _make(
-        profile, "--dry-run", "verify-dev", "DEV_HTTP_PORT=18123", "APP_HOST=dev.example"
-    )
-    assert '--setting "DEV_HTTP_PORT=18123"' in custom_port
-    assert '--setting "APP_HOST=dev.example"' in custom_port
     for command in ("down", "logs", "ps"):
         output = _make(
             profile,
@@ -245,44 +240,10 @@ def test_shared_lifecycle_commands_select_each_requested_environment(profile: st
     assert "X-Forwarded-Proto" not in waiting
     assert "https://tenant.example:9443/api/healthz" in waiting
     assert "http://dev.example" not in waiting
-    smoke = _make(
-        profile,
-        "--dry-run",
-        "verify-prod",
-        "HOST_INGRESS=1",
-        "HOST_INGRESS_PORT=19080",
-        "RELEASE_HTTP_PORT=28080",
-        "APP_HOST=dev.example",
-        "HOST_INGRESS_HOST=tenant.example",
-    )
-    assert '--route "public-https"' in smoke
-    assert '--setting "HOST_INGRESS_HOST=tenant.example"' in smoke
-    assert "--evidence" not in smoke
-    direct = _make(
-        profile,
-        "--dry-run",
-        "verify-prod",
-        "HOST_INGRESS=0",
-        "HOST_INGRESS_PORT=19080",
-        "HOST_INGRESS_HOST=tenant.example",
-        "CURL_FLAGS=-k",
-    )
-    assert '--setting "HOST_INGRESS=0"' in direct
-    assert "curl -k" not in direct
-    standalone = _make(
-        profile, "--dry-run", "verify-ephemeral", "HOST_INGRESS=0", "EPHEMERAL_HTTP_PORT=28081"
-    )
-    assert '--setting "HOST_INGRESS=0"' in standalone
-    assert '--setting "EPHEMERAL_HTTP_PORT=28081"' in standalone
-    assert "--evidence" in standalone
-    origin = _make(
-        profile, "--dry-run", "verify-ephemeral", "HOST_INGRESS=1", "EPHEMERAL_HTTP_PORT=28081"
-    )
-    assert '--setting "HOST_INGRESS=1"' in origin
-    assert '--route "origin"' in origin
-    assert "--evidence" in origin
-    assert "migrate" not in origin
-    assert "up -d" not in origin
+    prod = _make(profile, "--dry-run", "verify-prod")
+    assert '"deploy/.env.prod"' in prod
+    assert "scripts/verify.py" in prod
+    assert "docker compose" not in prod
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
@@ -313,9 +274,11 @@ def test_smoke_requires_static_delivery_in_both_profiles(
     curl = tmp_path / "curl"
     log = tmp_path / "requests"
     dev = tmp_path / "dev.env"
-    dev.write_text("DEV_HTTP_PORT=18123\n")
+    dev.write_text("VERIFY_ROUTE=local-http\nDEV_HTTP_PORT=18123\n")
     prod = tmp_path / "prod.env"
-    prod.write_text("DEV_HTTP_PORT=19000\n")
+    prod.write_text(
+        "VERIFY_ROUTE=public-https\nDEV_HTTP_PORT=19000\nHOST_INGRESS_HOST=smoke.test\nHOST_INGRESS=1\n"
+    )
     url_root = "http://127.0.0.1:18123" if target == "verify-dev" else "https://smoke.test"
     curl.write_text(
         "#!/bin/sh\n"
@@ -339,8 +302,6 @@ def test_smoke_requires_static_delivery_in_both_profiles(
             "make",
             "--no-print-directory",
             f"SCAFFOLD_PROFILE={profile}",
-            "HOST_INGRESS=1",
-            "HOST_INGRESS_HOST=smoke.test",
             f"DEV_ENV_FILE={dev}",
             f"PROD_ENV_FILE={prod}",
             target,
@@ -363,7 +324,7 @@ def test_verify_dev_requires_a_configured_port(tmp_path: Path) -> None:
     common = tmp_path / "common.env"
     common.write_text("APP_HOST=127.0.0.1\n")
     private = tmp_path / "dev.env"
-    private.touch()
+    private.write_text("VERIFY_ROUTE=local-http\n")
     result = subprocess.run(
         [
             "make",
@@ -384,7 +345,10 @@ def test_verify_ephemeral_uses_private_ingress_settings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     private = tmp_path / "ephemeral.env"
-    private.write_text("HOST_INGRESS=0\nEPHEMERAL_HTTPS_PORT=29445\n")
+    private.write_text(
+        "VERIFY_ROUTE=origin\nHOST_INGRESS=0\nEPHEMERAL_HTTPS_PORT=29445\n"
+        "COMPOSE_PROJECT_NAME=test-ephemeral\nRELEASE_FILE=release.env\n"
+    )
     prod = tmp_path / "prod.env"
     prod.write_text("HOST_INGRESS=1\nEPHEMERAL_HTTPS_PORT=19445\n")
     curl = tmp_path / "curl"
@@ -404,7 +368,6 @@ def test_verify_ephemeral_uses_private_ingress_settings(
             "verify-ephemeral",
             f"EPHEMERAL_ENV_FILE={private}",
             f"PROD_ENV_FILE={prod}",
-            "COMPOSE_EPHEMERAL=false",
         ],
         cwd=_repository_root(),
         capture_output=True,
@@ -440,7 +403,6 @@ def test_server_rendered_release_path_builds_and_tests_its_exact_images() -> Non
     assert "up -d --no-build db app" not in verify
     assert "exec -T app python -m app.manage migrate" not in verify
     assert "scripts/verify.py" in smoke
-    assert "--evidence" in smoke
     before_stop, after_stop = integration.split("stop app", 1)
     assert before_stop.index("Waiting for backend on https://127.0.0.1:18445/api/healthz") < (
         before_stop.index("exec -T app python -m app.manage test_deployment")

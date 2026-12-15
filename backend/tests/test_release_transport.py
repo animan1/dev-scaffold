@@ -741,7 +741,6 @@ def test_build_checks_revision_and_uses_committed_context(
     checkout.mkdir()
     files = (
         "Makefile",
-        ".scaffold-profile",
         "deploy/.env.common",
         ".gitignore",
         "backend/Dockerfile",

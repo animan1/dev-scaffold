@@ -153,9 +153,7 @@ def test_server_rendered_ephemeral_uses_local_tls_ingress() -> None:
     assert "proxy_set_header Host $http_host" in ingress
     assert "proxy_set_header Host $http_host" in web
     assert "proxy_set_header X-Forwarded-Proto https" in ingress
-    assert '--route "origin"' in smoke
-    assert '--setting "HOST_INGRESS=0"' in smoke
-    assert "--evidence" in smoke
+    assert "scripts/verify.py" in smoke
     custom = _make(
         "--dry-run",
         "up-ephemeral",
@@ -166,7 +164,7 @@ def test_server_rendered_ephemeral_uses_local_tls_ingress() -> None:
     ).stdout
     assert "-subj '/CN=tenant.example'" in custom
     assert "docker build" not in custom
-    assert '--setting "HOST_INGRESS_HOST=tenant.example"' in custom
+    assert "HOST_INGRESS_HOST=tenant.example" in custom
     assert "DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,tenant.example" in custom
     assert "DJANGO_CSRF_TRUSTED_ORIGINS=https://tenant.example" in custom
 
@@ -213,8 +211,7 @@ def test_server_rendered_ephemeral_wrapper_selects_the_profile() -> None:
         capture_output=True,
         text=True,
     ).stdout
-    assert '--route "origin"' in smoke
-    assert '--setting "HOST_INGRESS=0"' in smoke
+    assert "scripts/verify.py" in smoke
 
 
 def test_server_rendered_dependency_lock_selects_its_python_project() -> None:

@@ -1,7 +1,7 @@
 """Verify an application using explicit connection settings."""
 
 import argparse
-import json
+import os
 import re
 import subprocess
 import time
@@ -11,16 +11,16 @@ from types import SimpleNamespace
 from lifecycle_config import load_inputs, require_input, require_port
 from record_runtime_check import record
 from release_bundle import Rejected
-from validate_prod_config import ConfigurationError, validate_ingress
 
 
 INPUT_KEYS = (
     "APP_HOST", "DEV_HTTP_PORT", "HOST_INGRESS", "HOST_INGRESS_HOST",
     "PROD_HTTPS_PORT", "PROD_HTTPS_CA", "EPHEMERAL_HTTP_PORT", "EPHEMERAL_HTTPS_PORT",
+    "VERIFY_ROUTE", "SCAFFOLD_PROFILE", "RELEASE_FILE", "COMPOSE_PROJECT_NAME",
 )
 
 
-def verify(url, curl, homepage, logs):
+def verify(url, curl, homepage):
     health = f"{url}/api/healthz"
     print(f"Waiting for backend on {health} ...", flush=True)
     for attempt in range(60):
@@ -30,7 +30,6 @@ def verify(url, curl, homepage, logs):
             time.sleep(1)
     else:
         print("Backend did not become ready in time", flush=True)
-        subprocess.run([*logs, "logs"], check=False)
         return 1
     print("Backend is up", flush=True)
     for endpoint in (health, f"{url}/static/smoketest.txt"):
@@ -41,7 +40,7 @@ def verify(url, curl, homepage, logs):
     return 0
 
 
-def endpoint(options, values):
+def endpoint(options, values, route):
     def required(key):
         return require_input(values, key, options.common, options.private)
 
@@ -49,7 +48,7 @@ def endpoint(options, values):
         return require_port(required(key), key)
 
     curl = ["curl", "-fsS"]
-    if options.route == "local-http":
+    if route == "local-http":
         curl += ["-H", f"Host: {required('APP_HOST')}"]
         return f"http://127.0.0.1:{port('DEV_HTTP_PORT')}", curl, None
 
@@ -57,7 +56,7 @@ def endpoint(options, values):
     if ingress not in ("0", "1"):
         raise ValueError("HOST_INGRESS must be 0 or 1")
     host = required("HOST_INGRESS_HOST")
-    if options.route == "public-https":
+    if route == "public-https":
         curl += ["--proto", "=https", "--proto-redir", "=https", "-L"]
         cert = values.get("PROD_HTTPS_CA")
         if ingress == "0":
@@ -83,7 +82,7 @@ def endpoint(options, values):
     )
 
 
-def verify_ingress(url, curl, compose, application, ingress):
+def verify_ingress(url, curl, ingress):
     mode, host, http, https_port = ingress
     origin_curl = ["curl", "-sS", "-H", f"Host: {host}"]
 
@@ -91,8 +90,6 @@ def verify_ingress(url, curl, compose, application, ingress):
         return subprocess.check_output([*command, "-D", "-", "-o", "/dev/null", endpoint], text=True)
 
     if mode == "1":
-        config = json.loads(subprocess.check_output([*compose, "config", "--format", "json"]))
-        validate_ingress(config, config["services"][application]["environment"], public_host=host)
         checks = (
             (headers(curl, f"{url}/admin"), r"^location: /admin/$"),
             (headers(curl, f"{url}/admin/"), r"^location: /admin/login/"),
@@ -114,42 +111,53 @@ def verify_ingress(url, curl, compose, application, ingress):
             raise ValueError("Ingress response did not contain the expected redirect or secure cookie")
 
 
+PROFILES = {
+    "react-vite": (r'dev-scaffold|id="root"', "backend", "nginx"),
+    "server-rendered-django": (r"<main", "app", "web"),
+}
+
+
+def running_containers(project, services):
+    return "\n".join(
+        subprocess.check_output(
+            ["docker", "ps", "-q", "--filter", f"label=com.docker.compose.project={project}",
+             "--filter", f"label=com.docker.compose.service={service}"],
+            text=True,
+        )
+        for service in services
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("common", type=Path)
     parser.add_argument("private", type=Path)
-    parser.add_argument("homepage")
-    parser.add_argument("--route", choices=("local-http", "public-https", "origin"), required=True)
-    parser.add_argument("--setting", action="append", default=[])
-    parser.add_argument("--overlays", nargs=2, metavar=("HOST", "STANDALONE"))
-    parser.add_argument("--application", required=True)
-    parser.add_argument("--evidence", nargs=4, metavar=("MANIFEST", "PROFILE", "PROJECT", "WEB"))
-    parser.add_argument("--compose", nargs=argparse.REMAINDER, required=True)
     options = parser.parse_args()
     try:
-        values = load_inputs(options.common, options.private, INPUT_KEYS, dict(item.split("=", 1) for item in options.setting))
-        url, curl, ingress = endpoint(options, values)
-        compose = options.compose
-        if options.overlays:
-            host_overlay, standalone_overlay = options.overlays
-            overlay = host_overlay if ingress[0] == "1" else standalone_overlay
-            if overlay:
-                compose = [*compose, "-f", overlay]
-        status = verify(url, curl, options.homepage, compose)
+        values = load_inputs(options.common, options.private, INPUT_KEYS, {})
+        profile = os.getenv("SCAFFOLD_PROFILE") or require_input(
+            values, "SCAFFOLD_PROFILE", options.common, options.private
+        )
+        homepage, app, web = PROFILES[profile]
+        route = require_input(values, "VERIFY_ROUTE", options.common, options.private)
+        if route not in ("local-http", "public-https", "origin"):
+            raise ValueError("Invalid VERIFY_ROUTE")
+        url, curl, ingress = endpoint(options, values, route)
+        if ingress:
+            project = require_input(values, "COMPOSE_PROJECT_NAME", options.common, options.private)
+            manifest = require_input(values, "RELEASE_FILE", options.common, options.private)
+        status = verify(url, curl, homepage)
         if status != 0:
             return status
-        app = options.application
         if ingress:
-            verify_ingress(url, curl, compose, app, ingress)
-        if options.evidence:
-            manifest, profile, project, web = options.evidence
-            containers = subprocess.check_output([*compose, "ps", "-q", app, web], text=True)
+            verify_ingress(url, curl, ingress)
             record(SimpleNamespace(
                 manifest=Path(manifest), profile=profile, project=project, backend=app, web=web,
-                check="runtime-check", host_ingress=ingress[0], containers=containers, require_backup=False,
+                check="runtime-check", host_ingress=ingress[0],
+                containers=running_containers(project, (app, web)), require_backup=False,
             ))
         return 0
-    except (ValueError, KeyError, ConfigurationError, Rejected, OSError, subprocess.CalledProcessError) as error:
+    except (ValueError, KeyError, Rejected, OSError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Verification failed: {error}\n")
 
 

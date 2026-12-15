@@ -15,7 +15,7 @@ def test_saved_tls_mode_selects_the_production_verification_url(
     root = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
     private = tmp_path / "prod.env"
     private.write_text(
-        'HOST_INGRESS="0"\nLOCAL_TLS="1"\nHOST_INGRESS_PORT="18080"\n'
+        'VERIFY_ROUTE=public-https\nHOST_INGRESS="0"\nLOCAL_TLS="1"\nHOST_INGRESS_PORT="18080"\n'
         'RELEASE_REVISION=local\nRELEASE_IMAGE_PREFIX=local/app\nOTHER_SETTING="keep this"\n'
     )
     subprocess.run(
@@ -29,7 +29,7 @@ def test_saved_tls_mode_selects_the_production_verification_url(
         check=True,
     )
     assert private.read_text() == (
-        'HOST_INGRESS=0\nLOCAL_TLS=1\nHOST_INGRESS_PORT=18080\nOTHER_SETTING="keep this"\n'
+        'VERIFY_ROUTE=public-https\nHOST_INGRESS=0\nLOCAL_TLS=1\nHOST_INGRESS_PORT=18080\nOTHER_SETTING="keep this"\n'
     )
     curl = tmp_path / "curl"
     curl.write_text("#!/bin/sh\nprintf '<main id=\"root\">dev-scaffold</main>\\n'\n")
@@ -38,7 +38,8 @@ def test_saved_tls_mode_selects_the_production_verification_url(
     command = ["make", f"PROD_ENV_FILE={private}", "verify-prod"]
     output = subprocess.check_output(command, cwd=root, text=True)
     assert "https://127.0.0.1:18443/api/healthz" in output
-    overridden = subprocess.check_output([*command, "HOST_INGRESS=1"], cwd=root, text=True)
+    private.write_text(private.read_text().replace("HOST_INGRESS=0", "HOST_INGRESS=1"))
+    overridden = subprocess.check_output(command, cwd=root, text=True)
     assert "https://127.0.0.1/api/healthz" in overridden
 
 
