@@ -44,7 +44,7 @@ def test_react_release_path_remains_selected_by_the_react_profile() -> None:
     assert "HOST_INGRESS_PORT=18082 PROD_HTTPS_PORT=18445" in verify
     assert "VERIFY_ROUTE=origin" in verify
     write_probe = integration.index("exec -T backend python -m app.manage test_deployment")
-    ready_probe = integration.index("Waiting for backend on https://127.0.0.1:18445/api/healthz")
+    ready_probe = integration.index("scripts/wait_for_health.py")
     assert ready_probe < write_probe
     assert integration.index('"integration-check"') > integration.index("stop backend")
     assert write_probe < integration.index("stop backend")
@@ -227,19 +227,9 @@ def test_shared_lifecycle_commands_select_each_requested_environment(profile: st
             "tenant-prod",
             "tenant-ephemeral",
         ]
-    waiting = _make(
-        profile,
-        "--dry-run",
-        "PROJECT_NAME=tenant",
-        "wait-prod",
-        "DEV_URL_ROOT=http://dev.example",
-        "PROD_HTTPS_URL=https://tenant.example:9443",
-    )
-    assert "COMPOSE_PROJECT_NAME=tenant-prod" in waiting
-    assert "tenant-dev" not in waiting
-    assert "X-Forwarded-Proto" not in waiting
-    assert "https://tenant.example:9443/api/healthz" in waiting
-    assert "http://dev.example" not in waiting
+    waiting = _make(profile, "--dry-run", "wait-prod")
+    assert "scripts/wait_for_health.py" in waiting
+    assert '"deploy/.env.prod"' in waiting
     prod = _make(profile, "--dry-run", "verify-prod")
     assert '"deploy/.env.prod"' in prod
     assert "scripts/verify.py" in prod
@@ -320,6 +310,25 @@ def test_smoke_requires_static_delivery_in_both_profiles(
     ]
     assert (result.returncode != 0) == missing_static
     assert (f"{url_root}/" in requests) != missing_static
+
+
+def test_wait_only_probes_the_selected_health_endpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prod = tmp_path / "prod.env"
+    prod.write_text("VERIFY_ROUTE=https\nHOST_INGRESS=1\nHOST_INGRESS_HOST=ready.example\n")
+    dev = tmp_path / "dev.env"
+    dev.write_text("VERIFY_ROUTE=local-http\nHTTP_PORT=18123\n")
+    log = tmp_path / "requests"
+    curl = tmp_path / "curl"
+    curl.write_text('#!/bin/sh\nfor url; do :; done\nprintf "%s\\n" "$url" >> "$REQUEST_LOG"\n')
+    curl.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("REQUEST_LOG", str(log))
+
+    output = _make("react-vite", f"DEV_ENV_FILE={dev}", f"PROD_ENV_FILE={prod}", "wait-prod")
+    assert "Backend is up" in output
+    assert log.read_text().splitlines() == ["https://ready.example/api/healthz"]
 
 
 def test_verify_dev_requires_a_configured_port(tmp_path: Path) -> None:
@@ -409,7 +418,7 @@ def test_server_rendered_release_path_builds_and_tests_its_exact_images() -> Non
     assert "exec -T app python -m app.manage migrate" not in verify
     assert "scripts/verify.py" in smoke
     before_stop, after_stop = integration.split("stop app", 1)
-    assert before_stop.index("Waiting for backend on https://127.0.0.1:18445/api/healthz") < (
+    assert before_stop.index("scripts/wait_for_health.py") < (
         before_stop.index("exec -T app python -m app.manage test_deployment")
     )
     assert "/media/release-smoketest.txt" in before_stop
