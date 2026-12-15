@@ -50,10 +50,10 @@ def require_port(value, key):
 class VerificationSettings:
     common: Path
     private: Path
-    values: dict[str, str]
+    _values: dict[str, str]
 
     def _required(self, key):
-        return require_input(self.values, key, self.common, self.private)
+        return require_input(self._values, key, self.common, self.private)
 
     @property
     def route(self):
