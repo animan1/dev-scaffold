@@ -742,6 +742,7 @@ def test_build_checks_revision_and_uses_committed_context(
     files = (
         "Makefile",
         ".scaffold-profile",
+        "deploy/.env.common",
         ".gitignore",
         "backend/Dockerfile",
         "profiles/react-vite/profile.mk",

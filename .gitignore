@@ -18,6 +18,7 @@ coverage/
 .env
 .env.*
 !.env.example
+!/deploy/.env.common
 !/deploy/.env.dev.example
 !/deploy/.env.prod.example
 

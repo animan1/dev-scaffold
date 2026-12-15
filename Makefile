@@ -1,5 +1,7 @@
 SCAFFOLD_ROOT := $(dir $(abspath $(firstword $(MAKEFILE_LIST))))
 include $(SCAFFOLD_ROOT).scaffold-profile
+COMMON_ENV_FILE := $(SCAFFOLD_ROOT)deploy/.env.common
+include $(COMMON_ENV_FILE)
 SHELL := /bin/bash
 PROJECT_NAME ?= $(notdir $(CURDIR))
 DIFF_BASE ?= origin/main
@@ -22,6 +24,8 @@ DEV_ENV_FILE ?= deploy/.env.dev
 -include $(DEV_ENV_FILE)
 # Save the dev URL before loading production settings.
 DEV_DATABASE_URL := $(DATABASE_URL)
+APP_HOST_DEV := $(APP_HOST)
+HTTP_PORT_DEV := $(DEV_HTTP_PORT)
 DEV_COMPOSE_FILES = -f $(DEV_COMPOSE_FILE)
 PROD_ENV_FILE ?= deploy/.env.prod
 -include $(PROD_ENV_FILE)
@@ -52,11 +56,8 @@ LOCAL_TLS ?= 0
 # Capture tenant/operator input before the smoke-test placeholder default.
 PREPARE_PUBLIC_HOST := $(HOST_INGRESS_HOST)
 HOST_INGRESS_HOST ?= 127.0.0.1
-APP_HOST ?= 127.0.0.1
-DEV_HTTP_PORT ?= 8080
-export DEV_HTTP_PORT
-DEV_URL_ROOT ?= http://127.0.0.1:$(DEV_HTTP_PORT)
-CURL_FLAGS ?= -H 'Host: $(APP_HOST)'
+DEV_URL_ROOT ?= http://$(VERIFY_BIND_HOST):$(HTTP_PORT_DEV)
+CURL_FLAGS ?= -H 'Host: $(APP_HOST_DEV)'
 ifdef RELEASE_HTTP_PORT
 HOST_INGRESS_PORT ?= $(RELEASE_HTTP_PORT)
 endif
@@ -82,7 +83,7 @@ PRECOMMIT_CONFIG := .pre-commit-config.yaml
 GIT_COMMON_DIR ?= $(shell git rev-parse --path-format=absolute --git-common-dir)
 HOST_UID ?= $(shell id -u)
 HOST_GID ?= $(shell id -g)
-COMPOSE_DEV = COMPOSE_PROJECT_NAME=$(DEV_COMPOSE_PROJECT) APP_HOST=$(APP_HOST) DEV_HTTP_PORT=$(DEV_HTTP_PORT) \
+COMPOSE_DEV = COMPOSE_PROJECT_NAME=$(DEV_COMPOSE_PROJECT) APP_HOST=$(APP_HOST_DEV) DEV_HTTP_PORT=$(HTTP_PORT_DEV) \
 	GIT_COMMON_DIR="$(GIT_COMMON_DIR)" HOST_UID=$(HOST_UID) HOST_GID=$(HOST_GID) \
 	docker compose --project-directory $(COMPOSE_PROJECT_DIR) \
 	$(DEV_COMPOSE_FILES)$(if $(DEV_COMPOSE_PROFILES), $(DEV_COMPOSE_PROFILES))$(if $(wildcard $(DEV_ENV_FILE)), --env-file "$(DEV_ENV_FILE)")
@@ -368,7 +369,12 @@ wait-dev: wait ## Wait for development health
 wait-prod: wait ## Wait for production health
 
 .PHONY: .verify-http verify-dev verify-prod
-verify-dev: .verify-http ## Check development health, static delivery, and homepage
+verify-dev: ## Check development health, static delivery, and homepage
+	@python3 "$(SCAFFOLD_ROOT)scripts/verify.py" "$(COMMON_ENV_FILE)" "$(DEV_ENV_FILE)" \
+		'$(subst \|,|,$(SMOKE_HOME_PATTERN))' \
+		$(if $(filter command line,$(origin APP_HOST)),--app-host "$(APP_HOST)") \
+		$(if $(filter command line,$(origin DEV_HTTP_PORT)),--port "$(DEV_HTTP_PORT)") \
+		--compose env $(COMPOSE_DEV)
 verify-prod: .verify-http ## Check production health, static delivery, and homepage over HTTPS
 .verify-http: wait
 	$(CURL_CMD) "$(URL_ROOT)/api/healthz" >/dev/null

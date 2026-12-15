@@ -212,19 +212,14 @@ def test_release_configuration_resolves_production_project_and_volumes(
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 def test_shared_lifecycle_commands_select_each_requested_environment(profile: str) -> None:
     default_dev = _make(profile, "--dry-run", "verify-dev")
-    assert "http://127.0.0.1:8080/api/healthz" in default_dev
-    assert "http://localhost" not in default_dev
-    if profile == "server-rendered-django":
-        assert "Host: 127.0.0.1" in default_dev
-        assert "Host: localhost" not in default_dev
-    dev = _make(profile, "--dry-run", "verify-dev", "DEV_URL_ROOT=http://dev.example")
-    assert "http://dev.example/api/healthz" in dev
-    assert "http://dev.example/static/smoketest.txt" in dev
+    assert "scripts/verify.py" in default_dev
+    assert "deploy/.env.common" in default_dev
+    assert '"deploy/.env.dev"' in default_dev
     custom_port = _make(
         profile, "--dry-run", "verify-dev", "DEV_HTTP_PORT=18123", "APP_HOST=dev.example"
     )
-    assert "http://127.0.0.1:18123/api/healthz" in custom_port
-    assert "Host: dev.example" in custom_port
+    assert '--port "18123"' in custom_port
+    assert '--app-host "dev.example"' in custom_port
     for command in ("down", "logs", "ps"):
         output = _make(
             profile,
@@ -325,9 +320,11 @@ def test_smoke_requires_static_delivery_in_both_profiles(
 ) -> None:
     curl = tmp_path / "curl"
     log = tmp_path / "requests"
-    scheme = "http" if target == "verify-dev" else "https"
-    url_root = f"{scheme}://smoke.test"
-    url_variable = "DEV_URL_ROOT" if target == "verify-dev" else "PROD_HTTPS_URL"
+    dev = tmp_path / "dev.env"
+    dev.write_text("DEV_HTTP_PORT=18123\n")
+    prod = tmp_path / "prod.env"
+    prod.write_text("DEV_HTTP_PORT=19000\n")
+    url_root = "http://127.0.0.1:18123" if target == "verify-dev" else "https://smoke.test"
     curl.write_text(
         "#!/bin/sh\n"
         "for url; do :; done\n"
@@ -351,7 +348,9 @@ def test_smoke_requires_static_delivery_in_both_profiles(
             "--no-print-directory",
             f"SCAFFOLD_PROFILE={profile}",
             "HOST_INGRESS=0",
-            f"{url_variable}={url_root}",
+            f"DEV_ENV_FILE={dev}",
+            f"PROD_ENV_FILE={prod}",
+            "PROD_HTTPS_URL=https://smoke.test",
             target,
         ],
         cwd=_repository_root(),
@@ -366,6 +365,27 @@ def test_smoke_requires_static_delivery_in_both_profiles(
     ]
     assert (result.returncode != 0) == missing_static
     assert (f"{url_root}/" in requests) != missing_static
+
+
+def test_verify_dev_requires_a_configured_port(tmp_path: Path) -> None:
+    common = tmp_path / "common.env"
+    common.write_text("APP_HOST=127.0.0.1\nVERIFY_BIND_HOST=127.0.0.1\n")
+    private = tmp_path / "dev.env"
+    private.touch()
+    result = subprocess.run(
+        [
+            "make",
+            "verify-dev",
+            f"COMMON_ENV_FILE={common}",
+            f"DEV_ENV_FILE={private}",
+            "PROD_ENV_FILE=/dev/null",
+        ],
+        cwd=_repository_root(),
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert f"Missing DEV_HTTP_PORT. Checked {common} and {private}." in result.stderr
 
 
 def test_server_rendered_release_path_builds_and_tests_its_exact_images() -> None:
