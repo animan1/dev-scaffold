@@ -58,18 +58,9 @@ COMPOSE_PROD_WITHOUT_MANIFEST = $(RELEASE_CONFIG_IMAGES) $(COMPOSE_PROD_BASE)
 LOCAL_TLS ?= 0
 # Capture tenant/operator input before the smoke-test placeholder default.
 PREPARE_PUBLIC_HOST := $(HOST_INGRESS_HOST)
-DEV_URL_ROOT ?= http://127.0.0.1:$(HTTP_PORT_DEV)
-CURL_FLAGS ?= -H 'Host: $(APP_HOST_DEV)'
 ifdef RELEASE_HTTP_PORT
 HOST_INGRESS_PORT ?= $(RELEASE_HTTP_PORT)
 endif
-ifeq ($(HOST_INGRESS),1)
-PROD_HTTPS_URL ?= https://$(HOST_INGRESS_HOST)
-else
-PROD_HTTPS_URL ?= https://127.0.0.1:$(PROD_HTTPS_PORT)
-PROD_HTTPS_CA ?= deploy/nginx/certs/server.crt
-endif
-PROD_HTTPS_CURL_FLAGS = --proto '=https' --proto-redir '=https' -L $(if $(PROD_HTTPS_CA),--cacert '$(PROD_HTTPS_CA)')
 
 .PHONY: profiles
 profiles:
@@ -332,14 +323,10 @@ deps-lock: ## Refresh the selected package locks and image digest pins
 		$(if $(FRONTEND_DIR),--frontend $(FRONTEND_DIR)) Makefile $(DEPENDENCY_IMAGE_FILES)
 
 COMPOSE ?= $(COMPOSE_DEV)
-URL_ROOT ?= $(DEV_URL_ROOT)
-CURL_CMD = curl $(CURL_FLAGS) -fsS
 ENV ?= dev
-down-dev logs-dev ps-dev wait-dev: COMPOSE = $(COMPOSE_DEV)
+down-dev logs-dev ps-dev: COMPOSE = $(COMPOSE_DEV)
 down-prod: COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
-logs-prod ps-prod wait-prod: COMPOSE = $(COMPOSE_PROD)
-wait-prod verify-prod: URL_ROOT = $(PROD_HTTPS_URL)
-wait-prod verify-prod: CURL_CMD = curl $(PROD_HTTPS_CURL_FLAGS) -fsS
+logs-prod ps-prod: COMPOSE = $(COMPOSE_PROD)
 down-ephemeral: COMPOSE = $(RELEASE_CONFIG_IMAGES) $(COMPOSE_EPHEMERAL_BASE)
 logs-ephemeral ps-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
 
@@ -353,20 +340,13 @@ logs logs-dev logs-prod logs-ephemeral:
 ps ps-dev ps-prod ps-ephemeral:
 	$(COMPOSE) ps
 
-wait:
-	@echo "Waiting for backend on $(URL_ROOT)/api/healthz ..."
-	@for i in $$(seq 1 60); do \
-		if $(CURL_CMD) "$(URL_ROOT)/api/healthz" >/dev/null; then \
-			echo "Backend is up"; exit 0; \
-		fi; \
-		sleep 1; \
-	done; \
-	echo "Backend did not become ready in time"; \
-	$(COMPOSE) logs || true; \
-	exit 1
-
-wait-dev: wait ## Wait for development health
-wait-prod: wait ## Wait for production health
+wait: wait-dev
+wait-dev: ## Wait for development health
+wait-prod: ## Wait for production health
+.PHONY: wait-ephemeral
+wait-ephemeral: ## Wait for ephemeral release health
+wait-dev wait-prod wait-ephemeral: wait-%:
+	@python3 "$(SCAFFOLD_ROOT)scripts/wait_for_health.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)"
 
 .PHONY: verify-dev verify-prod
 verify-dev: ## Check development health, static delivery, and homepage
@@ -462,8 +442,6 @@ RECORD_EPHEMERAL_CHECK = containers="$$( $(COMPOSE_EPHEMERAL) ps -q $(APPLICATIO
 
 .PHONY: verify-ephemeral
 %-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
-%-ephemeral: URL_ROOT = $(EPHEMERAL_URL_ROOT)
-%-ephemeral: CURL_CMD = $(EPHEMERAL_CURL_CMD)
 ifeq ($(HOST_INGRESS),1)
 EPHEMERAL_URL_ROOT = http://127.0.0.1:$(EPHEMERAL_HTTP_PORT)
 EPHEMERAL_CURL_CMD = curl -fsS -H 'Host: $(HOST_INGRESS_HOST)' -H 'X-Forwarded-Proto: https'
@@ -477,7 +455,7 @@ verify-monitoring-config: prepare-ephemeral ## Validate the optional monitoring 
 	$(COMPOSE_EPHEMERAL) $(if $(MONITORING_COMPOSE_FILE),-f $(MONITORING_COMPOSE_FILE)) --profile monitoring config --quiet
 
 .PHONY: integration-test-ephemeral
-integration-test-ephemeral: wait ## Check database writes and file delivery in the ephemeral release
+integration-test-ephemeral: wait-ephemeral ## Check database writes and file delivery in the ephemeral release
 	$(COMPOSE_EPHEMERAL) exec -T $(APPLICATION_SERVICE) python -m app.manage test_deployment
 	$(if $(EPHEMERAL_MEDIA_SMOKE),$(COMPOSE_EPHEMERAL) exec -T $(APPLICATION_SERVICE) \
 		sh -c "printf 'MEDIA_OK\\n' > $(EPHEMERAL_MEDIA_SMOKE)")
