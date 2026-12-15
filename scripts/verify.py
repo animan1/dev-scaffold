@@ -8,8 +8,7 @@ import time
 from pathlib import Path
 
 
-PRIVATE_KEYS = ("APP_HOST", "DEV_HTTP_PORT")
-REQUIRED_KEYS = (*PRIVATE_KEYS, "VERIFY_BIND_HOST")
+REQUIRED_KEYS = ("APP_HOST", "DEV_HTTP_PORT")
 
 
 def read_inputs(path, keys):
@@ -27,10 +26,7 @@ def read_inputs(path, keys):
 def load_inputs(common, private, overrides):
     values = read_inputs(common, REQUIRED_KEYS)
     if private.exists():
-        private_values = read_inputs(private, REQUIRED_KEYS)
-        if "VERIFY_BIND_HOST" in private_values:
-            raise ValueError(f"VERIFY_BIND_HOST belongs in {common}, not {private}")
-        values.update(private_values)
+        values.update(read_inputs(private, REQUIRED_KEYS))
     values.update({key: value for key, value in overrides.items() if value is not None})
     for key in REQUIRED_KEYS:
         if not values.get(key):
@@ -38,8 +34,8 @@ def load_inputs(common, private, overrides):
     return values
 
 
-def verify(bind_host, port, host_header, homepage, logs):
-    url = f"http://{bind_host}:{port}"
+def verify(port, host_header, homepage, logs):
+    url = f"http://127.0.0.1:{port}"
     curl = ["curl", "-fsS", "-H", f"Host: {host_header}"]
     health = f"{url}/api/healthz"
     print(f"Waiting for backend on {health} ...", flush=True)
@@ -79,9 +75,7 @@ def main():
         port = int(inputs["DEV_HTTP_PORT"])
         if not 1 <= port <= 65535:
             raise ValueError("DEV_HTTP_PORT must be a TCP port from 1 to 65535")
-        return verify(
-            inputs["VERIFY_BIND_HOST"], port, inputs["APP_HOST"], options.homepage, options.compose
-        )
+        return verify(port, inputs["APP_HOST"], options.homepage, options.compose)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Verification failed: {error}\n")
 

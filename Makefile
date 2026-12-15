@@ -56,7 +56,7 @@ LOCAL_TLS ?= 0
 # Capture tenant/operator input before the smoke-test placeholder default.
 PREPARE_PUBLIC_HOST := $(HOST_INGRESS_HOST)
 HOST_INGRESS_HOST ?= 127.0.0.1
-DEV_URL_ROOT ?= http://$(VERIFY_BIND_HOST):$(HTTP_PORT_DEV)
+DEV_URL_ROOT ?= http://127.0.0.1:$(HTTP_PORT_DEV)
 CURL_FLAGS ?= -H 'Host: $(APP_HOST_DEV)'
 ifdef RELEASE_HTTP_PORT
 HOST_INGRESS_PORT ?= $(RELEASE_HTTP_PORT)

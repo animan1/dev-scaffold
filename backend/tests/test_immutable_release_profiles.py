@@ -369,7 +369,7 @@ def test_smoke_requires_static_delivery_in_both_profiles(
 
 def test_verify_dev_requires_a_configured_port(tmp_path: Path) -> None:
     common = tmp_path / "common.env"
-    common.write_text("APP_HOST=127.0.0.1\nVERIFY_BIND_HOST=127.0.0.1\n")
+    common.write_text("APP_HOST=127.0.0.1\n")
     private = tmp_path / "dev.env"
     private.touch()
     result = subprocess.run(

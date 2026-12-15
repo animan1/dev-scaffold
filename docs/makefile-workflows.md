@@ -58,7 +58,7 @@ The application runs from source in `<project>-dev`. Repeat `up-dev` and
 `verify-dev` after code changes when needed. `down-dev` retains development data
 for the next startup. No production-image build or registry transfer is needed.
 
-`deploy/.env.common` declares the development verification host and port.
+`deploy/.env.common` declares the development app host and port.
 Override `DEV_HTTP_PORT` or `APP_HOST` in `deploy/.env.dev` to change them for
 both startup and verification. `verify-dev` derives its URL from these inputs.
 
