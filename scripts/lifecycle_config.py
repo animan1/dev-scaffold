@@ -1,6 +1,8 @@
-"""Load the common settings and one selected private file."""
+"""Read lifecycle settings and recorded release metadata."""
 
 import shlex
+
+from release_bundle import manifest_values
 
 
 def read_inputs(path, keys):
@@ -15,11 +17,10 @@ def read_inputs(path, keys):
     return values
 
 
-def load_inputs(common, private, keys, overrides):
+def load_inputs(common, private, keys):
     values = read_inputs(common, keys)
     if private.exists():
         values.update(read_inputs(private, keys))
-    values.update({key: value for key, value in overrides.items() if value is not None})
     return values
 
 
@@ -29,6 +30,13 @@ def require_input(values, key, *paths):
         locations = " and ".join(map(str, paths))
         raise ValueError(f"Missing {key}. Checked {locations}.")
     return value
+
+
+def load_profile(common, *, manifest=None):
+    key = "SCAFFOLD_PROFILE"
+    if manifest is not None:
+        return require_input(manifest_values(manifest), key, manifest)
+    return require_input(read_inputs(common, (key,)), key, common)
 
 
 def require_port(value, key):

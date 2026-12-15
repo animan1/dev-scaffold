@@ -7,9 +7,9 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-from lifecycle_config import load_inputs, read_inputs, require_input, require_port
+from lifecycle_config import load_inputs, load_profile, require_input, require_port
 from record_runtime_check import record
-from release_bundle import Rejected, manifest_values
+from release_bundle import Rejected
 
 
 INPUT_KEYS = (
@@ -133,19 +133,16 @@ def main():
     parser.add_argument("private", type=Path)
     options = parser.parse_args()
     try:
-        values = load_inputs(options.common, options.private, INPUT_KEYS, {})
+        values = load_inputs(options.common, options.private, INPUT_KEYS)
         route = require_input(values, "VERIFY_ROUTE", options.common, options.private)
         if route not in ("local-http", "public-https", "origin"):
             raise ValueError("Invalid VERIFY_ROUTE")
         url, curl, ingress = endpoint(options, values, route)
+        manifest = None
         if ingress:
             project = require_input(values, "COMPOSE_PROJECT_NAME", options.common, options.private)
             manifest = Path(require_input(values, "RELEASE_FILE", options.common, options.private))
-            profile = require_input(manifest_values(manifest), "SCAFFOLD_PROFILE", manifest)
-        else:
-            profile = require_input(
-                read_inputs(options.common, ("SCAFFOLD_PROFILE",)), "SCAFFOLD_PROFILE", options.common
-            )
+        profile = load_profile(options.common, manifest=manifest)
         homepage, app, web = PROFILES[profile]
         status = verify(url, curl, homepage)
         if status != 0:
