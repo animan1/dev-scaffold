@@ -28,9 +28,9 @@ def _make(*arguments: str, check: bool = True) -> subprocess.CompletedProcess[st
 
 
 def _committed_profiles() -> tuple[str, list[str]]:
-    selector = (_repository_root() / ".scaffold-profile").read_text()
-    selected_match = re.search(r"^SCAFFOLD_PROFILE\s*\?=\s*(\S+)\s*$", selector, re.MULTILINE)
-    ci_match = re.search(r"^CI_PROFILES\s*\?=\s*(.+?)\s*$", selector, re.MULTILINE)
+    selector = (_repository_root() / "deploy/.env.common").read_text()
+    selected_match = re.search(r"^SCAFFOLD_PROFILE\s*=\s*(\S+)\s*$", selector, re.MULTILINE)
+    ci_match = re.search(r"^CI_PROFILES\s*=\s*(.+?)\s*$", selector, re.MULTILINE)
     assert selected_match is not None
     assert ci_match is not None
     return selected_match.group(1), ci_match.group(1).split()
@@ -324,7 +324,7 @@ def test_ci_routes_profiles_without_duplicate_pr_push_runs() -> None:
     )
     server_job = workflow.split("  server-rendered-profile:", 1)[1].split("\n  backend:", 1)[0]
     assert "run: make ci-ephemeral SCAFFOLD_PROFILE=server-rendered-django" in server_job
-    assert "> .scaffold-profile" not in server_job
+    assert "> deploy/.env.common" not in server_job
     assert "run: make ci-ephemeral SCAFFOLD_PROFILE=react-vite" in workflow
     assert "run: make up-dev" not in workflow
     assert "SCAFFOLD_PROFILE:" not in server_job

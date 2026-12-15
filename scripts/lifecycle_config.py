@@ -1,0 +1,107 @@
+"""Read lifecycle settings and recorded release metadata."""
+
+import shlex
+from dataclasses import dataclass
+from pathlib import Path
+
+from release_bundle import manifest_values
+
+
+def read_inputs(path, keys):
+    values = {}
+    for line in path.read_text().splitlines():
+        key, separator, value = line.strip().removeprefix("export ").partition("=")
+        if separator and key.strip() in keys:
+            words = shlex.split(value, comments=True)
+            if len(words) > 1:
+                raise ValueError(f"Invalid {key.strip()} in {path}")
+            values[key.strip()] = words[0] if words else ""
+    return values
+
+
+def load_inputs(common, private, keys):
+    values = read_inputs(common, keys)
+    if private.exists():
+        values.update(read_inputs(private, keys))
+    return values
+
+
+def require_input(values, key, *paths):
+    value = values.get(key)
+    if not value:
+        locations = " and ".join(map(str, paths))
+        raise ValueError(f"Missing {key}. Checked {locations}.")
+    return value
+
+
+def load_profile(common, *, manifest=None):
+    key = "SCAFFOLD_PROFILE"
+    if manifest is not None:
+        return require_input(manifest_values(manifest), key, manifest)
+    return require_input(read_inputs(common, (key,)), key, common)
+
+
+def require_port(value, key):
+    if not value.isascii() or not value.isdecimal() or not 1 <= int(value) <= 65535:
+        raise ValueError(f"{key} must be a TCP port from 1 to 65535")
+    return int(value)
+
+@dataclass(frozen=True)
+class VerificationSettings:
+    common: Path
+    private: Path
+    _values: dict[str, str]
+
+    def _required(self, key):
+        return require_input(self._values, key, self.common, self.private)
+
+    @property
+    def route(self):
+        route = self._required("VERIFY_ROUTE")
+        if route not in ("local-http", "https", "origin"):
+            raise ValueError("Invalid VERIFY_ROUTE")
+        return route
+
+    @property
+    def profile(self):
+        manifest = self.manifest if self.route == "origin" else None
+        return load_profile(self.common, manifest=manifest)
+
+    @property
+    def host(self):
+        return self._required("APP_HOST" if self.route == "local-http" else "HOST_INGRESS_HOST")
+
+    @property
+    def host_ingress(self):
+        value = self._required("HOST_INGRESS")
+        if value not in ("0", "1"):
+            raise ValueError("HOST_INGRESS must be 0 or 1")
+        return value == "1"
+
+    @property
+    def http_port(self):
+        return require_port(self._required("HTTP_PORT"), "HTTP_PORT")
+
+    @property
+    def https_port(self):
+        return require_port(self._required("HTTPS_PORT"), "HTTPS_PORT")
+
+    @property
+    def ca(self):
+        return self._required("HTTPS_CA")
+
+    @property
+    def manifest(self):
+        return Path(self._required("RELEASE_FILE"))
+
+    @property
+    def project(self):
+        return self._required("COMPOSE_PROJECT_NAME")
+
+
+def load_verification_settings(common, private):
+    keys = (
+        "VERIFY_ROUTE", "APP_HOST", "HOST_INGRESS", "HOST_INGRESS_HOST",
+        "HTTP_PORT", "HTTPS_PORT", "HTTPS_CA", "RELEASE_FILE", "COMPOSE_PROJECT_NAME",
+    )
+    return VerificationSettings(common, private, load_inputs(common, private, keys))

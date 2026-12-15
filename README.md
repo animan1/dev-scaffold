@@ -2,7 +2,7 @@
 
 General-purpose Django + React + Docker + VS Code scaffold. Fork to start new projects.
 
-The committed `.scaffold-profile` switch selects a project's active profile
+The committed `deploy/.env.common` switch selects a project's active profile
 without copying or deleting files. Keeping inactive profile implementations
 tracked allows derived projects to merge later scaffold improvements normally.
 Projects that render HTML in Django can select the optional
