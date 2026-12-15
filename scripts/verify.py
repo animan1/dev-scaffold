@@ -4,11 +4,11 @@ import argparse
 import re
 import subprocess
 from pathlib import Path
-from types import SimpleNamespace
 
 from http_client import HttpClient
 from lifecycle_config import load_verification_settings
-from record_runtime_check import record
+from profile_metadata import PROFILES
+from record_runtime_check import record_running
 from release_bundle import Rejected
 
 
@@ -41,32 +41,6 @@ def verify_ingress(client, settings):
             raise ValueError("Ingress response did not contain the expected redirect or secure cookie")
 
 
-PROFILES = {
-    "react-vite": (r'dev-scaffold|id="root"', "backend", "nginx"),
-    "server-rendered-django": (r"<main", "app", "web"),
-}
-
-
-def running_containers(project, services):
-    return "\n".join(
-        subprocess.check_output(
-            ["docker", "ps", "-q", "--filter", f"label=com.docker.compose.project={project}",
-             "--filter", f"label=com.docker.compose.service={service}"],
-            text=True,
-        )
-        for service in services
-    )
-
-
-def record_runtime_result(settings, profile, app, web):
-    project = settings.project
-    record(SimpleNamespace(
-        manifest=settings.manifest, profile=profile, project=project, backend=app, web=web,
-        check="runtime-check", host_ingress=str(int(settings.host_ingress)),
-        containers=running_containers(project, (app, web)), require_backup=False,
-    ))
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("common", type=Path)
@@ -75,12 +49,11 @@ def main():
     try:
         settings = load_verification_settings(options.common, options.private)
         client = HttpClient.from_settings(settings)
-        profile = settings.profile
-        homepage, app, web = PROFILES[profile]
-        verify(client, homepage)
+        profile = PROFILES[settings.profile]
+        verify(client, profile.homepage_pattern)
         if settings.route == "origin":
             verify_ingress(client, settings)
-            record_runtime_result(settings, profile, app, web)
+            record_running(settings, profile, "runtime-check")
         return 0
     except (ValueError, KeyError, Rejected, OSError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Verification failed: {error}\n")
