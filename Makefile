@@ -15,7 +15,6 @@ RELEASE_WEB_TAG ?= $(RELEASE_IMAGE_PREFIX)-web:$(RELEASE_REVISION)
 RELEASE_BACKUP_TAG ?= $(RELEASE_IMAGE_PREFIX)-backup:$(RELEASE_REVISION)
 RELEASE_FILE ?= deploy/releases/$(RELEASE_REVISION).env
 RELEASE_PLATFORM ?=
-PROD_HTTPS_PORT ?= 18443
 export PROD_HTTPS_PORT
 UV_IMAGE ?= ghcr.io/astral-sh/uv:0.8.17-python3.12-bookworm-slim@sha256:c6fad5e08092142ea53fc03cbebb6304c5d06a25dd53ab450114f6c5f03376a7
 SCAFFOLD_BACKUP_PROFILE ?= immutable-backup
@@ -37,6 +36,7 @@ COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) \
 COMPOSE_PROD = $(COMPOSE_PROD_BASE) --env-file $(RELEASE_FILE)
 COMPOSE_MONITOR = MONITOR_SECRETS_DIR="$(abspath deploy/secrets)" $(COMPOSE_PROD) \
 	-f $(if $(MONITORING_COMPOSE_FILE),$(MONITORING_COMPOSE_FILE),deploy/docker-compose.external-monitoring.yml) --profile monitoring
+EPHEMERAL_INGRESS_OVERLAY = $(if $(filter 1,$(HOST_INGRESS)),$(EPHEMERAL_HOST_OVERLAY),$(EPHEMERAL_STANDALONE_OVERLAY))
 COMPOSE_EPHEMERAL_BASE = COMPOSE_PROJECT_NAME=$(EPHEMERAL_COMPOSE_PROJECT) \
 	PROD_ENV_FILE=$(abspath $(EPHEMERAL_ENV_FILE)) HOST_INGRESS_PORT=$(EPHEMERAL_HTTP_PORT) \
 	PROD_HTTPS_PORT=$(EPHEMERAL_HTTPS_PORT) INGRESS_CERTS_PATH="$(EPHEMERAL_CERTS_PATH)" \
@@ -51,11 +51,9 @@ RELEASE_CONFIG_IMAGES = RELEASE_BACKEND_IMAGE=$(RELEASE_BACKEND_TAG) RELEASE_WEB
 	RELEASE_IMAGE_PREFIX=$(RELEASE_IMAGE_PREFIX) RELEASE_REVISION=$(RELEASE_REVISION) \
 	$(if $(RELEASE_BACKUP_IMAGE),RELEASE_BACKUP_IMAGE="$(RELEASE_BACKUP_IMAGE)")
 COMPOSE_PROD_WITHOUT_MANIFEST = $(RELEASE_CONFIG_IMAGES) $(COMPOSE_PROD_BASE)
-HOST_INGRESS ?= 1
 LOCAL_TLS ?= 0
 # Capture tenant/operator input before the smoke-test placeholder default.
 PREPARE_PUBLIC_HOST := $(HOST_INGRESS_HOST)
-HOST_INGRESS_HOST ?= 127.0.0.1
 DEV_URL_ROOT ?= http://127.0.0.1:$(HTTP_PORT_DEV)
 CURL_FLAGS ?= -H 'Host: $(APP_HOST_DEV)'
 ifdef RELEASE_HTTP_PORT
@@ -76,8 +74,6 @@ profiles:
 		--backups $(CI_BACKUP_PROFILES)
 
 EPHEMERAL_ENV_FILE ?= $(CURDIR)/.tmp/ephemeral.env
-EPHEMERAL_HTTP_PORT ?= 18082
-EPHEMERAL_HTTPS_PORT ?= 18445
 UV_RUN = uv run --project $(CONTAINER_PYTHON_PROJECT_DIR)
 PRECOMMIT_CONFIG := .pre-commit-config.yaml
 GIT_COMMON_DIR ?= $(shell git rev-parse --path-format=absolute --git-common-dir)
@@ -337,7 +333,7 @@ CURL_CMD = curl $(CURL_FLAGS) -fsS
 ENV ?= dev
 down-dev logs-dev ps-dev wait-dev: COMPOSE = $(COMPOSE_DEV)
 down-prod: COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
-logs-prod ps-prod wait-prod verify-prod: COMPOSE = $(COMPOSE_PROD)
+logs-prod ps-prod wait-prod: COMPOSE = $(COMPOSE_PROD)
 wait-prod verify-prod: URL_ROOT = $(PROD_HTTPS_URL)
 wait-prod verify-prod: CURL_CMD = curl $(PROD_HTTPS_CURL_FLAGS) -fsS
 down-ephemeral: COMPOSE = $(RELEASE_CONFIG_IMAGES) $(COMPOSE_EPHEMERAL_BASE)
@@ -368,18 +364,31 @@ wait:
 wait-dev: wait ## Wait for development health
 wait-prod: wait ## Wait for production health
 
-.PHONY: .verify-http verify-dev verify-prod
+.PHONY: verify-dev verify-prod
 verify-dev: ## Check development health, static delivery, and homepage
-	@python3 "$(SCAFFOLD_ROOT)scripts/verify.py" "$(COMMON_ENV_FILE)" "$(DEV_ENV_FILE)" \
-		'$(subst \|,|,$(SMOKE_HOME_PATTERN))' \
-		$(if $(filter command line,$(origin APP_HOST)),--app-host "$(APP_HOST)") \
-		$(if $(filter command line,$(origin DEV_HTTP_PORT)),--port "$(DEV_HTTP_PORT)") \
-		--compose env $(COMPOSE_DEV)
-verify-prod: .verify-http ## Check production health, static delivery, and homepage over HTTPS
-.verify-http: wait
-	$(CURL_CMD) "$(URL_ROOT)/api/healthz" >/dev/null
-	$(CURL_CMD) "$(URL_ROOT)/static/smoketest.txt" >/dev/null
-	$(CURL_CMD) "$(URL_ROOT)/" | grep -qi '$(SMOKE_HOME_PATTERN)'
+verify-dev verify-prod verify-ephemeral: verify-%:
+	@python3 "$(SCAFFOLD_ROOT)scripts/verify.py" "$(COMMON_ENV_FILE)" "$(VERIFY_ENV_FILE_$*)" \
+		'$(subst \|,|,$(SMOKE_HOME_PATTERN))' --route "$(VERIFY_ROUTE_$*)" \
+		$(foreach key,$(VERIFY_OVERRIDE_KEYS),$(if $(filter command line,$(origin $(key))),--setting "$(key)=$($(key))")) \
+		$(if $(filter origin,$(VERIFY_ROUTE_$*)),--overlays "$(EPHEMERAL_HOST_OVERLAY)" "$(EPHEMERAL_STANDALONE_OVERLAY)") \
+		$(if $(filter ephemeral,$*),--evidence "$(RELEASE_FILE)" "$(SCAFFOLD_PROFILE)" "$(EPHEMERAL_COMPOSE_PROJECT)" "$(PROD_WEB_SERVICE)") \
+		--application "$(APPLICATION_SERVICE)" \
+		--compose env $(COMPOSE_$(VERIFY_CONTEXT_$*))
+verify-prod: ## Check production health, static delivery, and homepage over HTTPS
+verify-ephemeral: EPHEMERAL_INGRESS_OVERLAY =
+verify-ephemeral: ## Verify the running ephemeral release in its selected ingress mode
+
+VERIFY_OVERRIDE_KEYS = APP_HOST DEV_HTTP_PORT HOST_INGRESS HOST_INGRESS_HOST PROD_HTTPS_PORT \
+	PROD_HTTPS_CA EPHEMERAL_HTTP_PORT EPHEMERAL_HTTPS_PORT
+VERIFY_ENV_FILE_dev = $(DEV_ENV_FILE)
+VERIFY_ENV_FILE_prod = $(PROD_ENV_FILE)
+VERIFY_ENV_FILE_ephemeral = $(EPHEMERAL_ENV_FILE)
+VERIFY_ROUTE_dev = local-http
+VERIFY_ROUTE_prod = public-https
+VERIFY_ROUTE_ephemeral = origin
+VERIFY_CONTEXT_dev = DEV
+VERIFY_CONTEXT_prod = PROD
+VERIFY_CONTEXT_ephemeral = EPHEMERAL
 
 restart-dev: ENV := dev
 restart-prod: ENV := prod
@@ -459,55 +468,16 @@ RECORD_EPHEMERAL_CHECK = containers="$$( $(COMPOSE_EPHEMERAL) ps -q $(APPLICATIO
 		"$(EPHEMERAL_COMPOSE_PROJECT)" "$(HOST_INGRESS)" "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)" "$(1)" "$$containers"
 
 .PHONY: verify-ephemeral
-verify-ephemeral integration-test-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
-verify-ephemeral integration-test-ephemeral: URL_ROOT = $(EPHEMERAL_URL_ROOT)
-verify-ephemeral integration-test-ephemeral: CURL_CMD = $(EPHEMERAL_CURL_CMD)
-verify-ephemeral: .verify-http ## Verify the running ephemeral release in its selected ingress mode
-
+integration-test-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
+integration-test-ephemeral: URL_ROOT = $(EPHEMERAL_URL_ROOT)
+integration-test-ephemeral: CURL_CMD = $(EPHEMERAL_CURL_CMD)
 ifeq ($(HOST_INGRESS),1)
 EPHEMERAL_URL_ROOT = http://127.0.0.1:$(EPHEMERAL_HTTP_PORT)
 EPHEMERAL_CURL_CMD = curl -fsS -H 'Host: $(HOST_INGRESS_HOST)' -H 'X-Forwarded-Proto: https'
-verify-ephemeral:
-	@set -o pipefail; $(COMPOSE_EPHEMERAL) config --format json | \
-		python3 "$(SCAFFOLD_ROOT)scripts/validate_ingress.py" "$(APPLICATION_SERVICE)" "$(HOST_INGRESS_HOST)"
-	@location="$$(curl -fsS -D - -o /dev/null \
-		-H 'Host: $(HOST_INGRESS_HOST)' -H 'X-Forwarded-Proto: https' \
-		'$(URL_ROOT)/admin' \
-		| awk 'tolower($$1) == "location:" {sub(/\r$$/, "", $$2); print $$2}')"; \
-	test "$$location" = '/admin/' || { \
-		echo "Django admin slash redirect was not routed (got $$location)"; \
-		exit 1; \
-	}
-	@location="$$(curl -fsS -D - -o /dev/null \
-		-H 'Host: $(HOST_INGRESS_HOST)' -H 'X-Forwarded-Proto: https' \
-		'$(URL_ROOT)/admin/' \
-		| awk 'tolower($$1) == "location:" {sub(/\r$$/, "", $$2); print $$2}')"; \
-	case "$$location" in \
-		/admin/login/*) ;; \
-		*) echo "Django admin login was not routed (got $$location)"; exit 1 ;; \
-	esac
-	@code="$$(curl -sS -o /dev/null -w '%{http_code}' \
-		-H 'Host: $(HOST_INGRESS_HOST)' \
-		'$(URL_ROOT)/api/healthz')"; \
-	test "$$code" = "301" || { \
-		echo "Origin must require the trusted ingress scheme header (got $$code)"; \
-		exit 1; \
-	}
 else
 EPHEMERAL_URL_ROOT = $(EPHEMERAL_HTTPS_URL)
 EPHEMERAL_CURL_CMD = $(EPHEMERAL_CURL)
-verify-ephemeral:
-	@curl -fsSI -H 'Host: $(HOST_INGRESS_HOST)' \
-		'http://127.0.0.1:$(EPHEMERAL_HTTP_PORT)/' \
-		| grep -Eiq '^location: https://$(HOST_INGRESS_HOST):$(EPHEMERAL_HTTPS_PORT)/'
-	$(CURL_CMD) -D - -o /dev/null \
-		'$(URL_ROOT)/admin/' \
-		| grep -Eiq '^location: /admin/login/\?next=/admin/'
-	$(CURL_CMD) -D - -o /dev/null \
-		'$(URL_ROOT)/admin/login/' \
-		| grep -Eiq '^set-cookie: csrftoken=.*; secure(;|[[:space:]]*$$)'
 endif
-	@$(call RECORD_EPHEMERAL_CHECK,runtime-check)
 
 .PHONY: verify-monitoring-config
 verify-monitoring-config: prepare-ephemeral ## Validate the optional monitoring Compose profile
