@@ -365,7 +365,7 @@ wait-prod: wait ## Wait for production health
 .PHONY: verify-dev verify-prod
 verify-dev: ## Check development health, static delivery, and homepage
 verify-dev verify-prod verify-ephemeral: verify-%:
-	@SCAFFOLD_PROFILE="$(SCAFFOLD_PROFILE)" python3 "$(SCAFFOLD_ROOT)scripts/verify.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)"
+	@python3 "$(SCAFFOLD_ROOT)scripts/verify.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)"
 
 verify-prod: ## Check production health, static delivery, and homepage over HTTPS
 verify-ephemeral: ## Verify the running ephemeral release in its selected ingress mode

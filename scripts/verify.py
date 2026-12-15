@@ -1,22 +1,21 @@
 """Verify an application using explicit connection settings."""
 
 import argparse
-import os
 import re
 import subprocess
 import time
 from pathlib import Path
 from types import SimpleNamespace
 
-from lifecycle_config import load_inputs, require_input, require_port
+from lifecycle_config import load_inputs, read_inputs, require_input, require_port
 from record_runtime_check import record
-from release_bundle import Rejected
+from release_bundle import Rejected, manifest_values
 
 
 INPUT_KEYS = (
     "APP_HOST", "DEV_HTTP_PORT", "HOST_INGRESS", "HOST_INGRESS_HOST",
     "PROD_HTTPS_PORT", "PROD_HTTPS_CA", "EPHEMERAL_HTTP_PORT", "EPHEMERAL_HTTPS_PORT",
-    "VERIFY_ROUTE", "SCAFFOLD_PROFILE", "RELEASE_FILE", "COMPOSE_PROJECT_NAME",
+    "VERIFY_ROUTE", "RELEASE_FILE", "COMPOSE_PROJECT_NAME",
 )
 
 
@@ -135,24 +134,26 @@ def main():
     options = parser.parse_args()
     try:
         values = load_inputs(options.common, options.private, INPUT_KEYS, {})
-        profile = os.getenv("SCAFFOLD_PROFILE") or require_input(
-            values, "SCAFFOLD_PROFILE", options.common, options.private
-        )
-        homepage, app, web = PROFILES[profile]
         route = require_input(values, "VERIFY_ROUTE", options.common, options.private)
         if route not in ("local-http", "public-https", "origin"):
             raise ValueError("Invalid VERIFY_ROUTE")
         url, curl, ingress = endpoint(options, values, route)
         if ingress:
             project = require_input(values, "COMPOSE_PROJECT_NAME", options.common, options.private)
-            manifest = require_input(values, "RELEASE_FILE", options.common, options.private)
+            manifest = Path(require_input(values, "RELEASE_FILE", options.common, options.private))
+            profile = require_input(manifest_values(manifest), "SCAFFOLD_PROFILE", manifest)
+        else:
+            profile = require_input(
+                read_inputs(options.common, ("SCAFFOLD_PROFILE",)), "SCAFFOLD_PROFILE", options.common
+            )
+        homepage, app, web = PROFILES[profile]
         status = verify(url, curl, homepage)
         if status != 0:
             return status
         if ingress:
             verify_ingress(url, curl, ingress)
             record(SimpleNamespace(
-                manifest=Path(manifest), profile=profile, project=project, backend=app, web=web,
+                manifest=manifest, profile=profile, project=project, backend=app, web=web,
                 check="runtime-check", host_ingress=ingress[0],
                 containers=running_containers(project, (app, web)), require_backup=False,
             ))

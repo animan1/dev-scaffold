@@ -273,6 +273,8 @@ def test_smoke_requires_static_delivery_in_both_profiles(
 ) -> None:
     curl = tmp_path / "curl"
     log = tmp_path / "requests"
+    common = tmp_path / "common.env"
+    common.write_text(f"SCAFFOLD_PROFILE={profile}\nAPP_HOST=127.0.0.1\n")
     dev = tmp_path / "dev.env"
     dev.write_text("VERIFY_ROUTE=local-http\nDEV_HTTP_PORT=18123\n")
     prod = tmp_path / "prod.env"
@@ -301,7 +303,7 @@ def test_smoke_requires_static_delivery_in_both_profiles(
         [
             "make",
             "--no-print-directory",
-            f"SCAFFOLD_PROFILE={profile}",
+            f"COMMON_ENV_FILE={common}",
             f"DEV_ENV_FILE={dev}",
             f"PROD_ENV_FILE={prod}",
             target,
@@ -322,7 +324,7 @@ def test_smoke_requires_static_delivery_in_both_profiles(
 
 def test_verify_dev_requires_a_configured_port(tmp_path: Path) -> None:
     common = tmp_path / "common.env"
-    common.write_text("APP_HOST=127.0.0.1\n")
+    common.write_text("SCAFFOLD_PROFILE=react-vite\nAPP_HOST=127.0.0.1\n")
     private = tmp_path / "dev.env"
     private.write_text("VERIFY_ROUTE=local-http\n")
     result = subprocess.run(
@@ -345,9 +347,11 @@ def test_verify_ephemeral_uses_private_ingress_settings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     private = tmp_path / "ephemeral.env"
+    manifest = tmp_path / "release.env"
+    manifest.write_text("SCAFFOLD_PROFILE=server-rendered-django\n")
     private.write_text(
         "VERIFY_ROUTE=origin\nHOST_INGRESS=0\nEPHEMERAL_HTTPS_PORT=29445\n"
-        "COMPOSE_PROJECT_NAME=test-ephemeral\nRELEASE_FILE=release.env\n"
+        f"COMPOSE_PROJECT_NAME=test-ephemeral\nRELEASE_FILE={manifest}\n"
     )
     prod = tmp_path / "prod.env"
     prod.write_text("HOST_INGRESS=1\nEPHEMERAL_HTTPS_PORT=19445\n")
@@ -356,7 +360,7 @@ def test_verify_ephemeral_uses_private_ingress_settings(
         "#!/bin/sh\n"
         "for url; do :; done\n"
         'printf "%s\\n" "$url" >> "$REQUEST_LOG"\n'
-        'case "$url" in */static/smoketest.txt) exit 22 ;; esac\n'
+        "printf '<div id=\"root\"></div>\\n'\n"
     )
     curl.chmod(0o755)
     log = tmp_path / "requests"
@@ -375,6 +379,7 @@ def test_verify_ephemeral_uses_private_ingress_settings(
         check=False,
     )
     assert result.returncode != 0
+    assert "Homepage does not match the application profile" in result.stderr
     assert log.read_text().splitlines()[0] == "https://127.0.0.1:29445/api/healthz"
 
 
