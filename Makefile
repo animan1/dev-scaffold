@@ -324,13 +324,13 @@ deps-lock: ## Refresh the selected package locks and image digest pins
 
 COMPOSE ?= $(COMPOSE_DEV)
 ENV ?= dev
-down-dev logs-dev ps-dev: COMPOSE = $(COMPOSE_DEV)
+%-dev: COMPOSE = $(COMPOSE_DEV)
 down-prod: COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
-logs-prod ps-prod: COMPOSE = $(COMPOSE_PROD)
+%-prod: COMPOSE = $(COMPOSE_PROD)
 down-ephemeral: COMPOSE = $(RELEASE_CONFIG_IMAGES) $(COMPOSE_EPHEMERAL_BASE)
 logs-ephemeral ps-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
 
-.PHONY: down logs ps wait restart restart-dev restart-prod ps-prod ps-ephemeral wait-dev wait-prod
+.PHONY: down logs ps restart restart-dev restart-prod ps-prod ps-ephemeral wait-dev wait-prod
 down down-dev down-prod down-ephemeral:
 	$(COMPOSE) down --remove-orphans
 
@@ -340,7 +340,6 @@ logs logs-dev logs-prod logs-ephemeral:
 ps ps-dev ps-prod ps-ephemeral:
 	$(COMPOSE) ps
 
-wait: wait-dev
 wait-dev: ## Wait for development health
 wait-prod: ## Wait for production health
 .PHONY: wait-ephemeral
