@@ -1,7 +1,3 @@
-DEV_COMPOSE_FILE := deploy/docker-compose.dev.yml
-ifneq ($(or $(findstring postgres://,$(DEV_DATABASE_URL)),$(findstring postgresql://,$(DEV_DATABASE_URL))),)
-DEV_COMPOSE_FILES += -f deploy/docker-compose.dev-postgres.yml
-endif
 COMPOSE_PROJECT_DIR := deploy
 APPLICATION_SERVICE := backend
 CONTAINER_PYTHON_PROJECT_DIR := /app
@@ -13,15 +9,7 @@ DEPENDENCY_IMAGE_FILES := backend/Dockerfile deploy/nginx/Dockerfile \
 	deploy/docker-compose.dev.yml deploy/docker-compose.prod.yml
 MONITORING ?= 0
 MONITORING_COMPOSE_FILE := deploy/docker-compose.external-monitoring.yml
-RELEASE_COMPOSE_FILES := -f deploy/docker-compose.prod.yml -f deploy/docker-compose.release.yml
-PROD_COMPOSE_FILES := $(RELEASE_COMPOSE_FILES)
-EPHEMERAL_RUNTIME_FILES = deploy/docker-compose.host-ingress.yml deploy/docker-compose.ephemeral.yml
-PROD_COMPOSE_PROFILES :=
-ifeq ($(HOST_INGRESS),1)
-PROD_COMPOSE_FILES += -f deploy/docker-compose.host-ingress.yml
-endif
 ifeq ($(MONITORING),1)
-PROD_COMPOSE_FILES += -f $(MONITORING_COMPOSE_FILE)
 PROD_COMPOSE_PROFILES += --profile monitoring
 endif
 PROD_WEB_SERVICE := nginx

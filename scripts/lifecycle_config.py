@@ -6,6 +6,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+
 def read_inputs(path, keys=None):
     values = {}
     for line in path.read_text().splitlines():

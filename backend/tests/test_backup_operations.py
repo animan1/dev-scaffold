@@ -488,7 +488,8 @@ def test_react_can_use_postgres_without_backups(tmp_path: Path) -> None:
         ".dev-compose-config",
     )
     enabled = _make(*common).stdout
-    disabled = _make(*common, "DATABASE_URL=").stdout
+    env_file.write_text("DATABASE_URL=sqlite:///db.sqlite3\n")
+    disabled = _make(*common).stdout
     assert "-f deploy/docker-compose.dev-postgres.yml" in enabled
     assert "immutable-backup/development.compose.yml" not in enabled
     assert "-f deploy/docker-compose.dev-postgres.yml" not in disabled

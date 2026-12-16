@@ -67,6 +67,44 @@ def test_react_release_path_remains_selected_by_the_react_profile() -> None:
     assert "collectstatic --noinput --clear" in initialize
 
 
+@pytest.mark.parametrize(
+    ("profile", "dev_file", "prod_file"),
+    [
+        (
+            "react-vite",
+            "deploy/docker-compose.dev.yml",
+            "deploy/docker-compose.prod.yml",
+        ),
+        (
+            "server-rendered-django",
+            "profiles/server-rendered-django/compose.yml",
+            "profiles/server-rendered-django/release.compose.yml",
+        ),
+    ],
+)
+def test_compose_resolution_keeps_profile_files_and_backup_overlay_order(
+    profile: str, dev_file: str, prod_file: str
+) -> None:
+    commands = _make(
+        profile,
+        "--dry-run",
+        "ps-dev",
+        "ps-prod",
+        "HOST_INGRESS=0",
+        "DEV_COMPOSE_PROFILES=--profile backup",
+        "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
+    ).splitlines()
+    dev, prod = (re.findall(r"(?:^| )-f (\S+)", command) for command in commands)
+    backup = [
+        "profiles/immutable-backup/compose.yml",
+        "profiles/immutable-backup/publication.compose.yml",
+    ]
+    assert dev[0] == dev_file
+    assert dev[-3:] == [*backup, "profiles/immutable-backup/development.compose.yml"]
+    assert prod[0] == prod_file
+    assert prod[-3:] == [*backup, "profiles/immutable-backup/monitor.compose.yml"]
+
+
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 def test_environment_namespaces_do_not_inherit_global_compose_project(
     profile: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

@@ -743,11 +743,13 @@ def test_build_checks_revision_and_uses_committed_context(
         "Makefile",
         "deploy/.env.common",
         "deploy/.env.ephemeral.example",
-        "scripts/lifecycle_config.py",
         ".gitignore",
         "backend/Dockerfile",
         "profiles/react-vite/profile.mk",
         "profiles/release-transport.mk",
+        "scripts/compose_files.py",
+        "scripts/lifecycle_config.py",
+        "scripts/profile_metadata.py",
     )
     for name in files:
         target = checkout / name

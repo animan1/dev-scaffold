@@ -6,8 +6,9 @@ import subprocess
 from pathlib import Path
 from urllib.parse import quote
 
+from compose_files import compose_files
 from lifecycle_config import load_ephemeral_inputs, require_input, require_port, write_inputs
-from profile_metadata import APPLICATIONS, BACKUPS, ephemeral_compose_files
+from profile_metadata import APPLICATIONS, BACKUPS
 from validate_prod_config import ConfigurationError, prepare_local_tls
 
 
@@ -22,7 +23,7 @@ def prepare(env_file, inputs, release_file, profile, backup_profile):
     user, password, database = (
         quote(inputs[key], safe="") for key in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
     )
-    files = ephemeral_compose_files(profile, backup_profile, ingress == "1")
+    files = compose_files(profile, backup_profile, host_ingress=ingress == "1", loopback=True)
     http_port = require_port(inputs["HTTP_PORT"], "HTTP_PORT")
     https_port = require_port(inputs["HTTPS_PORT"], "HTTPS_PORT")
     values = {
