@@ -169,7 +169,7 @@ def test_release_configuration_resolves_production_project_and_volumes(
     _make(
         profile,
         "prepare-ephemeral",
-        "SCAFFOLD_BACKUP_PROFILE=none",
+        f"EXTRA_ARGS=--profile {profile} --backup-profile none",
         f"HOST_INGRESS={host_ingress}",
         "EPHEMERAL_COMPOSE_PROJECT=tenant-ephemeral",
         f"EPHEMERAL_ENV_EXAMPLE={example}",
@@ -579,6 +579,7 @@ def test_failed_migration_never_starts_a_persistent_application(
             "--no-print-directory",
             "SCAFFOLD_PROFILE=server-rendered-django",
             "SCAFFOLD_BACKUP_PROFILE=none",
+            "EXTRA_ARGS=--profile server-rendered-django --backup-profile none",
             f"PROD_ENV_FILE={prod_file}",
             target,
             *arguments,

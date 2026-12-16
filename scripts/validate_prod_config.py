@@ -841,7 +841,7 @@ def prepare_fixture(options):
         "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "BACKUP_PASSWORD",
     )
     inputs = load_inputs(common, fixture, keys)
-    if options.host_ingress is not None:
+    if options.host_ingress:
         inputs["HOST_INGRESS"] = options.host_ingress
     for key in keys:
         require_input(inputs, key, common, fixture)
@@ -890,7 +890,7 @@ def main():
     parser.add_argument("-m", "--mode", choices=("check", "fix", "interactive"), default="check")
     parser.add_argument("--example-env-file", type=Path)
     parser.add_argument("--common-env-file", type=Path)
-    parser.add_argument("--host-ingress", choices=("0", "1"))
+    parser.add_argument("--host-ingress", choices=("", "0", "1"))
     parser.add_argument("--release-file")
     parser.add_argument("--project-name")
     parser.add_argument("--profile")
@@ -910,7 +910,7 @@ def main():
         except (ConfigurationError, ValueError, OSError, subprocess.CalledProcessError) as error:
             parser.exit(1, f"Fixture preparation failed: {error}\n")
         return
-    if options.profile or options.backup_profile or options.host_ingress is not None:
+    if options.profile or options.backup_profile or options.host_ingress:
         parser.error("Fixture overrides require --release-file")
     try:
         mode = options.mode

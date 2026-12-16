@@ -495,6 +495,7 @@ prepare-dev: PREPARE_EXAMPLE = $(SCAFFOLD_ROOT)deploy/.env.dev.example
 prepare-dev: EXTRA_ARGS = --dev
 prepare-dev prepare-prod: PREPARE_MODE = interactive
 prepare-dev prepare-prod: PREPARE_RELEASE_FILE =
+prepare-dev prepare-prod: PREPARE_HOST_INGRESS =
 prepare-prod: ## Prepare and validate private production inputs without starting services
 prepare-prod: CHECKED_ENV = PROD
 prepare-prod: PREPARE_EXAMPLE = $(SCAFFOLD_ROOT)deploy/.env.prod.example
@@ -504,15 +505,13 @@ prepare-ephemeral: CHECKED_ENV = EPHEMERAL
 prepare-ephemeral: PREPARE_EXAMPLE = $(EPHEMERAL_ENV_EXAMPLE)
 prepare-ephemeral: PREPARE_MODE = fix
 prepare-ephemeral: PREPARE_RELEASE_FILE = $(RELEASE_FILE)
-prepare-ephemeral: EXTRA_ARGS = --host-ingress "$(HOST_INGRESS)" \
-	$(if $(filter command line,$(origin SCAFFOLD_PROFILE)),--profile "$(SCAFFOLD_PROFILE)") \
-	$(if $(filter command line,$(origin SCAFFOLD_BACKUP_PROFILE)),--backup-profile "$(SCAFFOLD_BACKUP_PROFILE)")
+prepare-ephemeral: PREPARE_HOST_INGRESS = $(HOST_INGRESS)
 prepare-dev prepare-prod prepare-ephemeral: prepare-%:
 	@$(MAKE) check-project CHECKED_ENV="$(CHECKED_ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --env-file "$(ENV_FILE)" \
 		--mode "$(PREPARE_MODE)" --example-env-file "$(PREPARE_EXAMPLE)" \
 		--common-env-file "$(COMMON_ENV_FILE)" --project-name "$(CHECKED_PROJECT)" \
-		--release-file "$(PREPARE_RELEASE_FILE)" $(EXTRA_ARGS)
+		--release-file "$(PREPARE_RELEASE_FILE)" --host-ingress "$(PREPARE_HOST_INGRESS)" $(EXTRA_ARGS)
 
 .PHONY: .dev-compose-config .prod-compose-config
 .dev-compose-config: COMPOSE = $(COMPOSE_DEV)

@@ -159,8 +159,7 @@ def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(
     command = [
         "make",
         "prepare-ephemeral",
-        f"SCAFFOLD_PROFILE={profile}",
-        f"SCAFFOLD_BACKUP_PROFILE={backup_profile}",
+        f"EXTRA_ARGS=--profile {profile} --backup-profile {backup_profile}",
         "EPHEMERAL_COMPOSE_PROJECT=tenant-ephemeral",
         f"EPHEMERAL_ENV_FILE={private}",
         f"EPHEMERAL_ENV_EXAMPLE={example}",
