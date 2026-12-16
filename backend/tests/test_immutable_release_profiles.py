@@ -31,80 +31,24 @@ def _make(profile: str, *arguments: str) -> str:
 
 def test_react_release_path_remains_selected_by_the_react_profile() -> None:
     build = _make("react-vite", "--dry-run", "build")
-    verify = _make(
-        "react-vite",
-        "--dry-run",
-        "up-ephemeral",
-        "verify-ephemeral",
-        "HOST_INGRESS=0",
-    )
-    integration = _make(
-        "react-vite",
-        "--dry-run",
-        "integration-test-ephemeral",
-        "HOST_INGRESS=0",
-    )
-    logs = _make(
-        "react-vite",
-        "--dry-run",
-        "logs-ephemeral",
-        "HOST_INGRESS=0",
-    )
+    verify = _make("react-vite", "--dry-run", "up-ephemeral", "verify-ephemeral", "HOST_INGRESS=0")
+    integration = _make("react-vite", "--dry-run", "integration-test-ephemeral", "HOST_INGRESS=0")
+    logs = _make("react-vite", "--dry-run", "logs-ephemeral", "HOST_INGRESS=0")
     initialize = _make("react-vite", "--dry-run", "initialize-release", "COMPOSE=$(COMPOSE_PROD)")
 
     assert 'backend/Dockerfile" --target prod' in build
     assert 'docker build -f "$context/deploy/nginx/Dockerfile"' in build
     assert "profiles/server-rendered-django" not in build
-    assert "scripts/ephemeral_compose.py" in verify
+    assert "deploy/docker-compose.release.yml" in verify
     assert "--env-file deploy/releases/" in verify
     assert "scripts/validate_prod_config.py" in verify
     assert "scripts/integration_test.py" in integration
-    assert "scripts/ephemeral_compose.py" in integration
-    assert "scripts/ephemeral_compose.py" in logs
+    assert "docker-compose.ephemeral.yml" in integration
+    assert "docker-compose.ephemeral.yml" in logs
     assert "logs -f --tail=200" in logs
     assert "pull backend nginx" in initialize
     assert "run --rm --no-deps backend python -m app.manage migrate" in initialize
     assert "collectstatic --noinput --clear" in initialize
-
-
-@pytest.mark.parametrize(
-    ("profile", "dev_file", "prod_file"),
-    [
-        (
-            "react-vite",
-            "deploy/docker-compose.dev.yml",
-            "deploy/docker-compose.prod.yml",
-        ),
-        (
-            "server-rendered-django",
-            "profiles/server-rendered-django/compose.yml",
-            "profiles/server-rendered-django/release.compose.yml",
-        ),
-    ],
-)
-def test_compose_resolution_keeps_profile_files_and_backup_overlay_order(
-    tmp_path: Path, profile: str, dev_file: str, prod_file: str
-) -> None:
-    env_file = tmp_path / ".env.dev"
-    env_file.write_text("DEV_COMPOSE_PROFILES=--profile backup\n")
-    commands = _make(
-        profile,
-        "--dry-run",
-        "ps-dev",
-        "ps-prod",
-        "HOST_INGRESS=0",
-        f"DEV_ENV_FILE={env_file}",
-        "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
-    ).splitlines()
-    dev, prod = (re.findall(r"(?:^| )-f (\S+)", command) for command in commands)
-    backup = [
-        "profiles/immutable-backup/compose.yml",
-        "profiles/immutable-backup/publication.compose.yml",
-    ]
-    assert dev[0] == dev_file
-    assert dev[-3:] == [*backup, "profiles/immutable-backup/development.compose.yml"]
-    assert prod[0] == prod_file
-    assert prod[-3:] == [*backup, "profiles/immutable-backup/monitor.compose.yml"]
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
@@ -117,21 +61,11 @@ def test_environment_namespaces_do_not_inherit_global_compose_project(
         ("prod", ("up-prod", "down-prod", "prepare-prod")),
         ("ephemeral", ("up-ephemeral", "logs-ephemeral", "down-ephemeral")),
     ):
-        output = _make(
-            profile,
-            "PROJECT_NAME=tenant",
-            "--dry-run",
-            *targets,
-        )
-        projects = re.findall(r'(?:COMPOSE_PROJECT_NAME=|--project-name )"?([^\s"]+)', output)
+        output = _make(profile, "PROJECT_NAME=tenant", "--dry-run", *targets)
+        projects = re.findall(r"(?:^|\s)COMPOSE_PROJECT_NAME=([^\s]+)", output)
         assert projects
-        assert {project.strip('"') for project in projects} == {f"tenant-{suffix}"}
-    verification = _make(
-        profile,
-        "--dry-run",
-        "verify-ephemeral",
-        "HOST_INGRESS=0",
-    )
+        assert set(projects) == {f"tenant-{suffix}"}
+    verification = _make(profile, "--dry-run", "verify-ephemeral", "HOST_INGRESS=0")
     assert "scripts/verify.py" in verification
     assert "docker compose" not in verification
     assert "migrate" not in verification
@@ -142,7 +76,7 @@ def test_environment_namespaces_do_not_inherit_global_compose_project(
     assert '--environment "ephemeral" --remove env' in removed
     for cleanup in (stopped_prod, stopped, removed):
         assert "/nonexistent/current-release.env" not in cleanup
-        assert "COMPOSE_PROJECT_NAME=" in cleanup or "--project-name" in cleanup
+        assert "COMPOSE_PROJECT_NAME=" in cleanup
         assert "RELEASE_BACKEND_IMAGE=" in cleanup
         assert "RELEASE_BACKUP_IMAGE=" in cleanup
     assert "down -v" not in stopped
@@ -251,6 +185,7 @@ def test_release_configuration_resolves_production_project_and_volumes(
             "EPHEMERAL_COMPOSE_PROJECT=tenant-ephemeral",
             f"EPHEMERAL_ENV_FILE={ephemeral_private}",
             f"RELEASE_FILE={manifest}",
+            f"HOST_INGRESS={host_ingress}",
         )
     )
     assert ephemeral["name"] == "tenant-ephemeral"
@@ -293,7 +228,7 @@ def test_shared_lifecycle_commands_select_each_requested_environment(profile: st
             "PROJECT_NAME=tenant",
             *(f"{command}-{env}" for env in ("dev", "prod", "ephemeral")),
         )
-        assert re.findall(r'(?:COMPOSE_PROJECT_NAME=|--project-name )"?([^\s"]+)', output) == [
+        assert re.findall(r"COMPOSE_PROJECT_NAME=([^\s]+)", output) == [
             "tenant-dev",
             "tenant-prod",
             "tenant-ephemeral",
@@ -515,23 +450,10 @@ def test_integration_restarts_application_after_failed_file_probe(
 
 def test_server_rendered_release_path_builds_and_tests_its_exact_images() -> None:
     build = _make("server-rendered-django", "--dry-run", "build")
-    verify = _make(
-        "server-rendered-django",
-        "--dry-run",
-        "up-ephemeral",
-        "HOST_INGRESS=0",
-    )
-    smoke = _make(
-        "server-rendered-django",
-        "--dry-run",
-        "verify-ephemeral",
-        "HOST_INGRESS=0",
-    )
+    verify = _make("server-rendered-django", "--dry-run", "up-ephemeral", "HOST_INGRESS=0")
+    smoke = _make("server-rendered-django", "--dry-run", "verify-ephemeral", "HOST_INGRESS=0")
     integration = _make(
-        "server-rendered-django",
-        "--dry-run",
-        "integration-test-ephemeral",
-        "HOST_INGRESS=0",
+        "server-rendered-django", "--dry-run", "integration-test-ephemeral", "HOST_INGRESS=0"
     )
     logs = _make("server-rendered-django", "--dry-run", "logs-ephemeral")
 
@@ -540,7 +462,7 @@ def test_server_rendered_release_path_builds_and_tests_its_exact_images() -> Non
     assert "deploy/nginx/Dockerfile" not in build
     assert "--backend-user app" in build
     assert "--web-user nginx" in build
-    assert "scripts/ephemeral_compose.py" in verify
+    assert "profiles/server-rendered-django/release.compose.yml" in verify
     db_start = verify.index("up -d --no-build db")
     production_check = verify.index("python -m app.manage check --deploy")
     migration = verify.index("python -m app.manage migrate")
@@ -552,8 +474,8 @@ def test_server_rendered_release_path_builds_and_tests_its_exact_images() -> Non
     assert "exec -T app python -m app.manage migrate" not in verify
     assert "scripts/verify.py" in smoke
     assert "scripts/integration_test.py" in integration
-    assert "scripts/ephemeral_compose.py" in integration
-    assert "scripts/ephemeral_compose.py" in logs
+    assert "profiles/server-rendered-django/standalone.compose.yml" in integration
+    assert "profiles/server-rendered-django/release.compose.yml" in logs
     assert "logs -f --tail=200" in logs
 
 
@@ -585,20 +507,12 @@ def test_server_rendered_release_preserves_manifest_deploy_and_rollback_contract
     (
         (
             "up-ephemeral",
-            (
-                "EPHEMERAL_ENV_FILE={ci_env_file}",
-                "RELEASE_FILE={release_file}",
-                "HOST_INGRESS=0",
-            ),
+            ("EPHEMERAL_ENV_FILE={ci_env_file}", "RELEASE_FILE={release_file}", "HOST_INGRESS=0"),
             False,
         ),
         (
             "up-ephemeral",
-            (
-                "EPHEMERAL_ENV_FILE={ci_env_file}",
-                "RELEASE_FILE={release_file}",
-                "HOST_INGRESS=0",
-            ),
+            ("EPHEMERAL_ENV_FILE={ci_env_file}", "RELEASE_FILE={release_file}", "HOST_INGRESS=0"),
             True,
         ),
         ("deploy-release", ("RELEASE_FILE={release_file}", "COMPOSE=$(COMPOSE_PROD)"), False),
@@ -622,9 +536,7 @@ def test_failed_migration_never_starts_a_persistent_application(
     image = "sha256:" + "a" * 64
     fake_docker.write_text(
         "#!/bin/sh\n"
-        'project="${COMPOSE_PROJECT_NAME:-build}"; previous=""\n'
-        'for arg; do [ "$previous" != --project-name ] || project="$arg"; previous="$arg"; done\n'
-        'printf "%s %s\\n" "$project" "$*" >> "$DOCKER_LOG"\n'
+        'printf "%s %s\\n" "${COMPOSE_PROJECT_NAME:-build}" "$*" >> "$DOCKER_LOG"\n'
         'case "$*" in\n'
         + config_check
         + '  *" config --format json") printf "%s\\n" "$COMPOSE_JSON" ;;\n'

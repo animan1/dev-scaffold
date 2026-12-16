@@ -20,27 +20,25 @@ CI_BACKUP_PROFILES ?= immutable-backup
 DEV_ENV_FILE ?= deploy/.env.dev
 EPHEMERAL_ENV_EXAMPLE := $(SCAFFOLD_ROOT)deploy/.env.ephemeral.example
 -include $(DEV_ENV_FILE)
-# Save the dev settings used for port interpolation before loading production settings.
+# Save the dev URL before loading production settings.
+DEV_DATABASE_URL := $(DATABASE_URL)
 APP_HOST_DEV := $(APP_HOST)
 HTTP_PORT_DEV := $(or $(DEV_HTTP_PORT),$(HTTP_PORT))
+DEV_COMPOSE_FILES = -f $(DEV_COMPOSE_FILE)
 PROD_ENV_FILE ?= deploy/.env.prod
 -include $(PROD_ENV_FILE)
-COMPOSE_FILE_RESOLVER = python3 "$(SCAFFOLD_ROOT)scripts/compose_files.py" \
-	--profile "$(SCAFFOLD_PROFILE)" --backup-profile "$(SCAFFOLD_BACKUP_PROFILE)"
-DEV_COMPOSE_FILES = $(or $(shell $(COMPOSE_FILE_RESOLVER) --development --env-file "$(DEV_ENV_FILE)"),$(error Unable to resolve development Compose files))
-RELEASE_COMPOSE_RESOLVER = $(COMPOSE_FILE_RESOLVER) $(if $(filter 1,$(HOST_INGRESS)),--host-ingress)
-PROD_COMPOSE_FILES = $(or $(shell $(RELEASE_COMPOSE_RESOLVER) $(if $(PROD_COMPOSE_PROFILES),--monitoring "$(MONITORING_COMPOSE_FILE)")),$(error Unable to resolve production Compose files))
 PROD_HTTPS_PORT ?= $(HTTPS_PORT)
 DEPLOYMENT_STATE_DIR ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/dev-scaffold
 COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) PROD_HTTPS_PORT="$(PROD_HTTPS_PORT)" \
 	$(if $(HOST_INGRESS_PORT),HOST_INGRESS_PORT="$(HOST_INGRESS_PORT)") \
 	PROD_ENV_FILE=$(abspath $(PROD_ENV_FILE)) docker compose --project-directory $(COMPOSE_PROJECT_DIR) \
-	$(addprefix -f ,$(PROD_COMPOSE_FILES)) $(PROD_COMPOSE_PROFILES) --env-file $(PROD_ENV_FILE)
+	$(PROD_COMPOSE_FILES) $(PROD_COMPOSE_PROFILES) --env-file $(PROD_ENV_FILE)
 COMPOSE_PROD = $(COMPOSE_PROD_BASE) --env-file $(RELEASE_FILE)
 COMPOSE_MONITOR = MONITOR_SECRETS_DIR="$(abspath deploy/secrets)" $(COMPOSE_PROD) \
 	-f $(if $(MONITORING_COMPOSE_FILE),$(MONITORING_COMPOSE_FILE),deploy/docker-compose.external-monitoring.yml) --profile monitoring
-COMPOSE_EPHEMERAL_BASE = python3 "$(SCAFFOLD_ROOT)scripts/ephemeral_compose.py" "$(EPHEMERAL_ENV_FILE)" \
-	--project-name "$(EPHEMERAL_COMPOSE_PROJECT)" --project-directory $(COMPOSE_PROJECT_DIR)
+COMPOSE_EPHEMERAL_BASE = COMPOSE_PROJECT_NAME=$(EPHEMERAL_COMPOSE_PROJECT) \
+	docker compose --project-directory $(COMPOSE_PROJECT_DIR) $(EPHEMERAL_COMPOSE_FILES) \
+	--env-file "$(EPHEMERAL_ENV_FILE)"
 COMPOSE_EPHEMERAL = $(COMPOSE_EPHEMERAL_BASE) --env-file $(RELEASE_FILE)
 RELEASE_PULL ?= $(COMPOSE) pull $(APPLICATION_SERVICE) $(PROD_WEB_SERVICE)$(if $(BACKUP_BUILD_COMMAND), backup)
 RUN_RELEASE = $(COMPOSE) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) $(APPLICATION_SERVICE)
@@ -72,7 +70,7 @@ HOST_GID ?= $(shell id -g)
 COMPOSE_DEV = COMPOSE_PROJECT_NAME=$(DEV_COMPOSE_PROJECT) APP_HOST=$(APP_HOST_DEV) DEV_HTTP_PORT=$(HTTP_PORT_DEV) \
 	GIT_COMMON_DIR="$(GIT_COMMON_DIR)" HOST_UID=$(HOST_UID) HOST_GID=$(HOST_GID) \
 	docker compose --project-directory $(COMPOSE_PROJECT_DIR) \
-	$(addprefix -f ,$(DEV_COMPOSE_FILES))$(if $(DEV_COMPOSE_PROFILES), $(DEV_COMPOSE_PROFILES))$(if $(wildcard $(DEV_ENV_FILE)), --env-file "$(DEV_ENV_FILE)")
+	$(DEV_COMPOSE_FILES)$(if $(DEV_COMPOSE_PROFILES), $(DEV_COMPOSE_PROFILES))$(if $(wildcard $(DEV_ENV_FILE)), --env-file "$(DEV_ENV_FILE)")
 DEV_RUN_BACKEND_MAKE = $(COMPOSE_DEV) run --rm --workdir /workspace/backend --env REPO_DIR=/workspace $(1) \
 	$(APPLICATION_SERVICE) make --no-print-directory -f /workspace/Makefile SCAFFOLD_PROFILE=$(SCAFFOLD_PROFILE)
 DJANGO_DEV_MANAGE = $(COMPOSE_DEV) run --rm$(if $(1), $(1)) --workdir $(CONTAINER_PYTHON_PROJECT_DIR) \
@@ -87,8 +85,7 @@ setup-backend:
 	$(COMPOSE_DEV) build $(APPLICATION_SERVICE)
 
 .PHONY: build
-RELEASE_RUNTIME_FILES = $(sort $(PROD_COMPOSE_FILES) \
-	$(or $(shell $(COMPOSE_FILE_RESOLVER) --loopback),$(error Unable to resolve standalone Compose files)))
+RELEASE_RUNTIME_FILES = $(sort $(filter-out -f,$(PROD_COMPOSE_FILES) $(EPHEMERAL_COMPOSE_FILES)) $(STANDALONE_COMPOSE_FILE))
 build: ## Build and record production images and prepare pinned runtime dependencies
 	@set -e -o pipefail; \
 		head="$$(git rev-parse --verify HEAD)"; \
@@ -494,24 +491,19 @@ history-prod: ## List recorded production deployments
 .PHONY: prepare-dev prepare-prod prepare-ephemeral
 prepare-dev: ## Prepare and validate private development inputs without starting services
 prepare-dev: CHECKED_ENV = DEV
+prepare-dev: PREPARE_OPTIONS = --dev --template "$(SCAFFOLD_ROOT)deploy/.env.dev.example"
 prepare-prod: ## Prepare and validate private production inputs without starting services
+prepare-prod: PREPARE_OPTIONS = --template "$(SCAFFOLD_ROOT)deploy/.env.prod.example"
 prepare-ephemeral: ## Prepare isolated, non-secret release smoke-test configuration
 prepare-ephemeral: CHECKED_ENV = EPHEMERAL
+prepare-ephemeral: PREPARE_OPTIONS = --fixture-env-file "$(EPHEMERAL_ENV_EXAMPLE)" \
+	--common-env-file "$(COMMON_ENV_FILE)" --release-file "$(RELEASE_FILE)" \
+	--project-name "$(EPHEMERAL_COMPOSE_PROJECT)" --host-ingress "$(HOST_INGRESS)" \
+	$(if $(filter command line,$(origin SCAFFOLD_PROFILE)),--profile "$(SCAFFOLD_PROFILE)") \
+	$(if $(filter command line,$(origin SCAFFOLD_BACKUP_PROFILE)),--backup-profile "$(SCAFFOLD_BACKUP_PROFILE)")
 prepare-dev prepare-prod prepare-ephemeral: prepare-%:
 	@$(if $(CHECKED_ENV),$(MAKE) check-project CHECKED_ENV="$(CHECKED_ENV)")
-	@set -e; mode=fix; \
-	if [ "$*" != ephemeral ]; then \
-		bash "$(SCAFFOLD_ROOT)deploy/setup-env.sh" "$(ENV_FILE)" "$(SCAFFOLD_ROOT)deploy/.env.$*.example"; \
-		if [ -t 0 ]; then mode=interactive; fi; \
-	fi; \
-	python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --env-file "$(ENV_FILE)" --mode "$$mode" \
-		$(if $(filter dev,$*),--dev) \
-		$(if $(filter ephemeral,$*),--common-env-file "$(COMMON_ENV_FILE)" --fixture-env-file "$(EPHEMERAL_ENV_EXAMPLE)" \
-			--release-file "$(RELEASE_FILE)" \
-			--project-name "$(EPHEMERAL_COMPOSE_PROJECT)" \
-			$(if $(filter command line,$(origin HOST_INGRESS)),--host-ingress "$(HOST_INGRESS)") \
-			$(if $(filter command line,$(origin SCAFFOLD_PROFILE)),--profile "$(SCAFFOLD_PROFILE)") \
-			$(if $(filter command line,$(origin SCAFFOLD_BACKUP_PROFILE)),--backup-profile "$(SCAFFOLD_BACKUP_PROFILE)"))
+	@python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --mode prepare --env-file "$(ENV_FILE)" $(PREPARE_OPTIONS)
 
 .PHONY: .dev-compose-config .prod-compose-config
 .dev-compose-config: COMPOSE = $(COMPOSE_DEV)

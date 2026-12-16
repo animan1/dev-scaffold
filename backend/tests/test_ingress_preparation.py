@@ -141,16 +141,10 @@ def test_ingress_contract_for_both_origin_services(
     assert "secret" not in result.stdout + result.stderr
 
 
-@pytest.mark.parametrize(
-    ("profile", "standalone"),
-    [
-        ("react-vite", "deploy/docker-compose.ephemeral.yml"),
-        ("server-rendered-django", "profiles/server-rendered-django/standalone.compose.yml"),
-    ],
-)
+@pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 @pytest.mark.parametrize("backup_profile", ["none", "immutable-backup"])
 def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(
-    tmp_path: Path, profile: str, standalone: str, backup_profile: str
+    tmp_path: Path, profile: str, backup_profile: str
 ) -> None:
     root = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
     private = tmp_path / "ephemeral.env"
@@ -185,20 +179,8 @@ def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(
     assert inputs["HTTP_PORT"] == "28082"
     assert inputs["HTTPS_PORT"] == "28445"
     assert inputs["COMPOSE_PROJECT_NAME"] == "tenant-ephemeral"
-    assert standalone in inputs["COMPOSE_FILE"]
-    files = [
-        Path(path).relative_to(root).as_posix() for path in inputs["COMPOSE_FILE"].split(os.pathsep)
-    ]
-    expected_backup = (
-        [
-            "profiles/immutable-backup/compose.yml",
-            "profiles/immutable-backup/publication.compose.yml",
-            "profiles/immutable-backup/monitor.compose.yml",
-        ]
-        if backup_profile == "immutable-backup"
-        else []
-    )
-    assert files[files.index(standalone) + 1 :] == expected_backup
+    assert inputs["HOST_INGRESS_PORT"] == "28082"
+    assert inputs["PROD_HTTPS_PORT"] == "28445"
     assert inputs["DJANGO_CSRF_TRUSTED_ORIGINS"] == "https://tenant.example"
     assert Path(inputs["BACKUP_PUBLICATION_PATH"]).stat().st_mode & 0o7777 == 0o2770
 

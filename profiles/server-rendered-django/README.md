@@ -96,7 +96,7 @@ database, static, and media volumes. Set `HTTP_PORT` and `HTTPS_PORT` in the sel
 
 In a downstream repository that selects this profile, the equivalent commands
 are `make up-ephemeral HOST_INGRESS=0`, `make verify-ephemeral`, and
-`make down-ephemeral`.
+`make down-ephemeral HOST_INGRESS=0`.
 These use standalone ingress with disposable certificates and separate ports.
 `make rm-ephemeral` removes disposable test volumes.
 `make up-prod` uses the same recorded deployment with production configuration.

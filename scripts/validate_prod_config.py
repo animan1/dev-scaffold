@@ -826,7 +826,6 @@ class ConfigurationPreparation:
 
 
 def prepare_fixture(options):
-    from compose_files import compose_files
     from lifecycle_config import (
         load_inputs, read_inputs, require_input, require_port, write_inputs,
     )
@@ -859,7 +858,6 @@ def prepare_fixture(options):
     user, password, database = (
         quote(inputs[key], safe="") for key in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
     )
-    files = compose_files(profile, backup, host_ingress=ingress == "1", loopback=True)
     http_port = require_port(inputs["HTTP_PORT"], "HTTP_PORT")
     https_port = require_port(inputs["HTTPS_PORT"], "HTTPS_PORT")
     values = {
@@ -871,7 +869,6 @@ def prepare_fixture(options):
         "PROD_HTTPS_PORT": https_port,
         "INGRESS_CERTS_PATH": certs,
         "PROD_ENV_FILE": path,
-        "COMPOSE_FILE": os.pathsep.join(str(Path(name).absolute()) for name in files),
         "HTTPS_CA": certs / "server.crt",
         "RELEASE_FILE": options.release_file,
         "DJANGO_ALLOWED_HOSTS": f"localhost,127.0.0.1,{host}",
@@ -890,18 +887,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-f", "--env-file", required=True)
     parser.add_argument("-d", "--dev", action="store_true")
-    parser.add_argument("-m", "--mode", choices=("check", "fix", "interactive"), default="check")
+    parser.add_argument(
+        "-m", "--mode", choices=("check", "fix", "interactive", "prepare"), default="check",
+    )
+    templates = parser.add_mutually_exclusive_group()
+    templates.add_argument("--template", type=Path)
+    templates.add_argument("--fixture-env-file", type=Path)
     parser.add_argument("--common-env-file", type=Path)
-    parser.add_argument("--fixture-env-file", type=Path)
     parser.add_argument("--host-ingress", choices=("0", "1"))
     parser.add_argument("--release-file", type=Path)
     parser.add_argument("--project-name")
     parser.add_argument("--profile")
     parser.add_argument("--backup-profile")
     options = parser.parse_args()
+    if options.mode == "prepare" and not (options.template or options.fixture_env_file):
+        parser.error("Preparation requires --template or --fixture-env-file")
+    if options.mode != "prepare" and (options.template or options.fixture_env_file):
+        parser.error("Template and fixture inputs require --mode prepare")
     if options.fixture_env_file:
-        if options.mode != "fix":
-            parser.error("Fixture preparation requires --mode fix")
         if not options.common_env_file or not options.release_file:
             parser.error("Fixture preparation requires --common-env-file and --release-file")
         if not options.project_name:
@@ -914,7 +917,12 @@ def main():
     if options.profile or options.backup_profile or options.host_ingress is not None:
         parser.error("Fixture overrides require --fixture-env-file")
     try:
-        ConfigurationPreparation(options.env_file, dev=options.dev, mode=options.mode).run()
+        mode = options.mode
+        if options.template:
+            setup = Path(__file__).resolve().parents[1] / "deploy/setup-env.sh"
+            subprocess.run(["bash", setup, options.env_file, options.template], check=True)
+            mode = "interactive" if sys.stdin.isatty() else "fix"
+        ConfigurationPreparation(options.env_file, dev=options.dev, mode=mode).run()
     except ConfigurationError as error:
         parser.exit(1, f"{error}\n")
     except (OSError, subprocess.CalledProcessError, KeyboardInterrupt):
