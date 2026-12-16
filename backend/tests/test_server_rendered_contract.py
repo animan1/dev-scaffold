@@ -162,7 +162,7 @@ def test_server_rendered_ephemeral_uses_local_tls_ingress() -> None:
         "SCAFFOLD_BACKUP_PROFILE=none",
         "HOST_INGRESS=0",
     ).stdout
-    assert 'HOST_INGRESS_HOST="tenant.example"' in custom
+    assert 'HOST_INGRESS_HOST "tenant.example"' in custom
     assert "docker build" not in custom
 
 

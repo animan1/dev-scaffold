@@ -1,5 +1,6 @@
 """Read lifecycle settings and recorded release metadata."""
 
+import argparse
 import shlex
 import tempfile
 from dataclasses import dataclass
@@ -120,3 +121,19 @@ def load_verification_settings(common, private):
         "HTTP_PORT", "HTTPS_PORT", "HTTPS_CA", "RELEASE_FILE", "COMPOSE_PROJECT_NAME",
     )
     return VerificationSettings(common, private, load_inputs(common, private, keys))
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Read the declared HTTP and HTTPS ports.")
+    parser.add_argument("env_file", type=Path)
+    path = parser.parse_args().env_file
+    keys = ("HTTP_PORT", "HTTPS_PORT")
+    try:
+        values = read_inputs(path, keys)
+        print(*(require_port(require_input(values, key, path), key) for key in keys))
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"Unable to read ports: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

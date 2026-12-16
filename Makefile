@@ -19,11 +19,10 @@ UV_IMAGE ?= ghcr.io/astral-sh/uv:0.8.17-python3.12-bookworm-slim@sha256:c6fad5e0
 SCAFFOLD_BACKUP_PROFILE ?= immutable-backup
 CI_BACKUP_PROFILES ?= immutable-backup
 DEV_ENV_FILE ?= deploy/.env.dev
-include $(SCAFFOLD_ROOT)deploy/.env.ephemeral.example
-EPHEMERAL_HTTP_PORT := $(HTTP_PORT)
-EPHEMERAL_HTTPS_PORT := $(HTTPS_PORT)
-HTTP_PORT :=
-HTTPS_PORT :=
+EPHEMERAL_ENV_EXAMPLE := $(SCAFFOLD_ROOT)deploy/.env.ephemeral.example
+EPHEMERAL_PORTS = $(shell python3 "$(SCAFFOLD_ROOT)scripts/lifecycle_config.py" "$(EPHEMERAL_ENV_EXAMPLE)")
+EPHEMERAL_HTTP_PORT = $(word 1,$(EPHEMERAL_PORTS))
+EPHEMERAL_HTTPS_PORT = $(word 2,$(EPHEMERAL_PORTS))
 -include $(DEV_ENV_FILE)
 # Save the dev URL before loading production settings.
 DEV_DATABASE_URL := $(DATABASE_URL)
@@ -447,10 +446,12 @@ integration-test-ephemeral: ## Check database writes and file delivery in the ep
 .PHONY: prepare-ephemeral
 prepare-ephemeral: ## Prepare isolated, non-secret release smoke-test configuration
 prepare-ephemeral: prepare-%:
-	@HOST_INGRESS="$(HOST_INGRESS)" HOST_INGRESS_HOST="$(HOST_INGRESS_HOST)" \
-		HTTP_PORT="$(EPHEMERAL_HTTP_PORT)" HTTPS_PORT="$(EPHEMERAL_HTTPS_PORT)" \
-		COMPOSE_PROJECT_NAME="$(EPHEMERAL_COMPOSE_PROJECT)" RELEASE_FILE="$(RELEASE_FILE)" \
-		python3 "$(SCAFFOLD_ROOT)scripts/prepare_ephemeral.py" "$(ENV_FILE)"
+	@set -e; inputs="$$(mktemp)"; trap 'rm -f -- "$$inputs"' EXIT; \
+		printf '%s="%s"\n' \
+			HOST_INGRESS "$(HOST_INGRESS)" HOST_INGRESS_HOST "$(HOST_INGRESS_HOST)" \
+			HTTP_PORT "$(EPHEMERAL_HTTP_PORT)" HTTPS_PORT "$(EPHEMERAL_HTTPS_PORT)" \
+			COMPOSE_PROJECT_NAME "$(EPHEMERAL_COMPOSE_PROJECT)" RELEASE_FILE "$(RELEASE_FILE)" > "$$inputs"; \
+		python3 "$(SCAFFOLD_ROOT)scripts/prepare_ephemeral.py" "$(EPHEMERAL_ENV_EXAMPLE)" "$$inputs" "$(ENV_FILE)"
 
 .PHONY: .check-ephemeral-release
 .check-ephemeral-release: prepare-ephemeral
