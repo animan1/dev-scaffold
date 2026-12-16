@@ -81,6 +81,7 @@ class FixtureConfiguration:
     host: str
     publication: Path
     certificates: Path
+    local_tls: bool
     _values: dict
 
     def write(self):
@@ -129,7 +130,7 @@ def fixture_configuration(path, common, example, *, project, host_ingress, profi
         "BACKUP_PUBLICATION_PATH": publication,
         "BACKUP_RUNTIME_GID": os.getgid(),
     }
-    return FixtureConfiguration(path, host, publication, certificates, values)
+    return FixtureConfiguration(path, host, publication, certificates, inputs["HOST_INGRESS"] == "0", values)
 
 
 @dataclass(frozen=True)

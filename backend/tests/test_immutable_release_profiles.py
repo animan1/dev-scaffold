@@ -29,6 +29,32 @@ def _make(profile: str, *arguments: str) -> str:
     return result.stdout
 
 
+@pytest.mark.parametrize(
+    ("profile", "standalone"),
+    [
+        ("react-vite", "deploy/docker-compose.ephemeral.yml"),
+        ("server-rendered-django", "profiles/server-rendered-django/standalone.compose.yml"),
+    ],
+)
+def test_prepared_ingress_selects_only_the_ephemeral_overlay(
+    tmp_path: Path, profile: str, standalone: str
+) -> None:
+    fixture = tmp_path / "ephemeral.env"
+    fixture.write_text(f"HOST_INGRESS=0\nPROD_ENV_FILE={fixture}\n")
+    output = _make(
+        profile,
+        "--dry-run",
+        "ps-ephemeral",
+        "ps-prod",
+        f"EPHEMERAL_ENV_FILE={fixture}",
+        "HOST_INGRESS=1",
+    )
+    ephemeral, prod = output.splitlines()
+    assert standalone in ephemeral
+    assert standalone not in prod
+    assert str(fixture) not in prod
+
+
 def test_react_release_path_remains_selected_by_the_react_profile() -> None:
     build = _make("react-vite", "--dry-run", "build")
     verify = _make("react-vite", "--dry-run", "up-ephemeral", "verify-ephemeral", "HOST_INGRESS=0")

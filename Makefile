@@ -34,7 +34,9 @@ COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) \
 COMPOSE_PROD = $(COMPOSE_PROD_BASE) --env-file $(RELEASE_FILE)
 COMPOSE_MONITOR = MONITOR_SECRETS_DIR="$(abspath deploy/secrets)" $(COMPOSE_PROD) \
 	-f $(if $(MONITORING_COMPOSE_FILE),$(MONITORING_COMPOSE_FILE),deploy/docker-compose.external-monitoring.yml) --profile monitoring
-EPHEMERAL_HOST_INGRESS = $(or $(shell sed -n 's/^HOST_INGRESS=//p' "$(EPHEMERAL_ENV_FILE)" 2>/dev/null),$(HOST_INGRESS))
+EPHEMERAL_HOST_INGRESS = $(if $(wildcard $(EPHEMERAL_ENV_FILE)),\
+	$(shell MAKEFLAGS= MFLAGS= $(MAKE) --no-print-directory -f "$(SCAFFOLD_ROOT)deploy/ephemeral-ingress.mk" \
+		EPHEMERAL_ENV_FILE="$(EPHEMERAL_ENV_FILE)" ingress),$(HOST_INGRESS))
 COMPOSE_EPHEMERAL_BASE = COMPOSE_PROJECT_NAME=$(EPHEMERAL_COMPOSE_PROJECT) \
 	docker compose --project-directory $(COMPOSE_PROJECT_DIR) $(EPHEMERAL_COMPOSE_FILES) \
 	--env-file "$(EPHEMERAL_ENV_FILE)"
@@ -433,19 +435,18 @@ integration-test-ephemeral: ## Check database writes and file delivery in the ep
 	@python3 "$(SCAFFOLD_ROOT)scripts/integration_test.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)" \
 		--compose env $(COMPOSE_EPHEMERAL_BASE)
 
-.PHONY: .check-ephemeral-release
-.check-ephemeral-release: ENV = EPHEMERAL
-.check-ephemeral-release:
+.PHONY: .check-release-ephemeral
+.check-release-ephemeral:
 	@$(MAKE) check-project ENV="$(ENV)"
 	@test -f "$(EPHEMERAL_ENV_FILE)" || { echo 'Run make prepare-ephemeral first.' >&2; exit 1; }
 	@set -o pipefail; $(call RELEASE_RUNTIME_IMAGES,$(COMPOSE_EPHEMERAL)) >/dev/null
 	@set -o pipefail; $(COMPOSE_EPHEMERAL) config --format json | \
 		python3 "$(SCAFFOLD_ROOT)scripts/validate_ingress.py" "$(EPHEMERAL_ENV_FILE)"
 
-initialize-ephemeral: .check-ephemeral-release ## Initialize test data through the recorded-release workflow
+initialize-ephemeral: .check-release-ephemeral ## Initialize test data through the recorded-release workflow
 	$(MAKE) initialize-release 'COMPOSE=$(COMPOSE_EPHEMERAL)' RELEASE_PULL=true
 
-up-ephemeral: .check-ephemeral-release ## Start the recorded release with test-environment inputs
+up-ephemeral: .check-release-ephemeral ## Start the recorded release with test-environment inputs
 	$(MAKE) deploy-release 'COMPOSE=$(COMPOSE_EPHEMERAL)' RELEASE_PULL=true
 
 down-ephemeral: ## Stop ephemeral services while preserving test volumes

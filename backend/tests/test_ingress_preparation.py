@@ -168,6 +168,13 @@ def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(
     ]
     profile_args = f"--profile {profile} --backup-profile {backup_profile}"
     subprocess.run(
+        [*command, f"EXTRA_ARGS={profile_args} --host-ingress 1"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    )
+    assert not (tmp_path / "certs/server.crt").exists()
+    subprocess.run(
         [*command, f"EXTRA_ARGS={profile_args} --host-ingress 0"],
         cwd=root,
         check=True,

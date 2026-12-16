@@ -827,19 +827,14 @@ class ConfigurationPreparation:
         self.prepare_environment(config, values, backup=backup)
 
 
-def prepare_fixture(options):
-    settings = fixture_configuration(
-        Path(options.env_file), options.common_env_file, options.example_env_file,
-        project=options.project_name, host_ingress=options.host_ingress,
-        profile=options.profile, backup_profile=options.backup_profile,
-    )
-    settings.write()
+def prepare_fixture(settings):
     settings.publication.mkdir(parents=True, exist_ok=True)
     settings.publication.chmod(0o2770)
-    prepare_local_tls(
-        settings.host, generate=True, fix=True, directory=settings.certificates,
-        days=1, renew_before=3600,
-    )
+    if settings.local_tls:
+        prepare_local_tls(
+            settings.host, generate=True, fix=True, directory=settings.certificates,
+            days=1, renew_before=3600,
+        )
 
 
 def main():
@@ -862,7 +857,13 @@ def main():
         if not options.project_name:
             parser.error("Fixture preparation requires --project-name")
         try:
-            prepare_fixture(options)
+            settings = fixture_configuration(
+                Path(options.env_file), options.common_env_file, options.example_env_file,
+                project=options.project_name, host_ingress=options.host_ingress,
+                profile=options.profile, backup_profile=options.backup_profile,
+            )
+            settings.write()
+            prepare_fixture(settings)
         except (ConfigurationError, ValueError, OSError, subprocess.CalledProcessError) as error:
             parser.exit(1, f"Fixture preparation failed: {error}\n")
         return
