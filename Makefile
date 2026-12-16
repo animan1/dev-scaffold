@@ -6,7 +6,7 @@ PROJECT_NAME ?= $(notdir $(CURDIR))
 DIFF_BASE ?= origin/main
 DEV_COMPOSE_PROJECT ?= $(PROJECT_NAME)-dev
 PROD_COMPOSE_PROJECT ?= $(PROJECT_NAME)-prod
-EPHEMERAL_COMPOSE_PROJECT ?= $(PROJECT_NAME)-ephemeral
+override EPHEMERAL_COMPOSE_PROJECT = $(word 1,$(EPHEMERAL_SETTINGS))
 RELEASE_IMAGE_PREFIX ?= local/$(PROJECT_NAME)
 RELEASE_REVISION ?= $(shell git rev-parse HEAD)
 RELEASE_BACKEND_TAG ?= $(RELEASE_IMAGE_PREFIX)-backend:$(RELEASE_REVISION)
@@ -20,9 +20,13 @@ SCAFFOLD_BACKUP_PROFILE ?= immutable-backup
 CI_BACKUP_PROFILES ?= immutable-backup
 DEV_ENV_FILE ?= deploy/.env.dev
 EPHEMERAL_ENV_EXAMPLE := $(SCAFFOLD_ROOT)deploy/.env.ephemeral.example
-EPHEMERAL_PORTS = $(shell python3 "$(SCAFFOLD_ROOT)scripts/lifecycle_config.py" "$(EPHEMERAL_ENV_EXAMPLE)")
-EPHEMERAL_HTTP_PORT = $(word 1,$(EPHEMERAL_PORTS))
-EPHEMERAL_HTTPS_PORT = $(word 2,$(EPHEMERAL_PORTS))
+EPHEMERAL_INGRESS_EXAMPLE = $(if $(and $(filter command line,$(origin HOST_INGRESS)),$(filter 0,$(HOST_INGRESS))),$(SCAFFOLD_ROOT)deploy/.env.ephemeral-standalone.example)
+EPHEMERAL_INPUT_FILES = "$(COMMON_ENV_FILE)" "$(EPHEMERAL_ENV_EXAMPLE)" "$(EPHEMERAL_INGRESS_EXAMPLE)"
+EPHEMERAL_SETTINGS := $(shell python3 "$(SCAFFOLD_ROOT)scripts/lifecycle_config.py" $(EPHEMERAL_INPUT_FILES))
+override EPHEMERAL_HTTP_PORT = $(word 2,$(EPHEMERAL_SETTINGS))
+override EPHEMERAL_HTTPS_PORT = $(word 3,$(EPHEMERAL_SETTINGS))
+EPHEMERAL_HOST = $(word 4,$(EPHEMERAL_SETTINGS))
+EPHEMERAL_HOST_INGRESS = $(word 5,$(EPHEMERAL_SETTINGS))
 -include $(DEV_ENV_FILE)
 # Save the dev URL before loading production settings.
 DEV_DATABASE_URL := $(DATABASE_URL)
@@ -446,17 +450,12 @@ integration-test-ephemeral: ## Check database writes and file delivery in the ep
 .PHONY: prepare-ephemeral
 prepare-ephemeral: ## Prepare isolated, non-secret release smoke-test configuration
 prepare-ephemeral: prepare-%:
-	@set -e; inputs="$$(mktemp)"; trap 'rm -f -- "$$inputs"' EXIT; \
-		printf '%s="%s"\n' \
-			HOST_INGRESS "$(HOST_INGRESS)" HOST_INGRESS_HOST "$(HOST_INGRESS_HOST)" \
-			HTTP_PORT "$(EPHEMERAL_HTTP_PORT)" HTTPS_PORT "$(EPHEMERAL_HTTPS_PORT)" \
-			COMPOSE_PROJECT_NAME "$(EPHEMERAL_COMPOSE_PROJECT)" RELEASE_FILE "$(RELEASE_FILE)" > "$$inputs"; \
-		python3 "$(SCAFFOLD_ROOT)scripts/prepare_ephemeral.py" "$(EPHEMERAL_ENV_EXAMPLE)" "$$inputs" "$(ENV_FILE)"
+	@python3 "$(SCAFFOLD_ROOT)scripts/prepare_ephemeral.py" $(EPHEMERAL_INPUT_FILES) "$(RELEASE_FILE)" "$(ENV_FILE)"
 
 .PHONY: .check-ephemeral-release
 .check-ephemeral-release: prepare-ephemeral
 	@set -o pipefail; $(call RELEASE_RUNTIME_IMAGES,$(COMPOSE_EPHEMERAL)) >/dev/null
-	@$(if $(filter 1,$(HOST_INGRESS)),set -o pipefail; $(COMPOSE_EPHEMERAL) config --format json | python3 "$(SCAFFOLD_ROOT)scripts/validate_ingress.py" "$(APPLICATION_SERVICE)" "$(HOST_INGRESS_HOST)")
+	@$(if $(filter 1,$(EPHEMERAL_HOST_INGRESS)),set -o pipefail; $(COMPOSE_EPHEMERAL) config --format json | python3 "$(SCAFFOLD_ROOT)scripts/validate_ingress.py" "$(APPLICATION_SERVICE)" "$(EPHEMERAL_HOST)")
 
 initialize-ephemeral: .check-ephemeral-release ## Initialize test data through the recorded-release workflow
 	$(MAKE) initialize-release 'COMPOSE=$(COMPOSE_EPHEMERAL)' RELEASE_PULL=true

@@ -144,13 +144,19 @@ def test_ingress_contract_for_both_origin_services(
 def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(tmp_path: Path) -> None:
     root = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
     private = tmp_path / "ephemeral.env"
+    example = tmp_path / "example.env"
+    defaults = (root / "deploy/.env.ephemeral.example").read_text()
+    example.write_text(
+        defaults.replace("HTTP_PORT=18082", "HTTP_PORT=28082").replace(
+            "HTTPS_PORT=18445", "HTTPS_PORT=28445"
+        )
+        + "HOST_INGRESS_HOST=tenant.example\nCOMPOSE_PROJECT_NAME=tenant-ephemeral\n"
+    )
     command = [
         "make",
         "prepare-ephemeral",
         f"EPHEMERAL_ENV_FILE={private}",
-        "HOST_INGRESS_HOST=tenant.example",
-        "EPHEMERAL_HTTP_PORT=28082",
-        "EPHEMERAL_HTTPS_PORT=28445",
+        f"EPHEMERAL_ENV_EXAMPLE={example}",
     ]
     subprocess.run([*command, "HOST_INGRESS=0"], cwd=root, check=True, capture_output=True)
     inputs = dict(line.split("=", 1) for line in private.read_text().splitlines())
@@ -158,6 +164,7 @@ def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(tmp_path
     assert inputs["HOST_INGRESS"] == "0"
     assert inputs["HTTP_PORT"] == "28082"
     assert inputs["HTTPS_PORT"] == "28445"
+    assert inputs["COMPOSE_PROJECT_NAME"] == "tenant-ephemeral"
     assert inputs["DJANGO_CSRF_TRUSTED_ORIGINS"] == "https://tenant.example"
     assert Path(inputs["BACKUP_PUBLICATION_PATH"]).stat().st_mode & 0o7777 == 0o2770
 

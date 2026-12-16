@@ -54,15 +54,24 @@ def test_react_release_path_remains_selected_by_the_react_profile() -> None:
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 def test_environment_namespaces_do_not_inherit_global_compose_project(
-    profile: str, monkeypatch: pytest.MonkeyPatch
+    profile: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("COMPOSE_PROJECT_NAME", "tenant-prod")
+    example = tmp_path / "ephemeral.example"
+    defaults = (_repository_root() / "deploy/.env.ephemeral.example").read_text()
+    example.write_text(defaults + "COMPOSE_PROJECT_NAME=tenant-ephemeral\n")
     for suffix, targets in (
         ("dev", ("up-dev", "down-dev", "rm-dev", "logs-dev", "ps-dev")),
         ("prod", ("up-prod", "down-prod", "prepare-prod")),
         ("ephemeral", ("up-ephemeral", "logs-ephemeral", "down-ephemeral")),
     ):
-        output = _make(profile, "PROJECT_NAME=tenant", "--dry-run", *targets)
+        output = _make(
+            profile,
+            "PROJECT_NAME=tenant",
+            f"EPHEMERAL_ENV_EXAMPLE={example}",
+            "--dry-run",
+            *targets,
+        )
         projects = re.findall(r"(?:^|\s)COMPOSE_PROJECT_NAME=([^\s]+)", output)
         assert projects
         assert {project.strip('"') for project in projects} == {f"tenant-{suffix}"}
@@ -159,6 +168,8 @@ def test_release_configuration_resolves_production_project_and_volumes(
                 mount.get("volume", {}).get("nocopy", False)
                 for mount in config["services"]["app"]["volumes"]
             )
+    example = tmp_path / "ephemeral.example"
+    example.write_text("HTTP_PORT=28081\nHTTPS_PORT=28044\nCOMPOSE_PROJECT_NAME=tenant-ephemeral\n")
     ephemeral = json.loads(
         _make(
             profile,
@@ -166,11 +177,9 @@ def test_release_configuration_resolves_production_project_and_volumes(
             "release-bundle-config",
             "COMPOSE_PROD=$(COMPOSE_EPHEMERAL)",
             "SCAFFOLD_BACKUP_PROFILE=none",
-            "EPHEMERAL_COMPOSE_PROJECT=tenant-ephemeral",
+            f"EPHEMERAL_ENV_EXAMPLE={example}",
             f"EPHEMERAL_ENV_FILE={os.path.relpath(private, _repository_root())}",
             f"RELEASE_FILE={manifest}",
-            "EPHEMERAL_HTTP_PORT=28081",
-            "EPHEMERAL_HTTPS_PORT=28044",
             "PROD_HTTPS_PORT=28043",
             f"HOST_INGRESS={host_ingress}",
         )
@@ -218,7 +227,7 @@ def test_shared_lifecycle_commands_select_each_requested_environment(profile: st
         assert re.findall(r"COMPOSE_PROJECT_NAME=([^\s]+)", output) == [
             "tenant-dev",
             "tenant-prod",
-            "tenant-ephemeral",
+            f"{_repository_root().name}-ephemeral",
         ]
     waiting = _make(profile, "--dry-run", "wait-prod")
     assert "scripts/wait_for_health.py" in waiting

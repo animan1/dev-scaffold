@@ -118,8 +118,18 @@ def build_hotfix(root, source, rev, target, selected, values, env, spec):
         "PROD_COMPOSE_PROJECT": check_project + "-prod",
         "EPHEMERAL_COMPOSE_PROJECT": check_project + "-ephemeral",
     }
-    for check in spec["check_targets"]:
-        make(source, check, check_values, env)
+    example = source / build_values.get("EPHEMERAL_ENV_EXAMPLE", "deploy/.env.ephemeral.example")
+    with tempfile.TemporaryDirectory() as config_directory:
+        if example.is_file():
+            from lifecycle_config import read_inputs, write_inputs
+
+            config_file = Path(config_directory) / "ephemeral.example"
+            config = read_inputs(example)
+            config["COMPOSE_PROJECT_NAME"] = check_values["EPHEMERAL_COMPOSE_PROJECT"]
+            write_inputs(config_file, config)
+            check_values["EPHEMERAL_ENV_EXAMPLE"] = str(config_file)
+        for check in spec["check_targets"]:
+            make(source, check, check_values, env)
     require(
         not run("git", "diff", "--exit-code", rev, cwd=source, output=True),
         "checks changed committed source",

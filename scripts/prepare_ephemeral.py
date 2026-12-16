@@ -6,11 +6,11 @@ import subprocess
 from pathlib import Path
 from urllib.parse import quote
 
-from lifecycle_config import read_inputs, require_input, require_port, write_inputs
+from lifecycle_config import load_ephemeral_inputs, require_input, require_port, write_inputs
 from validate_prod_config import ConfigurationError, prepare_local_tls
 
 
-def prepare(env_file, inputs, fixture):
+def prepare(env_file, inputs, release_file):
     path = env_file.absolute()
     publication = path.parent / "publication"
     certs = path.parent / "certs"
@@ -19,17 +19,17 @@ def prepare(env_file, inputs, fixture):
     if ingress not in ("0", "1"):
         raise ValueError("HOST_INGRESS must be 0 or 1")
     user, password, database = (
-        quote(fixture[key], safe="") for key in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
+        quote(inputs[key], safe="") for key in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
     )
     values = {
-        **fixture,
+        **inputs,
         "HOST_INGRESS": ingress,
         "HOST_INGRESS_HOST": host,
         "HTTP_PORT": require_port(inputs["HTTP_PORT"], "HTTP_PORT"),
         "HTTPS_PORT": require_port(inputs["HTTPS_PORT"], "HTTPS_PORT"),
         "HTTPS_CA": certs / "server.crt",
         "COMPOSE_PROJECT_NAME": inputs["COMPOSE_PROJECT_NAME"],
-        "RELEASE_FILE": inputs["RELEASE_FILE"],
+        "RELEASE_FILE": release_file,
         "DJANGO_ALLOWED_HOSTS": f"localhost,127.0.0.1,{host}",
         "DJANGO_CSRF_TRUSTED_ORIGINS": f"https://{host}",
         "DATABASE_URL": f"postgresql://{user}:{password}@db:5432/{database}",
@@ -44,28 +44,26 @@ def prepare(env_file, inputs, fixture):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("common_env_file", type=Path)
     parser.add_argument("example_env_file", type=Path)
-    parser.add_argument("input_env_file", type=Path)
+    parser.add_argument("ingress_env_file")
+    parser.add_argument("release_file", type=Path)
     parser.add_argument("env_file", type=Path)
     options = parser.parse_args()
     try:
-        fixture_keys = (
-            "VERIFY_ROUTE", "DJANGO_SECRET_KEY", "POSTGRES_USER", "POSTGRES_PASSWORD",
-            "POSTGRES_DB", "BACKUP_PASSWORD",
+        values = load_ephemeral_inputs(
+            options.common_env_file, options.example_env_file, options.ingress_env_file
         )
-        fixture_values = read_inputs(options.example_env_file, fixture_keys)
-        fixture = {
-            key: require_input(fixture_values, key, options.example_env_file) for key in fixture_keys
-        }
         keys = (
             "HOST_INGRESS", "HOST_INGRESS_HOST", "HTTP_PORT", "HTTPS_PORT",
-            "COMPOSE_PROJECT_NAME", "RELEASE_FILE",
+            "COMPOSE_PROJECT_NAME", "VERIFY_ROUTE", "DJANGO_SECRET_KEY",
+            "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "BACKUP_PASSWORD",
         )
-        values = read_inputs(options.input_env_file, keys)
         inputs = {
-            key: require_input(values, key, options.input_env_file) for key in keys
+            key: require_input(values, key, options.common_env_file, options.example_env_file)
+            for key in keys
         }
-        prepare(options.env_file, inputs, fixture)
+        prepare(options.env_file, inputs, options.release_file)
     except (ConfigurationError, ValueError, OSError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Ephemeral preparation failed: {error}\n")
 

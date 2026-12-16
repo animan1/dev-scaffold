@@ -6,14 +6,11 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from release_bundle import manifest_values
-
-
-def read_inputs(path, keys):
+def read_inputs(path, keys=None):
     values = {}
     for line in path.read_text().splitlines():
         key, separator, value = line.strip().removeprefix("export ").partition("=")
-        if separator and key.strip() in keys:
+        if separator and (keys is None or key.strip() in keys):
             words = shlex.split(value, comments=True)
             if len(words) > 1:
                 raise ValueError(f"Invalid {key.strip()} in {path}")
@@ -53,6 +50,8 @@ def require_input(values, key, *paths):
 def load_profile(common, *, manifest=None):
     key = "SCAFFOLD_PROFILE"
     if manifest is not None:
+        from release_bundle import manifest_values
+
         return require_input(manifest_values(manifest), key, manifest)
     return require_input(read_inputs(common, (key,)), key, common)
 
@@ -123,16 +122,38 @@ def load_verification_settings(common, private):
     return VerificationSettings(common, private, load_inputs(common, private, keys))
 
 
+def load_ephemeral_inputs(common, example, ingress_file):
+    keys = (
+        "HOST_INGRESS", "HOST_INGRESS_HOST", "HTTP_PORT", "HTTPS_PORT", "COMPOSE_PROJECT_NAME",
+        "VERIFY_ROUTE", "DJANGO_SECRET_KEY", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB",
+        "BACKUP_PASSWORD",
+    )
+    values = load_inputs(common, example, keys)
+    if ingress_file:
+        values.update(read_inputs(Path(ingress_file), ("HOST_INGRESS",)))
+    values.setdefault("COMPOSE_PROJECT_NAME", Path.cwd().name + "-ephemeral")
+    return values
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Read the declared HTTP and HTTPS ports.")
-    parser.add_argument("env_file", type=Path)
-    path = parser.parse_args().env_file
-    keys = ("HTTP_PORT", "HTTPS_PORT")
+    parser = argparse.ArgumentParser(description="Read the ephemeral Compose inputs.")
+    parser.add_argument("common_env_file", type=Path)
+    parser.add_argument("example_env_file", type=Path)
+    parser.add_argument("ingress_env_file")
+    options = parser.parse_args()
     try:
-        values = read_inputs(path, keys)
-        print(*(require_port(require_input(values, key, path), key) for key in keys))
+        values = load_ephemeral_inputs(
+            options.common_env_file, options.example_env_file, options.ingress_env_file
+        )
+        print(
+            values["COMPOSE_PROJECT_NAME"],
+            require_port(require_input(values, "HTTP_PORT", options.example_env_file), "HTTP_PORT"),
+            require_port(require_input(values, "HTTPS_PORT", options.example_env_file), "HTTPS_PORT"),
+            require_input(values, "HOST_INGRESS_HOST", options.common_env_file, options.example_env_file),
+            require_input(values, "HOST_INGRESS", options.common_env_file, options.example_env_file),
+        )
     except (OSError, ValueError) as error:
-        parser.exit(1, f"Unable to read ports: {error}\n")
+        parser.exit(1, f"Unable to read ephemeral settings: {error}\n")
 
 
 if __name__ == "__main__":

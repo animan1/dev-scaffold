@@ -743,6 +743,7 @@ def test_build_checks_revision_and_uses_committed_context(
         "Makefile",
         "deploy/.env.common",
         "deploy/.env.ephemeral.example",
+        "scripts/lifecycle_config.py",
         ".gitignore",
         "backend/Dockerfile",
         "profiles/react-vite/profile.mk",
