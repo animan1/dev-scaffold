@@ -492,18 +492,20 @@ history-prod: ## List recorded production deployments
 prepare-dev: ## Prepare and validate private development inputs without starting services
 prepare-dev: CHECKED_ENV = DEV
 prepare-dev: PREPARE_OPTIONS = --dev --template "$(SCAFFOLD_ROOT)deploy/.env.dev.example"
+prepare-dev prepare-prod: EXTRA_ARGS = --mode interactive
 prepare-prod: ## Prepare and validate private production inputs without starting services
 prepare-prod: PREPARE_OPTIONS = --template "$(SCAFFOLD_ROOT)deploy/.env.prod.example"
 prepare-ephemeral: ## Prepare isolated, non-secret release smoke-test configuration
 prepare-ephemeral: CHECKED_ENV = EPHEMERAL
-prepare-ephemeral: PREPARE_OPTIONS = --fixture-env-file "$(EPHEMERAL_ENV_EXAMPLE)" \
+prepare-ephemeral: PREPARE_OPTIONS = --mode fix --fixture-env-file "$(EPHEMERAL_ENV_EXAMPLE)" \
 	--common-env-file "$(COMMON_ENV_FILE)" --release-file "$(RELEASE_FILE)" \
-	--project-name "$(EPHEMERAL_COMPOSE_PROJECT)" --host-ingress "$(HOST_INGRESS)" \
+	--project-name "$(EPHEMERAL_COMPOSE_PROJECT)" --host-ingress "$(HOST_INGRESS)"
+prepare-ephemeral: EXTRA_ARGS = \
 	$(if $(filter command line,$(origin SCAFFOLD_PROFILE)),--profile "$(SCAFFOLD_PROFILE)") \
 	$(if $(filter command line,$(origin SCAFFOLD_BACKUP_PROFILE)),--backup-profile "$(SCAFFOLD_BACKUP_PROFILE)")
 prepare-dev prepare-prod prepare-ephemeral: prepare-%:
 	@$(if $(CHECKED_ENV),$(MAKE) check-project CHECKED_ENV="$(CHECKED_ENV)")
-	@python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --mode prepare --env-file "$(ENV_FILE)" $(PREPARE_OPTIONS)
+	@python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --env-file "$(ENV_FILE)" $(PREPARE_OPTIONS) $(EXTRA_ARGS)
 
 .PHONY: .dev-compose-config .prod-compose-config
 .dev-compose-config: COMPOSE = $(COMPOSE_DEV)

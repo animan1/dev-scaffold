@@ -887,9 +887,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-f", "--env-file", required=True)
     parser.add_argument("-d", "--dev", action="store_true")
-    parser.add_argument(
-        "-m", "--mode", choices=("check", "fix", "interactive", "prepare"), default="check",
-    )
+    parser.add_argument("-m", "--mode", choices=("check", "fix", "interactive"), default="check")
     templates = parser.add_mutually_exclusive_group()
     templates.add_argument("--template", type=Path)
     templates.add_argument("--fixture-env-file", type=Path)
@@ -900,11 +898,11 @@ def main():
     parser.add_argument("--profile")
     parser.add_argument("--backup-profile")
     options = parser.parse_args()
-    if options.mode == "prepare" and not (options.template or options.fixture_env_file):
-        parser.error("Preparation requires --template or --fixture-env-file")
-    if options.mode != "prepare" and (options.template or options.fixture_env_file):
-        parser.error("Template and fixture inputs require --mode prepare")
+    if options.template and options.mode == "check":
+        parser.error("--template requires --mode interactive or --mode fix")
     if options.fixture_env_file:
+        if options.mode != "fix":
+            parser.error("Fixture preparation requires --mode fix")
         if not options.common_env_file or not options.release_file:
             parser.error("Fixture preparation requires --common-env-file and --release-file")
         if not options.project_name:
@@ -921,7 +919,8 @@ def main():
         if options.template:
             setup = Path(__file__).resolve().parents[1] / "deploy/setup-env.sh"
             subprocess.run(["bash", setup, options.env_file, options.template], check=True)
-            mode = "interactive" if sys.stdin.isatty() else "fix"
+            if mode == "interactive" and not sys.stdin.isatty():
+                mode = "fix"
         ConfigurationPreparation(options.env_file, dev=options.dev, mode=mode).run()
     except ConfigurationError as error:
         parser.exit(1, f"{error}\n")
