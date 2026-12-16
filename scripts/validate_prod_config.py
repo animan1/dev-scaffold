@@ -834,7 +834,7 @@ def prepare_fixture(options):
     path = Path(options.env_file).absolute()
     publication = path.parent / "publication"
     certs = path.parent / "certs"
-    common, fixture = options.common_env_file, options.fixture_env_file
+    common, fixture = options.common_env_file, options.example_env_file
     keys = (
         "HOST_INGRESS", "HOST_INGRESS_HOST", "HTTP_PORT", "HTTPS_PORT",
         "VERIFY_ROUTE", "DJANGO_SECRET_KEY",
@@ -888,23 +888,21 @@ def main():
     parser.add_argument("-f", "--env-file", required=True)
     parser.add_argument("-d", "--dev", action="store_true")
     parser.add_argument("-m", "--mode", choices=("check", "fix", "interactive"), default="check")
-    templates = parser.add_mutually_exclusive_group()
-    templates.add_argument("--template", type=Path)
-    templates.add_argument("--fixture-env-file", type=Path)
+    parser.add_argument("--example-env-file", type=Path)
     parser.add_argument("--common-env-file", type=Path)
     parser.add_argument("--host-ingress", choices=("0", "1"))
-    parser.add_argument("--release-file", type=Path)
+    parser.add_argument("--release-file")
     parser.add_argument("--project-name")
     parser.add_argument("--profile")
     parser.add_argument("--backup-profile")
     options = parser.parse_args()
-    if options.template and options.mode == "check":
-        parser.error("--template requires --mode interactive or --mode fix")
-    if options.fixture_env_file:
+    if options.example_env_file and options.mode == "check":
+        parser.error("--example-env-file requires --mode interactive or --mode fix")
+    if options.release_file:
         if options.mode != "fix":
             parser.error("Fixture preparation requires --mode fix")
-        if not options.common_env_file or not options.release_file:
-            parser.error("Fixture preparation requires --common-env-file and --release-file")
+        if not options.common_env_file or not options.example_env_file:
+            parser.error("Fixture preparation requires --common-env-file and --example-env-file")
         if not options.project_name:
             parser.error("Fixture preparation requires --project-name")
         try:
@@ -913,12 +911,12 @@ def main():
             parser.exit(1, f"Fixture preparation failed: {error}\n")
         return
     if options.profile or options.backup_profile or options.host_ingress is not None:
-        parser.error("Fixture overrides require --fixture-env-file")
+        parser.error("Fixture overrides require --release-file")
     try:
         mode = options.mode
-        if options.template:
+        if options.example_env_file:
             setup = Path(__file__).resolve().parents[1] / "deploy/setup-env.sh"
-            subprocess.run(["bash", setup, options.env_file, options.template], check=True)
+            subprocess.run(["bash", setup, options.env_file, options.example_env_file], check=True)
             if mode == "interactive" and not sys.stdin.isatty():
                 mode = "fix"
         ConfigurationPreparation(options.env_file, dev=options.dev, mode=mode).run()

@@ -50,9 +50,10 @@ def test_ephemeral_refuses_to_mutate_a_persistent_project(
 
 
 @pytest.mark.parametrize("environment", ["dev", "ephemeral"])
-def test_rm_prod_requires_a_distinct_project(environment: str) -> None:
+@pytest.mark.parametrize("target", ["prepare-prod", "rm-prod"])
+def test_prod_requires_a_distinct_project(target: str, environment: str) -> None:
     result = _make(
-        "rm-prod",
+        target,
         "CONFIRM=rm-prod",
         "DEV_COMPOSE_PROJECT=existing-dev",
         "EPHEMERAL_COMPOSE_PROJECT=existing-ephemeral",
