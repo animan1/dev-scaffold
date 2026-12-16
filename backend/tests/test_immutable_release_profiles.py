@@ -356,15 +356,41 @@ def test_verify_dev_requires_a_configured_port(tmp_path: Path) -> None:
     assert f"Missing HTTP_PORT. Checked {common} and {private}." in result.stderr
 
 
+def _record_release_profile(checkout: Path, profile: str) -> Path:
+    subprocess.run(["git", "init", "-q"], cwd=checkout, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.test",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "fixture",
+        ],
+        cwd=checkout,
+        check=True,
+    )
+    revision = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=checkout, text=True
+    ).strip()
+    releases = checkout / "deploy/releases"
+    releases.mkdir(parents=True)
+    manifest = releases / f"{revision}.env"
+    manifest.write_text(f"SCAFFOLD_PROFILE={profile}\n")
+    return manifest
+
+
 def test_verify_ephemeral_uses_private_ingress_settings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     private = tmp_path / "ephemeral.env"
-    manifest = tmp_path / "release.env"
-    manifest.write_text("SCAFFOLD_PROFILE=server-rendered-django\n")
+    _record_release_profile(tmp_path, "server-rendered-django")
     private.write_text(
         "VERIFY_ROUTE=origin\nHOST_INGRESS=0\nHTTP_PORT=18082\nHTTPS_PORT=29445\nHTTPS_CA=/example/certs/server.crt\n"
-        "COMPOSE_PROJECT_NAME=test-ephemeral\nRELEASE_FILE=/obsolete.env\n"
+        "COMPOSE_PROJECT_NAME=test-ephemeral\n"
     )
     prod = tmp_path / "prod.env"
     prod.write_text("HOST_INGRESS=1\nHTTPS_PORT=19445\n")
@@ -382,12 +408,13 @@ def test_verify_ephemeral_uses_private_ingress_settings(
     result = subprocess.run(
         [
             "make",
+            "-f",
+            str(_repository_root() / "Makefile"),
             "verify-ephemeral",
             f"EPHEMERAL_ENV_FILE={private}",
             f"PROD_ENV_FILE={prod}",
-            f"RELEASE_FILE={manifest}",
         ],
-        cwd=_repository_root(),
+        cwd=tmp_path,
         capture_output=True,
         text=True,
         check=False,
@@ -404,13 +431,12 @@ def test_verify_ephemeral_uses_private_ingress_settings(
 def test_integration_restarts_application_after_failed_file_probe(
     profile: str, service: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    manifest = tmp_path / "release.env"
-    manifest.write_text(f"SCAFFOLD_PROFILE={profile}\n")
+    manifest = _record_release_profile(tmp_path, profile)
     private = tmp_path / "ephemeral.env"
     private.write_text("VERIFY_ROUTE=origin\nHOST_INGRESS=1\nHTTP_PORT=18082\n")
     log = tmp_path / "operations"
     compose = tmp_path / "compose"
-    compose.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$OPERATION_LOG"\n')
+    compose.write_text('#!/bin/sh\nshift 2\nprintf "%s\\n" "$*" >> "$OPERATION_LOG"\n')
     compose.chmod(0o755)
     curl = tmp_path / "curl"
     curl.write_text('#!/bin/sh\nfor url; do :; done\nprintf "%s\\n" "$url" >> "$OPERATION_LOG"\n')
@@ -421,12 +447,13 @@ def test_integration_restarts_application_after_failed_file_probe(
     result = subprocess.run(
         [
             "make",
+            "-f",
+            str(_repository_root() / "Makefile"),
             "integration-test-ephemeral",
             f"EPHEMERAL_ENV_FILE={private}",
-            f"COMPOSE_EPHEMERAL={compose}",
-            f"RELEASE_FILE={manifest}",
+            f"COMPOSE_EPHEMERAL_BASE={compose}",
         ],
-        cwd=_repository_root(),
+        cwd=tmp_path,
         capture_output=True,
         text=True,
         check=False,

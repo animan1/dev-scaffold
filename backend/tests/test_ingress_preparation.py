@@ -26,6 +26,7 @@ def test_saved_tls_mode_selects_the_production_verification_url(
             str(root / "scripts/validate_prod_config.py"),
             str(private),
         ],
+        cwd=root / "scripts",
         check=True,
     )
     assert private.read_text() == (
@@ -77,6 +78,7 @@ def test_prepare_ingress_port_saves_only_missing_configuration(
             "1" if answer is not None else "0",
         ],
         input=f"{answer}\n" if answer is not None else "",
+        cwd=root / "scripts",
         text=True,
         capture_output=True,
     )
@@ -133,6 +135,7 @@ def test_ingress_contract_for_both_origin_services(
             public,
         ],
         input=json.dumps([config, application]),
+        cwd=root / "scripts",
         text=True,
         capture_output=True,
     )

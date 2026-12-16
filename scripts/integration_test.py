@@ -44,12 +44,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("common", type=Path)
     parser.add_argument("private", type=Path)
-    parser.add_argument("--manifest", type=Path)
     parser.add_argument("--compose", nargs=argparse.REMAINDER, required=True)
     options = parser.parse_args()
     try:
-        settings = load_verification_settings(options.common, options.private, manifest=options.manifest)
-        integration_test(settings, options.compose)
+        settings = load_verification_settings(options.common, options.private)
+        integration_test(settings, [*options.compose, "--env-file", str(settings.manifest)])
     except (ValueError, KeyError, OSError, Rejected, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Integration check failed: {error}\n")
 

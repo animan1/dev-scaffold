@@ -19,6 +19,8 @@ from ipaddress import IPv6Address, ip_address
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
+from lifecycle_config import fixture_configuration
+
 
 class ConfigurationError(Exception):
     """Invalid preparation input with a message safe to display."""
@@ -826,60 +828,18 @@ class ConfigurationPreparation:
 
 
 def prepare_fixture(options):
-    from lifecycle_config import (
-        load_inputs, read_inputs, require_input, require_port, write_inputs,
+    settings = fixture_configuration(
+        Path(options.env_file), options.common_env_file, options.example_env_file,
+        project=options.project_name, host_ingress=options.host_ingress,
+        profile=options.profile, backup_profile=options.backup_profile,
     )
-    from profile_metadata import APPLICATIONS, BACKUPS
-
-    path = Path(options.env_file).absolute()
-    publication = path.parent / "publication"
-    certs = path.parent / "certs"
-    common, fixture = options.common_env_file, options.example_env_file
-    keys = (
-        "HOST_INGRESS", "HOST_INGRESS_HOST", "HTTP_PORT", "HTTPS_PORT",
-        "VERIFY_ROUTE", "DJANGO_SECRET_KEY",
-        "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "BACKUP_PASSWORD",
+    settings.write()
+    settings.publication.mkdir(parents=True, exist_ok=True)
+    settings.publication.chmod(0o2770)
+    prepare_local_tls(
+        settings.host, generate=True, fix=True, directory=settings.certificates,
+        days=1, renew_before=3600,
     )
-    inputs = load_inputs(common, fixture, keys)
-    if options.host_ingress:
-        inputs["HOST_INGRESS"] = options.host_ingress
-    for key in keys:
-        require_input(inputs, key, common, fixture)
-    profile_keys = ("SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE")
-    defaults = read_inputs(common, profile_keys)
-    profile = options.profile or require_input(defaults, profile_keys[0], common)
-    backup = options.backup_profile or require_input(defaults, profile_keys[1], common)
-    if profile not in APPLICATIONS or backup not in BACKUPS:
-        raise ConfigurationError("Unknown scaffold application or backup profile")
-    host = inputs["HOST_INGRESS_HOST"]
-    ingress = inputs["HOST_INGRESS"]
-    if ingress not in ("0", "1"):
-        raise ConfigurationError("HOST_INGRESS must be 0 or 1")
-    user, password, database = (
-        quote(inputs[key], safe="") for key in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
-    )
-    http_port = require_port(inputs["HTTP_PORT"], "HTTP_PORT")
-    https_port = require_port(inputs["HTTPS_PORT"], "HTTPS_PORT")
-    values = {
-        **inputs,
-        "SCAFFOLD_PROFILE": profile,
-        "SCAFFOLD_BACKUP_PROFILE": backup,
-        "COMPOSE_PROJECT_NAME": options.project_name,
-        "HOST_INGRESS_PORT": http_port,
-        "HTTPS_PORT": https_port,
-        "INGRESS_CERTS_PATH": certs,
-        "PROD_ENV_FILE": path,
-        "HTTPS_CA": certs / "server.crt",
-        "DJANGO_ALLOWED_HOSTS": f"localhost,127.0.0.1,{host}",
-        "DJANGO_CSRF_TRUSTED_ORIGINS": f"https://{host}",
-        "DATABASE_URL": f"postgresql://{user}:{password}@db:5432/{database}",
-        "BACKUP_PUBLICATION_PATH": publication,
-        "BACKUP_RUNTIME_GID": os.getgid(),
-    }
-    publication.mkdir(parents=True, exist_ok=True)
-    publication.chmod(0o2770)
-    prepare_local_tls(host, generate=True, fix=True, directory=certs, days=1, renew_before=3600)
-    write_inputs(path, values)
 
 
 def main():

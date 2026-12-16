@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from lifecycle_config import read_inputs, require_input
+from lifecycle_config import host_ingress_settings
 from profile_metadata import PROFILES
 
 from validate_prod_config import ConfigurationError, validate_ingress
@@ -16,17 +16,15 @@ def main():
     parser.add_argument("env_file", type=Path)
     options = parser.parse_args()
     try:
-        settings = read_inputs(
-            options.env_file, ("HOST_INGRESS", "HOST_INGRESS_HOST", "SCAFFOLD_PROFILE")
-        )
         config = json.load(sys.stdin)
-        if require_input(settings, "HOST_INGRESS", options.env_file) == "0":
+        settings = host_ingress_settings(options.env_file)
+        if settings is None:
             return
-        profile = require_input(settings, "SCAFFOLD_PROFILE", options.env_file)
+        profile, host = settings
         application = config["services"][PROFILES[profile].application]["environment"]
         validate_ingress(
             config, application,
-            public_host=require_input(settings, "HOST_INGRESS_HOST", options.env_file),
+            public_host=host,
         )
     except ConfigurationError as error:
         parser.exit(1, f"{error}\n")

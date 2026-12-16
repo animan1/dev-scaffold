@@ -1,10 +1,16 @@
 """Read lifecycle settings and recorded release metadata."""
 
+import os
 import shlex
 import subprocess
 import tempfile
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
+from urllib.parse import quote
+
+from profile_metadata import APPLICATIONS, BACKUPS
+from release_bundle import manifest_values
 
 
 def read_inputs(path, keys=None):
@@ -49,8 +55,6 @@ def require_input(values, key, *paths):
 def load_profile(common, *, manifest=None):
     key = "SCAFFOLD_PROFILE"
     if manifest is not None:
-        from release_bundle import manifest_values
-
         return require_input(manifest_values(manifest), key, manifest)
     return require_input(read_inputs(common, (key,)), key, common)
 
@@ -60,12 +64,79 @@ def require_port(value, key):
         raise ValueError(f"{key} must be a TCP port from 1 to 65535")
     return int(value)
 
+
+def host_ingress_settings(path):
+    values = read_inputs(path, ("HOST_INGRESS", "HOST_INGRESS_HOST", "SCAFFOLD_PROFILE"))
+    if require_input(values, "HOST_INGRESS", path) == "0":
+        return None
+    return (
+        require_input(values, "SCAFFOLD_PROFILE", path),
+        require_input(values, "HOST_INGRESS_HOST", path),
+    )
+
+
+@dataclass(frozen=True)
+class FixtureConfiguration:
+    path: Path
+    host: str
+    publication: Path
+    certificates: Path
+    _values: dict
+
+    def write(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        write_inputs(self.path, self._values)
+
+
+def fixture_configuration(path, common, example, *, project, host_ingress, profile, backup_profile):
+    path = path.absolute()
+    publication = path.parent / "publication"
+    certificates = path.parent / "certs"
+    keys = (
+        "HOST_INGRESS", "HOST_INGRESS_HOST", "HTTP_PORT", "HTTPS_PORT",
+        "VERIFY_ROUTE", "DJANGO_SECRET_KEY",
+        "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "BACKUP_PASSWORD",
+    )
+    inputs = load_inputs(common, example, keys)
+    if host_ingress:
+        inputs["HOST_INGRESS"] = host_ingress
+    for key in keys:
+        require_input(inputs, key, common, example)
+    defaults = read_inputs(common, ("SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE"))
+    profile = profile or require_input(defaults, "SCAFFOLD_PROFILE", common)
+    backup = backup_profile or require_input(defaults, "SCAFFOLD_BACKUP_PROFILE", common)
+    if profile not in APPLICATIONS or backup not in BACKUPS:
+        raise ValueError("Unknown scaffold application or backup profile")
+    host = inputs["HOST_INGRESS_HOST"]
+    if inputs["HOST_INGRESS"] not in ("0", "1"):
+        raise ValueError("HOST_INGRESS must be 0 or 1")
+    user, password, database = (
+        quote(inputs[key], safe="") for key in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
+    )
+    values = {
+        **inputs,
+        "SCAFFOLD_PROFILE": profile,
+        "SCAFFOLD_BACKUP_PROFILE": backup,
+        "COMPOSE_PROJECT_NAME": project,
+        "HOST_INGRESS_PORT": require_port(inputs["HTTP_PORT"], "HTTP_PORT"),
+        "HTTPS_PORT": require_port(inputs["HTTPS_PORT"], "HTTPS_PORT"),
+        "INGRESS_CERTS_PATH": certificates,
+        "PROD_ENV_FILE": path,
+        "HTTPS_CA": certificates / "server.crt",
+        "DJANGO_ALLOWED_HOSTS": f"localhost,127.0.0.1,{host}",
+        "DJANGO_CSRF_TRUSTED_ORIGINS": f"https://{host}",
+        "DATABASE_URL": f"postgresql://{user}:{password}@db:5432/{database}",
+        "BACKUP_PUBLICATION_PATH": publication,
+        "BACKUP_RUNTIME_GID": os.getgid(),
+    }
+    return FixtureConfiguration(path, host, publication, certificates, values)
+
+
 @dataclass(frozen=True)
 class VerificationSettings:
     common: Path
     private: Path
     _values: dict[str, str]
-    _manifest: Path | None
 
     def _required(self, key):
         return require_input(self._values, key, self.common, self.private)
@@ -105,10 +176,8 @@ class VerificationSettings:
     def ca(self):
         return self._required("HTTPS_CA")
 
-    @property
+    @cached_property
     def manifest(self):
-        if self._manifest is not None:
-            return self._manifest
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
         return Path("deploy/releases") / f"{revision}.env"
 
@@ -117,9 +186,9 @@ class VerificationSettings:
         return self._required("COMPOSE_PROJECT_NAME")
 
 
-def load_verification_settings(common, private, *, manifest=None):
+def load_verification_settings(common, private):
     keys = (
         "VERIFY_ROUTE", "APP_HOST", "HOST_INGRESS", "HOST_INGRESS_HOST",
         "HTTP_PORT", "HTTPS_PORT", "HTTPS_CA", "COMPOSE_PROJECT_NAME",
     )
-    return VerificationSettings(common, private, load_inputs(common, private, keys), manifest)
+    return VerificationSettings(common, private, load_inputs(common, private, keys))

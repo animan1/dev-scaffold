@@ -13,7 +13,9 @@ import pytest
 
 def _module() -> SimpleNamespace:
     root = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
-    return SimpleNamespace(**runpy.run_path(str(root / "scripts/validate_prod_config.py")))
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.syspath_prepend(str(root / "scripts"))
+        return SimpleNamespace(**runpy.run_path(str(root / "scripts/validate_prod_config.py")))
 
 
 @pytest.mark.parametrize(

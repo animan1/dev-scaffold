@@ -119,6 +119,7 @@ def test_directory_prompt_tab_completion(
     directory = tmp_path / "host backups"
     directory.mkdir()
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PYTHONPATH", str(_repo_root() / "scripts"))
     command = [
         sys.executable,
         "-c",
@@ -653,6 +654,7 @@ def test_production_input_validation_checks_resolved_credentials_without_leaking
                 }
             }
         ),
+        cwd=_repo_root() / "scripts",
         capture_output=True,
         text=True,
     )
