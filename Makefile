@@ -347,7 +347,7 @@ wait-ephemeral: ## Wait for ephemeral release health
 wait-dev wait-prod wait-ephemeral: wait-%:
 	@python3 "$(SCAFFOLD_ROOT)scripts/wait_for_health.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)"
 
-.PHONY: verify-dev verify-prod
+.PHONY: verify-dev verify-prod verify-ephemeral
 verify-dev: ## Check development health, static delivery, and homepage
 verify-dev verify-prod verify-ephemeral: verify-%:
 	@python3 "$(SCAFFOLD_ROOT)scripts/verify.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)"
@@ -433,39 +433,16 @@ EPHEMERAL_PROJECT_TARGETS := down-ephemeral verify-ephemeral integration-test-ep
 $(EPHEMERAL_PROJECT_TARGETS): CHECKED_ENV = EPHEMERAL
 $(EPHEMERAL_PROJECT_TARGETS): check-project
 EPHEMERAL_CERTS_PATH := $(dir $(abspath $(EPHEMERAL_ENV_FILE)))certs
-EPHEMERAL_HTTPS_URL = https://127.0.0.1:$(EPHEMERAL_HTTPS_PORT)
-EPHEMERAL_CURL = curl -fsS --cacert "$(EPHEMERAL_CERTS_PATH)/server.crt" -H 'Host: $(HOST_INGRESS_HOST)'
-RECORD_EPHEMERAL_CHECK = containers="$$( $(COMPOSE_EPHEMERAL) ps -q $(APPLICATION_SERVICE) $(PROD_WEB_SERVICE) )" && \
-	python3 "$(SCAFFOLD_ROOT)scripts/record_runtime_check.py" "$(RELEASE_FILE)" "$(SCAFFOLD_PROFILE)" \
-		"$(EPHEMERAL_COMPOSE_PROJECT)" "$(HOST_INGRESS)" "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)" "$(1)" "$$containers"
-
-.PHONY: verify-ephemeral
 %-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
-ifeq ($(HOST_INGRESS),1)
-EPHEMERAL_URL_ROOT = http://127.0.0.1:$(EPHEMERAL_HTTP_PORT)
-EPHEMERAL_CURL_CMD = curl -fsS -H 'Host: $(HOST_INGRESS_HOST)' -H 'X-Forwarded-Proto: https'
-else
-EPHEMERAL_URL_ROOT = $(EPHEMERAL_HTTPS_URL)
-EPHEMERAL_CURL_CMD = $(EPHEMERAL_CURL)
-endif
 
 .PHONY: verify-monitoring-config
 verify-monitoring-config: prepare-ephemeral ## Validate the optional monitoring Compose profile
 	$(COMPOSE_EPHEMERAL) $(if $(MONITORING_COMPOSE_FILE),-f $(MONITORING_COMPOSE_FILE)) --profile monitoring config --quiet
 
 .PHONY: integration-test-ephemeral
-integration-test-ephemeral: wait-ephemeral ## Check database writes and file delivery in the ephemeral release
-	$(COMPOSE_EPHEMERAL) exec -T $(APPLICATION_SERVICE) python -m app.manage test_deployment
-	$(if $(EPHEMERAL_MEDIA_SMOKE),$(COMPOSE_EPHEMERAL) exec -T $(APPLICATION_SERVICE) \
-		sh -c "printf 'MEDIA_OK\\n' > $(EPHEMERAL_MEDIA_SMOKE)")
-	@set -eo pipefail; \
-		$(COMPOSE_EPHEMERAL) stop $(APPLICATION_SERVICE); \
-		trap '$(COMPOSE_EPHEMERAL) start $(APPLICATION_SERVICE)' EXIT; \
-		$(EPHEMERAL_CURL_CMD) '$(EPHEMERAL_URL_ROOT)/static/smoketest.txt' | grep -q 'STATIC_OK'; \
-		if [ -n "$(EPHEMERAL_MEDIA_SMOKE)" ]; then \
-			$(EPHEMERAL_CURL_CMD) '$(EPHEMERAL_URL_ROOT)$(EPHEMERAL_MEDIA_SMOKE)' | grep -q 'MEDIA_OK'; \
-		fi
-	@$(call RECORD_EPHEMERAL_CHECK,integration-check)
+integration-test-ephemeral: ## Check database writes and file delivery in the ephemeral release
+	@python3 "$(SCAFFOLD_ROOT)scripts/integration_test.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)" \
+		--compose env $(COMPOSE_EPHEMERAL)
 
 .PHONY: prepare-ephemeral
 prepare-ephemeral: ## Prepare isolated, non-secret release smoke-test configuration

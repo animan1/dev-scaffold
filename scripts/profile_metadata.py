@@ -3,7 +3,22 @@
 import argparse
 import json
 
-APPLICATIONS = ("react-vite", "server-rendered-django")
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class ApplicationProfile:
+    homepage_pattern: str
+    application: str
+    web: str
+    media_probe: str | None = None
+
+
+PROFILES = {
+    "react-vite": ApplicationProfile(r'dev-scaffold|id="root"', "backend", "nginx"),
+    "server-rendered-django": ApplicationProfile("<main", "app", "web", "/media/release-smoketest.txt"),
+}
+APPLICATIONS = tuple(PROFILES)
 BACKUPS = ("none", "immutable-backup")
 
 

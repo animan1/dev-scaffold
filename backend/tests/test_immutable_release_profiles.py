@@ -43,15 +43,8 @@ def test_react_release_path_remains_selected_by_the_react_profile() -> None:
     assert "--env-file deploy/releases/" in verify
     assert "HOST_INGRESS_PORT=18082 PROD_HTTPS_PORT=18445" in verify
     assert "VERIFY_ROUTE=origin" in verify
-    write_probe = integration.index("exec -T backend python -m app.manage test_deployment")
-    ready_probe = integration.index("scripts/wait_for_health.py")
-    assert ready_probe < write_probe
-    assert integration.index('"integration-check"') > integration.index("stop backend")
-    assert write_probe < integration.index("stop backend")
-    assert "stop backend" in integration
-    assert "start backend" in integration
-    assert "/static/smoketest.txt" in integration
-    assert "/media/" not in integration
+    assert "scripts/integration_test.py" in integration
+    assert "docker-compose.ephemeral.yml" in integration
     assert "docker-compose.ephemeral.yml" in logs
     assert "logs -f --tail=200" in logs
     assert "pull backend nginx" in initialize
@@ -392,6 +385,56 @@ def test_verify_ephemeral_uses_private_ingress_settings(
     assert log.read_text().splitlines()[0] == "https://127.0.0.1:29445/api/healthz"
 
 
+@pytest.mark.parametrize(
+    ("profile", "service"),
+    [("react-vite", "backend"), ("server-rendered-django", "app")],
+)
+def test_integration_restarts_application_after_failed_file_probe(
+    profile: str, service: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = tmp_path / "release.env"
+    manifest.write_text(f"SCAFFOLD_PROFILE={profile}\n")
+    private = tmp_path / "ephemeral.env"
+    private.write_text(
+        f"VERIFY_ROUTE=origin\nHOST_INGRESS=1\nHTTP_PORT=18082\nRELEASE_FILE={manifest}\n"
+    )
+    log = tmp_path / "operations"
+    compose = tmp_path / "compose"
+    compose.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$OPERATION_LOG"\n')
+    compose.chmod(0o755)
+    curl = tmp_path / "curl"
+    curl.write_text('#!/bin/sh\nfor url; do :; done\nprintf "%s\\n" "$url" >> "$OPERATION_LOG"\n')
+    curl.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("OPERATION_LOG", str(log))
+
+    result = subprocess.run(
+        [
+            "make",
+            "integration-test-ephemeral",
+            f"EPHEMERAL_ENV_FILE={private}",
+            f"COMPOSE_EPHEMERAL={compose}",
+        ],
+        cwd=_repository_root(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "Static smoke test did not return STATIC_OK" in result.stderr
+    operations = log.read_text().splitlines()
+    assert operations[:2] == [
+        "http://127.0.0.1:18082/api/healthz",
+        f"exec -T {service} python -m app.manage test_deployment",
+    ]
+    assert operations[-3:] == [
+        f"stop {service}",
+        "http://127.0.0.1:18082/static/smoketest.txt",
+        f"start {service}",
+    ]
+    assert not manifest.with_suffix(".integration-check.json").exists()
+
+
 def test_server_rendered_release_path_builds_and_tests_its_exact_images() -> None:
     build = _make("server-rendered-django", "--dry-run", "build")
     verify = _make("server-rendered-django", "--dry-run", "up-ephemeral", "HOST_INGRESS=0")
@@ -417,15 +460,8 @@ def test_server_rendered_release_path_builds_and_tests_its_exact_images() -> Non
     assert "up -d --no-build db app" not in verify
     assert "exec -T app python -m app.manage migrate" not in verify
     assert "scripts/verify.py" in smoke
-    before_stop, after_stop = integration.split("stop app", 1)
-    assert before_stop.index("scripts/wait_for_health.py") < (
-        before_stop.index("exec -T app python -m app.manage test_deployment")
-    )
-    assert "/media/release-smoketest.txt" in before_stop
-    assert "start app" in after_stop
-    for path in ("static/smoketest.txt", "media/release-smoketest.txt"):
-        url = f"https://127.0.0.1:18445/{path}"
-        assert url in after_stop
+    assert "scripts/integration_test.py" in integration
+    assert "profiles/server-rendered-django/standalone.compose.yml" in integration
     assert "profiles/server-rendered-django/release.compose.yml" in logs
     assert "logs -f --tail=200" in logs
 

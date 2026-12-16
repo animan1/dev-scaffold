@@ -4,6 +4,7 @@ import argparse
 import subprocess
 from pathlib import Path
 from time import time
+from types import SimpleNamespace
 
 from check_release_images import recorded_images
 from release_bundle import Rejected, image_id, write_json_atomic
@@ -53,6 +54,25 @@ def record(options):
         },
     )
     print(f"Recorded ephemeral validation in {path}")
+
+
+def record_running(settings, profile, check):
+    project = settings.project
+    containers = "\n".join(
+        subprocess.check_output(
+            [
+                "docker", "ps", "-q", "--filter", f"label=com.docker.compose.project={project}",
+                "--filter", f"label=com.docker.compose.service={service}",
+            ],
+            text=True,
+        )
+        for service in (profile.application, profile.web)
+    )
+    record(SimpleNamespace(
+        manifest=settings.manifest, profile=settings.profile, project=project,
+        backend=profile.application, web=profile.web, check=check,
+        host_ingress=str(int(settings.host_ingress)), containers=containers, require_backup=False,
+    ))
 
 
 def main():
