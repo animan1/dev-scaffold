@@ -92,14 +92,13 @@ The application origin remains loopback-only. HTTP at
 locally generated certificate causes the expected browser warning. `smoke`
 accepts that test certificate and verifies the redirect, customer page, admin
 redirect, and secure CSRF cookie. `down` stops the stack while preserving its
-database, static, and media volumes. Override `EPHEMERAL_HTTP_PORT` and
-`EPHEMERAL_HTTPS_PORT` when those loopback ports are occupied.
+database, static, and media volumes. Set `HTTP_PORT` and `HTTPS_PORT` in the selected ephemeral example when those loopback ports are occupied.
 
 In a downstream repository that selects this profile, the equivalent commands
-are `make up-ephemeral HOST_INGRESS=0`, `make verify-ephemeral HOST_INGRESS=0`,
-and `make down-ephemeral HOST_INGRESS=0`. These use the production standalone
-ingress with disposable certificates and separate ports. `make rm-ephemeral
-HOST_INGRESS=0` removes disposable test volumes.
+are `make prepare-ephemeral EXTRA_ARGS='--host-ingress 0'` followed by
+`make up-ephemeral`, `make verify-ephemeral`, and `make down-ephemeral`.
+These use standalone ingress with disposable certificates and separate ports.
+`make rm-ephemeral` removes disposable test volumes.
 `make up-prod` uses the same recorded deployment with production configuration.
 
 ## Select the profile

@@ -26,6 +26,7 @@ def test_saved_tls_mode_selects_the_production_verification_url(
             str(root / "scripts/validate_prod_config.py"),
             str(private),
         ],
+        cwd=root / "scripts",
         check=True,
     )
     assert private.read_text() == (
@@ -77,6 +78,7 @@ def test_prepare_ingress_port_saves_only_missing_configuration(
             "1" if answer is not None else "0",
         ],
         input=f"{answer}\n" if answer is not None else "",
+        cwd=root / "scripts",
         text=True,
         capture_output=True,
     )
@@ -133,9 +135,72 @@ def test_ingress_contract_for_both_origin_services(
             public,
         ],
         input=json.dumps([config, application]),
+        cwd=root / "scripts",
         text=True,
         capture_output=True,
     )
     assert (result.returncode == 0) is accepted
     assert "private" not in result.stdout + result.stderr
     assert "secret" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
+@pytest.mark.parametrize("backup_profile", ["none", "immutable-backup"])
+def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(
+    tmp_path: Path, profile: str, backup_profile: str
+) -> None:
+    root = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
+    private = tmp_path / "ephemeral.env"
+    example = tmp_path / "example.env"
+    defaults = (root / "deploy/.env.ephemeral.example").read_text()
+    example.write_text(
+        defaults.replace("HTTP_PORT=18082", "HTTP_PORT=28082").replace(
+            "HTTPS_PORT=18445", "HTTPS_PORT=28445"
+        )
+        + "HOST_INGRESS_HOST=tenant.example\n"
+    )
+    command = [
+        "make",
+        "prepare-ephemeral",
+        "EPHEMERAL_COMPOSE_PROJECT=tenant-ephemeral",
+        f"EPHEMERAL_ENV_FILE={private}",
+        f"PREPARE_EXAMPLE={example}",
+    ]
+    profile_args = f"--profile {profile} --backup-profile {backup_profile}"
+    subprocess.run(
+        [*command, f"EXTRA_ARGS={profile_args} --host-ingress 1"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    )
+    assert not (tmp_path / "certs/server.crt").exists()
+    subprocess.run(
+        [*command, f"EXTRA_ARGS={profile_args} --host-ingress 0"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    )
+    inputs = dict(line.split("=", 1) for line in private.read_text().splitlines())
+    assert inputs["VERIFY_ROUTE"] == "origin"
+    assert inputs["SCAFFOLD_PROFILE"] == profile
+    assert inputs["SCAFFOLD_BACKUP_PROFILE"] == backup_profile
+    assert "RELEASE_FILE" not in inputs
+    assert inputs["HOST_INGRESS"] == "0"
+    assert inputs["HTTP_PORT"] == "28082"
+    assert inputs["HTTPS_PORT"] == "28445"
+    assert inputs["COMPOSE_PROJECT_NAME"] == "tenant-ephemeral"
+    assert inputs["HOST_INGRESS_PORT"] == "28082"
+    assert inputs["DJANGO_CSRF_TRUSTED_ORIGINS"] == "https://tenant.example"
+    assert Path(inputs["BACKUP_PUBLICATION_PATH"]).stat().st_mode & 0o7777 == 0o2770
+
+    certificate = Path(inputs["HTTPS_CA"])
+    certificate_before = certificate.stat()
+    cert_subject = subprocess.check_output(
+        ["openssl", "x509", "-in", str(certificate), "-noout", "-subject"], text=True
+    )
+    assert "tenant.example" in cert_subject
+    subprocess.run(
+        [*command, f"EXTRA_ARGS={profile_args}"], cwd=root, check=True, capture_output=True
+    )
+    assert "HOST_INGRESS=1\n" in private.read_text()
+    assert certificate.stat().st_mtime_ns == certificate_before.st_mtime_ns

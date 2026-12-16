@@ -1,5 +1,16 @@
 SCAFFOLD_ROOT := $(dir $(abspath $(firstword $(MAKEFILE_LIST))))
 COMMON_ENV_FILE := $(SCAFFOLD_ROOT)deploy/.env.common
+EPHEMERAL_ENV_FILE ?= $(CURDIR)/.tmp/ephemeral.env
+PROD_ENV_FILE ?= deploy/.env.prod
+# Capture the fixture's ingress mode before loading dev and prod settings.
+SAVED_PROD_ENV_FILE := $(PROD_ENV_FILE)
+-include $(EPHEMERAL_ENV_FILE)
+EPHEMERAL_HOST_INGRESS := $(HOST_INGRESS)
+PROD_ENV_FILE := $(SAVED_PROD_ENV_FILE)
+DATABASE_URL :=
+HTTP_PORT :=
+HTTPS_PORT :=
+HOST_INGRESS_PORT :=
 include $(COMMON_ENV_FILE)
 SHELL := /bin/bash
 PROJECT_NAME ?= $(notdir $(CURDIR))
@@ -14,25 +25,18 @@ RELEASE_WEB_TAG ?= $(RELEASE_IMAGE_PREFIX)-web:$(RELEASE_REVISION)
 RELEASE_BACKUP_TAG ?= $(RELEASE_IMAGE_PREFIX)-backup:$(RELEASE_REVISION)
 RELEASE_FILE ?= deploy/releases/$(RELEASE_REVISION).env
 RELEASE_PLATFORM ?=
-export PROD_HTTPS_PORT
 UV_IMAGE ?= ghcr.io/astral-sh/uv:0.8.17-python3.12-bookworm-slim@sha256:c6fad5e08092142ea53fc03cbebb6304c5d06a25dd53ab450114f6c5f03376a7
 SCAFFOLD_BACKUP_PROFILE ?= immutable-backup
 CI_BACKUP_PROFILES ?= immutable-backup
 DEV_ENV_FILE ?= deploy/.env.dev
-include $(SCAFFOLD_ROOT)deploy/.env.ephemeral.example
-EPHEMERAL_HTTP_PORT := $(HTTP_PORT)
-EPHEMERAL_HTTPS_PORT := $(HTTPS_PORT)
-HTTP_PORT :=
-HTTPS_PORT :=
 -include $(DEV_ENV_FILE)
 # Save the dev URL before loading production settings.
 DEV_DATABASE_URL := $(DATABASE_URL)
 APP_HOST_DEV := $(APP_HOST)
 HTTP_PORT_DEV := $(or $(DEV_HTTP_PORT),$(HTTP_PORT))
 DEV_COMPOSE_FILES = -f $(DEV_COMPOSE_FILE)
-PROD_ENV_FILE ?= deploy/.env.prod
 -include $(PROD_ENV_FILE)
-PROD_HTTPS_PORT ?= $(HTTPS_PORT)
+EPHEMERAL_HOST_INGRESS := $(or $(EPHEMERAL_HOST_INGRESS),$(HOST_INGRESS))
 DEPLOYMENT_STATE_DIR ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/dev-scaffold
 COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) \
 	$(if $(HOST_INGRESS_PORT),HOST_INGRESS_PORT="$(HOST_INGRESS_PORT)") \
@@ -42,10 +46,8 @@ COMPOSE_PROD = $(COMPOSE_PROD_BASE) --env-file $(RELEASE_FILE)
 COMPOSE_MONITOR = MONITOR_SECRETS_DIR="$(abspath deploy/secrets)" $(COMPOSE_PROD) \
 	-f $(if $(MONITORING_COMPOSE_FILE),$(MONITORING_COMPOSE_FILE),deploy/docker-compose.external-monitoring.yml) --profile monitoring
 COMPOSE_EPHEMERAL_BASE = COMPOSE_PROJECT_NAME=$(EPHEMERAL_COMPOSE_PROJECT) \
-	PROD_ENV_FILE=$(abspath $(EPHEMERAL_ENV_FILE)) HOST_INGRESS_PORT=$(EPHEMERAL_HTTP_PORT) \
-	PROD_HTTPS_PORT=$(EPHEMERAL_HTTPS_PORT) INGRESS_CERTS_PATH="$(EPHEMERAL_CERTS_PATH)" \
 	docker compose --project-directory $(COMPOSE_PROJECT_DIR) $(EPHEMERAL_COMPOSE_FILES) \
-	--env-file $(EPHEMERAL_ENV_FILE)
+	--env-file "$(EPHEMERAL_ENV_FILE)"
 COMPOSE_EPHEMERAL = $(COMPOSE_EPHEMERAL_BASE) --env-file $(RELEASE_FILE)
 RELEASE_PULL ?= $(COMPOSE) pull $(APPLICATION_SERVICE) $(PROD_WEB_SERVICE)$(if $(BACKUP_BUILD_COMMAND), backup)
 RUN_RELEASE = $(COMPOSE) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) $(APPLICATION_SERVICE)
@@ -59,7 +61,7 @@ LOCAL_TLS ?= 0
 # Capture tenant/operator input before the smoke-test placeholder default.
 PREPARE_PUBLIC_HOST := $(HOST_INGRESS_HOST)
 ifdef RELEASE_HTTP_PORT
-HOST_INGRESS_PORT ?= $(RELEASE_HTTP_PORT)
+HOST_INGRESS_PORT := $(or $(HOST_INGRESS_PORT),$(RELEASE_HTTP_PORT))
 endif
 
 .PHONY: profiles
@@ -68,7 +70,6 @@ profiles:
 		--backup '$(SCAFFOLD_BACKUP_PROFILE)' --applications $(CI_PROFILES) \
 		--backups $(CI_BACKUP_PROFILES)
 
-EPHEMERAL_ENV_FILE ?= $(CURDIR)/.tmp/ephemeral.env
 UV_RUN = uv run --project $(CONTAINER_PYTHON_PROJECT_DIR)
 PRECOMMIT_CONFIG := .pre-commit-config.yaml
 GIT_COMMON_DIR ?= $(shell git rev-parse --path-format=absolute --git-common-dir)
@@ -141,13 +142,15 @@ ci-ephemeral: ## Check source and exercise the recorded release in disposable Co
 	$(MAKE) check
 	$(MAKE) build
 	$(MAKE) image-check
-	@trap 'status=$$?; $(MAKE) rm-ephemeral HOST_INGRESS=0 || { if [ "$$status" -eq 0 ]; then exit 1; fi; }; exit "$$status"' EXIT; \
-		$(MAKE) up-ephemeral HOST_INGRESS=0 && \
-		$(MAKE) integration-test-ephemeral HOST_INGRESS=0 && \
-		$(MAKE) verify-ephemeral HOST_INGRESS=0 && \
-		$(MAKE) down-ephemeral HOST_INGRESS=0 && \
-		$(MAKE) up-ephemeral HOST_INGRESS=1 && \
-		$(MAKE) verify-ephemeral HOST_INGRESS=1
+	@trap 'status=$$?; $(MAKE) rm-ephemeral || { if [ "$$status" -eq 0 ]; then exit 1; fi; }; exit "$$status"' EXIT; \
+		$(MAKE) prepare-ephemeral EXTRA_ARGS="$(EXTRA_ARGS) --host-ingress 0" && \
+		$(MAKE) up-ephemeral && \
+		$(MAKE) integration-test-ephemeral && \
+		$(MAKE) verify-ephemeral && \
+		$(MAKE) down-ephemeral && \
+		$(MAKE) prepare-ephemeral EXTRA_ARGS="$(EXTRA_ARGS) --host-ingress 1" && \
+		$(MAKE) up-ephemeral && \
+		$(MAKE) verify-ephemeral
 
 .PHONY: publish
 publish: ## Push verified images and record their immutable digests
@@ -392,11 +395,10 @@ down-prod: ## Stop production services while preserving volumes
 
 .PHONY: rm-dev rm-prod rm-ephemeral check-project
 RM_DEV_ITEMS := containers volumes env sqlite legacy-backups caches
-rm-dev: CHECKED_ENV = DEV
 rm-dev: ## Remove selected development resources listed in CONFIRM
 	@$(if $(and $(strip $(CONFIRM)),$(if $(filter-out $(RM_DEV_ITEMS),$(CONFIRM)),,yes)),true,echo 'Run make rm-dev CONFIRM="$(RM_DEV_ITEMS)" or list only the items to remove.' >&2; exit 1)
 	@$(if $(and $(filter volumes,$(CONFIRM)),$(if $(filter containers,$(CONFIRM)),,yes)),echo 'Include containers in CONFIRM when removing volumes.' >&2; exit 1,true)
-	@$(MAKE) check-project CHECKED_ENV="$(CHECKED_ENV)"
+	@$(MAKE) check-project ENV="$(ENV)"
 	@$(if $(filter containers,$(CONFIRM)),$(COMPOSE_DEV) --profile '*' down $(if $(filter volumes,$(CONFIRM)),-v )--remove-orphans)
 	@$(if $(filter caches,$(CONFIRM)),$(RM_DEPENDENCY_CACHE))
 	@$(if $(filter sqlite,$(CONFIRM)),rm -f -- backend/src/app/db.sqlite3 backend/src/app/db.sqlite3-journal backend/src/app/db.sqlite3-wal backend/src/app/db.sqlite3-shm)
@@ -404,18 +406,16 @@ rm-dev: ## Remove selected development resources listed in CONFIRM
 	@$(if $(and $(filter env,$(CONFIRM)),$(filter $(abspath deploy/.env.dev),$(abspath $(DEV_ENV_FILE)))),rm -f -- deploy/.env.dev)
 
 rm-prod rm-ephemeral: RM_STATE_WRAPPER = python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --environment "$(@:rm-%=%)" --remove env
-rm-prod: CHECKED_ENV = PROD
 rm-prod: COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
 rm-prod: RM_PRECHECK = test "$(CONFIRM)" = rm-prod || { echo 'Run make rm-prod CONFIRM=rm-prod to remove production containers, volumes, and local release records.' >&2; exit 1; };
 rm-prod: ## Remove production volumes and local release records; requires CONFIRM=rm-prod
 
-rm-ephemeral: CHECKED_ENV = EPHEMERAL
 rm-ephemeral: COMPOSE = $(RELEASE_CONFIG_IMAGES) $(COMPOSE_EPHEMERAL_BASE)
 rm-ephemeral: RM_PRECHECK = test -f "$(EPHEMERAL_ENV_FILE)" || exit 0;
 rm-ephemeral: ## Remove ephemeral services and disposable test volumes
 
-CHECKED_PROJECT = $($(CHECKED_ENV)_COMPOSE_PROJECT)
-OTHER_ENVIRONMENTS = $(filter-out $(CHECKED_ENV),PROD DEV EPHEMERAL)
+CHECKED_PROJECT = $($(ENV)_COMPOSE_PROJECT)
+OTHER_ENVIRONMENTS = $(filter-out $(ENV),PROD DEV EPHEMERAL)
 OTHER_PROJECTS = $(foreach environment,$(OTHER_ENVIRONMENTS),$($(environment)_COMPOSE_PROJECT))
 
 check-project:
@@ -423,16 +423,14 @@ check-project:
 	@$(if $(filter $(CHECKED_PROJECT),$(OTHER_PROJECTS)),echo 'The Compose project must be distinct from both $(firstword $(OTHER_ENVIRONMENTS)) and $(lastword $(OTHER_ENVIRONMENTS)).' | tr '[:upper:]' '[:lower:]' >&2; exit 1,true)
 
 rm-prod rm-ephemeral:
-	@$(MAKE) check-project CHECKED_ENV="$(CHECKED_ENV)"
+	@$(MAKE) check-project ENV="$(ENV)"
 	@$(RM_PRECHECK) $(RM_STATE_WRAPPER) $(COMPOSE) --profile '*' down -v --remove-orphans
 
 logs-prod: ## Follow recent production logs
 
 .PHONY: initialize-ephemeral up-ephemeral down-ephemeral logs-ephemeral
-EPHEMERAL_PROJECT_TARGETS := down-ephemeral verify-ephemeral integration-test-ephemeral prepare-ephemeral
-$(EPHEMERAL_PROJECT_TARGETS): CHECKED_ENV = EPHEMERAL
+EPHEMERAL_PROJECT_TARGETS := down-ephemeral verify-ephemeral integration-test-ephemeral
 $(EPHEMERAL_PROJECT_TARGETS): check-project
-EPHEMERAL_CERTS_PATH := $(dir $(abspath $(EPHEMERAL_ENV_FILE)))certs
 %-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
 
 .PHONY: verify-monitoring-config
@@ -442,50 +440,20 @@ verify-monitoring-config: prepare-ephemeral ## Validate the optional monitoring 
 .PHONY: integration-test-ephemeral
 integration-test-ephemeral: ## Check database writes and file delivery in the ephemeral release
 	@python3 "$(SCAFFOLD_ROOT)scripts/integration_test.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)" \
-		--compose env $(COMPOSE_EPHEMERAL)
+		--compose env $(COMPOSE_EPHEMERAL_BASE)
 
-.PHONY: prepare-ephemeral
-prepare-ephemeral: ## Prepare isolated, non-secret release smoke-test configuration
-	@mkdir -p "$(dir $(EPHEMERAL_ENV_FILE))publication" "$(EPHEMERAL_CERTS_PATH)"
-	@chmod 2770 "$(dir $(EPHEMERAL_ENV_FILE))publication"
-	@printf '%s\n' \
-		'VERIFY_ROUTE=origin' \
-		'HOST_INGRESS=$(HOST_INGRESS)' \
-		'HOST_INGRESS_HOST=$(HOST_INGRESS_HOST)' \
-		'HTTP_PORT=$(EPHEMERAL_HTTP_PORT)' \
-		'HTTPS_PORT=$(EPHEMERAL_HTTPS_PORT)' \
-		'HTTPS_CA=$(EPHEMERAL_CERTS_PATH)/server.crt' \
-		'COMPOSE_PROJECT_NAME=$(EPHEMERAL_COMPOSE_PROJECT)' \
-		'RELEASE_FILE=$(RELEASE_FILE)' \
-		'DJANGO_SECRET_KEY=release-ci-only-abcdefghijklmnopqrstuvwxyz-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ' \
-		'DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,$(HOST_INGRESS_HOST)' \
-		'DJANGO_CSRF_TRUSTED_ORIGINS=https://$(HOST_INGRESS_HOST)' \
-		'POSTGRES_USER=app' \
-		'POSTGRES_PASSWORD=release-ci-only' \
-		'POSTGRES_DB=app' \
-		'DATABASE_URL=postgresql://app:release-ci-only@db:5432/app' \
-		'BACKUP_PASSWORD=ephemeral-only' \
-		'BACKUP_PUBLICATION_PATH=$(dir $(EPHEMERAL_ENV_FILE))publication' \
-		'BACKUP_RUNTIME_GID=$(shell id -g)' \
-		> "$(EPHEMERAL_ENV_FILE)"
-	@if [ ! -f "$(EPHEMERAL_CERTS_PATH)/server.key" ] || \
-		! openssl x509 -in "$(EPHEMERAL_CERTS_PATH)/server.crt" -noout -checkend 3600 >/dev/null 2>&1; then \
-		openssl req -x509 -nodes -newkey rsa:2048 \
-			-keyout "$(EPHEMERAL_CERTS_PATH)/server.key" \
-			-out "$(EPHEMERAL_CERTS_PATH)/server.crt" \
-			-days 1 -subj '/CN=$(HOST_INGRESS_HOST)' \
-			-addext 'subjectAltName=DNS:$(HOST_INGRESS_HOST),IP:127.0.0.1,DNS:localhost'; \
-	fi
-
-.PHONY: .check-ephemeral-release
-.check-ephemeral-release: prepare-ephemeral
+.PHONY: .check-release-ephemeral
+.check-release-ephemeral:
+	@$(MAKE) check-project ENV="$(ENV)"
+	@test -f "$(EPHEMERAL_ENV_FILE)" || { echo 'Run make prepare-ephemeral first.' >&2; exit 1; }
 	@set -o pipefail; $(call RELEASE_RUNTIME_IMAGES,$(COMPOSE_EPHEMERAL)) >/dev/null
-	@$(if $(filter 1,$(HOST_INGRESS)),set -o pipefail; $(COMPOSE_EPHEMERAL) config --format json | python3 "$(SCAFFOLD_ROOT)scripts/validate_ingress.py" "$(APPLICATION_SERVICE)" "$(HOST_INGRESS_HOST)")
+	@set -o pipefail; $(COMPOSE_EPHEMERAL) config --format json | \
+		python3 "$(SCAFFOLD_ROOT)scripts/validate_ingress.py" "$(EPHEMERAL_ENV_FILE)"
 
-initialize-ephemeral: .check-ephemeral-release ## Initialize test data through the recorded-release workflow
+initialize-ephemeral: .check-release-ephemeral ## Initialize test data through the recorded-release workflow
 	$(MAKE) initialize-release 'COMPOSE=$(COMPOSE_EPHEMERAL)' RELEASE_PULL=true
 
-up-ephemeral: .check-ephemeral-release ## Start the recorded release with test-environment inputs
+up-ephemeral: .check-release-ephemeral ## Start the recorded release with test-environment inputs
 	$(MAKE) deploy-release 'COMPOSE=$(COMPOSE_EPHEMERAL)' RELEASE_PULL=true
 
 down-ephemeral: ## Stop ephemeral services while preserving test volumes
@@ -528,18 +496,20 @@ up-prod-db: ## Start only the prepared production database and wait for readines
 history-prod: ## List recorded production deployments
 	@python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)"
 
-.PHONY: prepare-dev prepare-prod
+.PHONY: prepare-dev prepare-prod prepare-ephemeral
 prepare-dev: ## Prepare and validate private development inputs without starting services
-prepare-dev: CHECKED_ENV = DEV
-prepare-dev: check-project
-prepare-dev: PREPARE_ENV_FILE = $(DEV_ENV_FILE)
-prepare-dev: PREPARE_OPTIONS = --dev
+prepare-dev: EXTRA_ARGS = --dev
+prepare-dev prepare-prod: PREPARE_MODE = interactive
 prepare-prod: ## Prepare and validate private production inputs without starting services
-prepare-prod: PREPARE_ENV_FILE = $(PROD_ENV_FILE)
-prepare-dev prepare-prod:
-	@bash "$(SCAFFOLD_ROOT)deploy/setup-env.sh" "$(PREPARE_ENV_FILE)" "$(SCAFFOLD_ROOT)deploy/.env.$(@:prepare-%=%).example"
-	@mode=fix; if [ -t 0 ]; then mode=interactive; fi; \
-		python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --env-file "$(PREPARE_ENV_FILE)" $(PREPARE_OPTIONS) --mode "$$mode"
+prepare-prod: EXTRA_ARGS =
+prepare-ephemeral: ## Prepare isolated, non-secret release smoke-test configuration
+prepare-ephemeral: PREPARE_MODE = fixture
+PREPARE_EXAMPLE ?= $(SCAFFOLD_ROOT)deploy/.env.$*.example
+prepare-dev prepare-prod prepare-ephemeral: prepare-%:
+	@$(MAKE) check-project ENV="$(ENV)"
+	@python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --env-file "$(ENV_FILE)" \
+		--mode "$(PREPARE_MODE)" --example-env-file "$(PREPARE_EXAMPLE)" \
+		--common-env-file "$(COMMON_ENV_FILE)" --project-name "$($(ENV)_COMPOSE_PROJECT)" $(EXTRA_ARGS)
 
 .PHONY: .dev-compose-config .prod-compose-config
 .dev-compose-config: COMPOSE = $(COMPOSE_DEV)

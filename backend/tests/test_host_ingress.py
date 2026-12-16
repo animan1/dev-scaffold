@@ -119,6 +119,7 @@ def test_directory_prompt_tab_completion(
     directory = tmp_path / "host backups"
     directory.mkdir()
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PYTHONPATH", str(_repo_root() / "scripts"))
     command = [
         sys.executable,
         "-c",
@@ -144,7 +145,7 @@ def test_host_ingress_origin_is_loopback_http_only() -> None:
 
 def test_application_tls_redirect_uses_the_configured_https_port() -> None:
     nginx = (_repo_root() / "deploy/nginx/default.prod.conf").read_text()
-    assert "return 301 https://$host:${PROD_HTTPS_PORT}$request_uri;" in nginx
+    assert "return 301 https://$host:${HTTPS_PORT}$request_uri;" in nginx
 
 
 def test_react_standalone_tls_routes_admin_to_django() -> None:
@@ -653,6 +654,7 @@ def test_production_input_validation_checks_resolved_credentials_without_leaking
                 }
             }
         ),
+        cwd=_repo_root() / "scripts",
         capture_output=True,
         text=True,
     )
@@ -662,10 +664,17 @@ def test_production_input_validation_checks_resolved_credentials_without_leaking
 
 
 @pytest.mark.parametrize(("address", "valid"), [("127.0.0.1", True), ("0.0.0.0", False)])
-@pytest.mark.parametrize(("application", "origin"), [("backend", "nginx"), ("app", "web")])
+@pytest.mark.parametrize(
+    ("profile", "application", "origin"),
+    [("react-vite", "backend", "nginx"), ("server-rendered-django", "app", "web")],
+)
 def test_host_ingress_only_validation_checks_all_origin_bindings(
-    address: str, valid: bool, application: str, origin: str
+    tmp_path: Path, address: str, valid: bool, profile: str, application: str, origin: str
 ) -> None:
+    env_file = tmp_path / "ephemeral.env"
+    env_file.write_text(
+        f"HOST_INGRESS=1\nHOST_INGRESS_HOST=127.0.0.1\nSCAFFOLD_PROFILE={profile}\n"
+    )
     config = {
         "services": {
             application: {"environment": {"DJANGO_ALLOWED_HOSTS": "127.0.0.1"}},
@@ -681,8 +690,7 @@ def test_host_ingress_only_validation_checks_all_origin_bindings(
         [
             sys.executable,
             str(_repo_root() / "scripts/validate_ingress.py"),
-            application,
-            "127.0.0.1",
+            str(env_file),
         ],
         input=json.dumps(config),
         capture_output=True,
@@ -691,3 +699,27 @@ def test_host_ingress_only_validation_checks_all_origin_bindings(
     assert (result.returncode == 0) is valid
     if not valid:
         assert "Host-ingress origin requires loopback TCP port bindings" in result.stderr
+
+
+def test_standalone_ingress_consumes_the_compose_model(tmp_path: Path) -> None:
+    env_file = tmp_path / "ephemeral.env"
+    env_file.write_text("HOST_INGRESS=0\n")
+    model = tmp_path / "compose.json"
+    model.write_text(json.dumps({"services": {}, "x-padding": " " * (1024 * 1024)}))
+    result = subprocess.run(
+        [
+            "bash",
+            "-o",
+            "pipefail",
+            "-c",
+            'cat "$1" | "$2" "$3" "$4"',
+            "validate-ingress",
+            str(model),
+            sys.executable,
+            str(_repo_root() / "scripts/validate_ingress.py"),
+            str(env_file),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr

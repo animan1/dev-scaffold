@@ -49,6 +49,7 @@ def _arguments(tmp_path: Path) -> tuple[Path, dict[str, str], dict[str, object]]
 def test_hotfix_builds_target_platform_and_checks_same_image_ids(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
     source, values, spec = _arguments(tmp_path)
     root = tmp_path / "checkout"
     env = {"PATH": "/bin"}

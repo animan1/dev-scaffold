@@ -134,6 +134,7 @@ make setup
 make check
 make build
 make image-check
+make prepare-ephemeral
 make up-ephemeral
 make integration-test-ephemeral
 make verify-ephemeral
@@ -160,6 +161,7 @@ make setup
 make check
 make build
 make image-check
+make prepare-ephemeral
 make up-ephemeral
 make integration-test-ephemeral
 make verify-ephemeral
@@ -240,6 +242,7 @@ Replace `SNAPSHOT_ID` below with an ID from that list. Use an application checko
 compatible with the chosen snapshot. First check recovery with disposable data:
 
 ```sh
+make prepare-ephemeral
 make restore-ephemeral BACKUP_SNAPSHOT=SNAPSHOT_ID CONFIRM=restore-ephemeral
 make up-ephemeral
 make verify-ephemeral

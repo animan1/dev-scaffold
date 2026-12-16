@@ -89,6 +89,7 @@ The command saves both settings in `deploy/.env.prod`.
 ```bash
 make prepare-prod
 make build     # build once and record this commit's images
+make prepare-ephemeral
 make up-ephemeral
 make rm-ephemeral
 make up-prod     # start from the recorded images already on this host
@@ -167,8 +168,8 @@ dummy, use the actual production workflow without a second Compose project:
 ```bash
 make prepare-prod HOST_INGRESS=0 LOCAL_TLS=1 PROD_COMPOSE_PROJECT=dev-scaffold
 make build RELEASE_PLATFORM=linux/arm64
-make release-bundle-config HOST_INGRESS=0 PROD_COMPOSE_PROJECT=dev-scaffold RELEASE_BIND_ADDRESS=127.0.0.1 RELEASE_HTTP_PORT=18080 PROD_HTTPS_PORT=18443 RELEASE_CONFIG_FILE=.tmp/private-release-compose.json
-make deploy-release COMPOSE='$(COMPOSE_PROD)' HOST_INGRESS=0 PROD_COMPOSE_PROJECT=dev-scaffold RELEASE_BIND_ADDRESS=127.0.0.1 RELEASE_HTTP_PORT=18080 PROD_HTTPS_PORT=18443 RELEASE_PULL=true
+make release-bundle-config HOST_INGRESS=0 PROD_COMPOSE_PROJECT=dev-scaffold RELEASE_BIND_ADDRESS=127.0.0.1 RELEASE_HTTP_PORT=18080 HTTPS_PORT=18443 RELEASE_CONFIG_FILE=.tmp/private-release-compose.json
+make deploy-release COMPOSE='$(COMPOSE_PROD)' HOST_INGRESS=0 PROD_COMPOSE_PROJECT=dev-scaffold RELEASE_BIND_ADDRESS=127.0.0.1 RELEASE_HTTP_PORT=18080 HTTPS_PORT=18443 RELEASE_PULL=true
 make verify-prod HOST_INGRESS=0 PROD_COMPOSE_PROJECT=dev-scaffold
 ```
 
@@ -179,7 +180,7 @@ is an intentional deployment, not ordinary development smoke. Existing
 PostgreSQL volumes remain in place. The development SQLite file remains on
 disk; switching to production PostgreSQL does not migrate SQLite data.
 Port 18080 avoids the laptop's existing Cuplr listener on 8080 and redirects to
-the same Nginx service's configured HTTPS listener (`PROD_HTTPS_PORT`). The browser
+the same Nginx service's configured HTTPS listener (`HTTPS_PORT`). The browser
 health URL includes that port (`/api/health` is not a route).
 `make prepare-prod` with `HOST_INGRESS=0` and `LOCAL_TLS=1` saved in production
 configuration creates or renews a self-signed certificate for

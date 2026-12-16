@@ -48,7 +48,7 @@ def main():
     options = parser.parse_args()
     try:
         settings = load_verification_settings(options.common, options.private)
-        integration_test(settings, options.compose)
+        integration_test(settings, [*options.compose, "--env-file", str(settings.manifest)])
     except (ValueError, KeyError, OSError, Rejected, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Integration check failed: {error}\n")
 

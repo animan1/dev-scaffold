@@ -29,6 +29,41 @@ def _make(profile: str, *arguments: str) -> str:
     return result.stdout
 
 
+@pytest.mark.parametrize(
+    ("profile", "standalone"),
+    [
+        ("react-vite", "deploy/docker-compose.ephemeral.yml"),
+        ("server-rendered-django", "profiles/server-rendered-django/standalone.compose.yml"),
+    ],
+)
+def test_prepared_ingress_selects_only_the_ephemeral_overlay(
+    tmp_path: Path, profile: str, standalone: str
+) -> None:
+    fixture = tmp_path / "ephemeral.env"
+    fixture.write_text(
+        f"HOST_INGRESS=0\nPROD_ENV_FILE={fixture}\n"
+        "DATABASE_URL=postgresql://app:app@db/app\nHTTP_PORT=28082\nHOST_INGRESS_PORT=28082\n"
+    )
+    private = tmp_path / "prod.env"
+    private.write_text("HOST_INGRESS=1\n")
+    output = _make(
+        profile,
+        "--dry-run",
+        "ps-ephemeral",
+        "ps-dev",
+        "ps-prod",
+        f"EPHEMERAL_ENV_FILE={fixture}",
+        f"DEV_ENV_FILE={tmp_path / 'dev.env'}",
+        f"PROD_ENV_FILE={private}",
+    )
+    ephemeral, dev, prod = output.splitlines()
+    assert standalone in ephemeral
+    assert standalone not in prod
+    assert str(fixture) not in prod
+    assert "docker-compose.dev-postgres.yml" not in dev
+    assert "28082" not in dev + prod
+
+
 def test_react_release_path_remains_selected_by_the_react_profile() -> None:
     build = _make("react-vite", "--dry-run", "build")
     verify = _make("react-vite", "--dry-run", "up-ephemeral", "verify-ephemeral", "HOST_INGRESS=0")
@@ -41,8 +76,6 @@ def test_react_release_path_remains_selected_by_the_react_profile() -> None:
     assert "profiles/server-rendered-django" not in build
     assert "deploy/docker-compose.release.yml" in verify
     assert "--env-file deploy/releases/" in verify
-    assert "HOST_INGRESS_PORT=18082 PROD_HTTPS_PORT=18445" in verify
-    assert "VERIFY_ROUTE=origin" in verify
     assert "scripts/integration_test.py" in integration
     assert "docker-compose.ephemeral.yml" in integration
     assert "docker-compose.ephemeral.yml" in logs
@@ -114,7 +147,7 @@ def test_release_configuration_resolves_production_project_and_volumes(
                 f"PROD_COMPOSE_PROJECT={project}",
                 "SCAFFOLD_BACKUP_PROFILE=none",
                 f"HOST_INGRESS={host_ingress}",
-                "PROD_HTTPS_PORT=28043",
+                "HTTPS_PORT=28043",
                 f"PROD_ENV_FILE={os.path.relpath(private, _repository_root())}",
                 f"RELEASE_FILE={manifest}",
             )
@@ -143,10 +176,9 @@ def test_release_configuration_resolves_production_project_and_volumes(
         if profile == "react-vite" and host_ingress == "0":
             nginx = config["services"]["nginx"]
             assert nginx["ports"][1]["published"] == "28043"
-            assert nginx["environment"]["PROD_HTTPS_PORT"] == "28043"
+            assert nginx["environment"]["HTTPS_PORT"] == "28043"
             assert (
-                nginx["environment"]["NGINX_ENVSUBST_FILTER"].replace("$$", "$")
-                == "^PROD_HTTPS_PORT$"
+                nginx["environment"]["NGINX_ENVSUBST_FILTER"].replace("$$", "$") == "^HTTPS_PORT$"
             )
         assert all(
             volume["name"].startswith(f"{project}_") for volume in config["volumes"].values()
@@ -159,6 +191,23 @@ def test_release_configuration_resolves_production_project_and_volumes(
                 mount.get("volume", {}).get("nocopy", False)
                 for mount in config["services"]["app"]["volumes"]
             )
+    example = tmp_path / "ephemeral.example"
+    example.write_text(
+        (_repository_root() / "deploy/.env.ephemeral.example")
+        .read_text()
+        .replace("HTTP_PORT=18082", "HTTP_PORT=28081")
+        .replace("HTTPS_PORT=18445", "HTTPS_PORT=28044")
+    )
+    ephemeral_private = tmp_path / "ephemeral.env"
+    _make(
+        profile,
+        "prepare-ephemeral",
+        f"EXTRA_ARGS=--profile {profile} --backup-profile none --host-ingress {host_ingress}",
+        f"HOST_INGRESS={host_ingress}",
+        "EPHEMERAL_COMPOSE_PROJECT=tenant-ephemeral",
+        f"PREPARE_EXAMPLE={example}",
+        f"EPHEMERAL_ENV_FILE={ephemeral_private}",
+    )
     ephemeral = json.loads(
         _make(
             profile,
@@ -167,16 +216,12 @@ def test_release_configuration_resolves_production_project_and_volumes(
             "COMPOSE_PROD=$(COMPOSE_EPHEMERAL)",
             "SCAFFOLD_BACKUP_PROFILE=none",
             "EPHEMERAL_COMPOSE_PROJECT=tenant-ephemeral",
-            f"EPHEMERAL_ENV_FILE={os.path.relpath(private, _repository_root())}",
+            f"EPHEMERAL_ENV_FILE={ephemeral_private}",
             f"RELEASE_FILE={manifest}",
-            "EPHEMERAL_HTTP_PORT=28081",
-            "EPHEMERAL_HTTPS_PORT=28044",
-            "PROD_HTTPS_PORT=28043",
-            f"HOST_INGRESS={host_ingress}",
         )
     )
     assert ephemeral["name"] == "tenant-ephemeral"
-    assert ephemeral["services"]["db"]["environment"]["POSTGRES_PASSWORD"] == "test-only"
+    assert ephemeral["services"]["db"]["environment"]["POSTGRES_PASSWORD"] == "release-ci-only"
     assert ephemeral["services"][web]["depends_on"][application]["restart"] is True
     if host_ingress == "1":
         assert "ingress" not in ephemeral["services"]
@@ -191,7 +236,7 @@ def test_release_configuration_resolves_production_project_and_volumes(
         assert ingress["environment"]["INGRESS_HTTPS_PORT"] == "28044"
     else:
         ingress = ephemeral["services"]["nginx"]
-        assert ingress["environment"]["PROD_HTTPS_PORT"] == "28044"
+        assert ingress["environment"]["HTTPS_PORT"] == "28044"
     assert [(port["host_ip"], port["published"]) for port in ingress["ports"]] == [
         ("127.0.0.1", "28081"),
         ("127.0.0.1", "28044"),
@@ -345,15 +390,41 @@ def test_verify_dev_requires_a_configured_port(tmp_path: Path) -> None:
     assert f"Missing HTTP_PORT. Checked {common} and {private}." in result.stderr
 
 
+def _record_release_profile(checkout: Path, profile: str) -> Path:
+    subprocess.run(["git", "init", "-q"], cwd=checkout, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.test",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "fixture",
+        ],
+        cwd=checkout,
+        check=True,
+    )
+    revision = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=checkout, text=True
+    ).strip()
+    releases = checkout / "deploy/releases"
+    releases.mkdir(parents=True)
+    manifest = releases / f"{revision}.env"
+    manifest.write_text(f"SCAFFOLD_PROFILE={profile}\n")
+    return manifest
+
+
 def test_verify_ephemeral_uses_private_ingress_settings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     private = tmp_path / "ephemeral.env"
-    manifest = tmp_path / "release.env"
-    manifest.write_text("SCAFFOLD_PROFILE=server-rendered-django\n")
+    _record_release_profile(tmp_path, "server-rendered-django")
     private.write_text(
         "VERIFY_ROUTE=origin\nHOST_INGRESS=0\nHTTP_PORT=18082\nHTTPS_PORT=29445\nHTTPS_CA=/example/certs/server.crt\n"
-        f"COMPOSE_PROJECT_NAME=test-ephemeral\nRELEASE_FILE={manifest}\n"
+        "COMPOSE_PROJECT_NAME=test-ephemeral\n"
     )
     prod = tmp_path / "prod.env"
     prod.write_text("HOST_INGRESS=1\nHTTPS_PORT=19445\n")
@@ -371,11 +442,13 @@ def test_verify_ephemeral_uses_private_ingress_settings(
     result = subprocess.run(
         [
             "make",
+            "-f",
+            str(_repository_root() / "Makefile"),
             "verify-ephemeral",
             f"EPHEMERAL_ENV_FILE={private}",
             f"PROD_ENV_FILE={prod}",
         ],
-        cwd=_repository_root(),
+        cwd=tmp_path,
         capture_output=True,
         text=True,
         check=False,
@@ -392,15 +465,12 @@ def test_verify_ephemeral_uses_private_ingress_settings(
 def test_integration_restarts_application_after_failed_file_probe(
     profile: str, service: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    manifest = tmp_path / "release.env"
-    manifest.write_text(f"SCAFFOLD_PROFILE={profile}\n")
+    manifest = _record_release_profile(tmp_path, profile)
     private = tmp_path / "ephemeral.env"
-    private.write_text(
-        f"VERIFY_ROUTE=origin\nHOST_INGRESS=1\nHTTP_PORT=18082\nRELEASE_FILE={manifest}\n"
-    )
+    private.write_text("VERIFY_ROUTE=origin\nHOST_INGRESS=1\nHTTP_PORT=18082\n")
     log = tmp_path / "operations"
     compose = tmp_path / "compose"
-    compose.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$OPERATION_LOG"\n')
+    compose.write_text('#!/bin/sh\nshift 2\nprintf "%s\\n" "$*" >> "$OPERATION_LOG"\n')
     compose.chmod(0o755)
     curl = tmp_path / "curl"
     curl.write_text('#!/bin/sh\nfor url; do :; done\nprintf "%s\\n" "$url" >> "$OPERATION_LOG"\n')
@@ -411,11 +481,13 @@ def test_integration_restarts_application_after_failed_file_probe(
     result = subprocess.run(
         [
             "make",
+            "-f",
+            str(_repository_root() / "Makefile"),
             "integration-test-ephemeral",
             f"EPHEMERAL_ENV_FILE={private}",
-            f"COMPOSE_EPHEMERAL={compose}",
+            f"COMPOSE_EPHEMERAL_BASE={compose}",
         ],
-        cwd=_repository_root(),
+        cwd=tmp_path,
         capture_output=True,
         text=True,
         check=False,
@@ -541,6 +613,7 @@ def test_failed_migration_never_starts_a_persistent_application(
     prod_file = tmp_path / "production.env"
     prod_file.write_text("POSTGRES_USER=app\nPOSTGRES_PASSWORD=test-only\nPOSTGRES_DB=app\n")
     ci_env_file = tmp_path / "release-ci.env"
+    ci_env_file.write_text("HOST_INGRESS=0\n")
     arguments = tuple(
         argument.format(release_file=release_file, ci_env_file=ci_env_file)
         for argument in extra_arguments

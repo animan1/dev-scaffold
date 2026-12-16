@@ -132,7 +132,6 @@ def test_prod_and_ephemeral_use_the_same_recorded_release_workflow() -> None:
     assert "release-ci-only" not in production
     assert "pull app web" not in production
     assert "standalone.compose.yml" in ephemeral
-    assert "release-ci-only" in ephemeral
     assert "pull app web" not in ephemeral
     assert "deploy/.env.prod" not in ephemeral
 
@@ -156,17 +155,15 @@ def test_server_rendered_ephemeral_uses_local_tls_ingress() -> None:
     assert "scripts/verify.py" in smoke
     custom = _make(
         "--dry-run",
+        "prepare-ephemeral",
         "up-ephemeral",
         "verify-ephemeral",
-        "HOST_INGRESS_HOST=tenant.example",
         "SCAFFOLD_BACKUP_PROFILE=none",
         "HOST_INGRESS=0",
+        "EXTRA_ARGS=--host-ingress 0",
     ).stdout
-    assert "-subj '/CN=tenant.example'" in custom
+    assert "--host-ingress 0" in custom
     assert "docker build" not in custom
-    assert "HOST_INGRESS_HOST=tenant.example" in custom
-    assert "DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,tenant.example" in custom
-    assert "DJANGO_CSRF_TRUSTED_ORIGINS=https://tenant.example" in custom
 
 
 def test_server_rendered_production_security_fails_closed() -> None:
@@ -187,13 +184,15 @@ def test_server_rendered_profile_exposes_django_admin() -> None:
     assert 'path("admin/", admin.site.urls)' in urls
 
 
-def test_server_rendered_ephemeral_wrapper_selects_the_profile() -> None:
+def test_server_rendered_ephemeral_wrapper_selects_the_profile(tmp_path: Path) -> None:
     script = _repository_root() / "profiles/server-rendered-django/ephemeral"
     project_name = _repository_root().name
+    fixture = tmp_path / "ephemeral.env"
+    fixture.write_text("HOST_INGRESS=0\n")
 
     assert os.access(script, os.X_OK)
     output = subprocess.run(
-        [script, "up", "--dry-run"],
+        [script, "up", "--dry-run", f"EPHEMERAL_ENV_FILE={fixture}"],
         cwd=_repository_root(),
         check=True,
         capture_output=True,

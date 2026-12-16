@@ -33,7 +33,7 @@ def test_ephemeral_refuses_to_mutate_a_persistent_project(
     compose = tmp_path / "compose.sh"
     compose.write_text(f'touch "{marker}"\n')
     private = tmp_path / "ephemeral.env"
-    private.write_text("existing configuration\n")
+    private.write_text("HOST_INGRESS=0\n")
     result = _make(
         target,
         "DEV_COMPOSE_PROJECT=existing-dev",
@@ -46,13 +46,14 @@ def test_ephemeral_refuses_to_mutate_a_persistent_project(
     assert result.returncode != 0
     assert "must be distinct from both prod and dev" in result.stderr
     assert not marker.exists()
-    assert private.read_text() == "existing configuration\n"
+    assert private.read_text() == "HOST_INGRESS=0\n"
 
 
 @pytest.mark.parametrize("environment", ["dev", "ephemeral"])
-def test_rm_prod_requires_a_distinct_project(environment: str) -> None:
+@pytest.mark.parametrize("target", ["prepare-prod", "rm-prod"])
+def test_prod_requires_a_distinct_project(target: str, environment: str) -> None:
     result = _make(
-        "rm-prod",
+        target,
         "CONFIRM=rm-prod",
         "DEV_COMPOSE_PROJECT=existing-dev",
         "EPHEMERAL_COMPOSE_PROJECT=existing-ephemeral",
@@ -102,7 +103,7 @@ def test_react_profile_exposes_django_development_helpers() -> None:
 
 
 def test_down_preserves_development_volumes() -> None:
-    output = _make("--dry-run", "down-dev", "DEV_ENV_FILE=").stdout
+    output = _make("--dry-run", "down-dev", "DEV_ENV_FILE=", "DATABASE_URL=").stdout
     assert (
         "docker compose --project-directory deploy -f deploy/docker-compose.dev.yml down" in output
     )
@@ -121,7 +122,7 @@ def test_rm_dev_requires_explicit_confirmation() -> None:
 
 def test_confirmed_rm_dev_removes_development_volumes_and_cache() -> None:
     output = _make(
-        "--dry-run", "rm-dev", "CONFIRM=containers volumes caches", "DEV_ENV_FILE="
+        "--dry-run", "rm-dev", "CONFIRM=containers volumes caches", "DEV_ENV_FILE=", "DATABASE_URL="
     ).stdout
     assert (
         "docker compose --project-directory deploy -f deploy/docker-compose.dev.yml --profile '*' down -v"

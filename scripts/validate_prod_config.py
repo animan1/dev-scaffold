@@ -1,4 +1,4 @@
-"""Check or prepare development and production configuration."""
+"""Check or prepare lifecycle configuration."""
 
 import argparse
 import getpass
@@ -18,6 +18,8 @@ import time
 from ipaddress import IPv6Address, ip_address
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
+
+from lifecycle_config import fixture_configuration
 
 
 class ConfigurationError(Exception):
@@ -436,11 +438,10 @@ def prepare_ingress_port(*, path, port="", fix=True, interactive=False):
         save_prod_input(name, port, path=path)
 
 
-def prepare_local_tls(host, *, generate, fix):
-    directory = Path("deploy/nginx/certs")
+def prepare_local_tls(host, *, generate, fix, directory, days, renew_before):
     key, certificate = directory / "server.key", directory / "server.crt"
     check = ["openssl", "x509", "-in", str(certificate), "-noout", "-checkend"]
-    seconds = "86400" if fix and generate else "0"
+    seconds = str(renew_before if fix and generate else 0)
     if key.is_file() and subprocess.run(
         [*check, seconds], capture_output=True, check=False
     ).returncode == 0:
@@ -455,7 +456,7 @@ def prepare_local_tls(host, *, generate, fix):
         subprocess.run(
             [
                 "openssl", "req", "-x509", "-nodes", "-newkey", "rsa:2048",
-                "-keyout", str(key), "-out", str(certificate), "-days", "365",
+                "-keyout", str(key), "-out", str(certificate), "-days", str(days),
                 "-subj", f"/CN={host}",
                 "-addext", f"subjectAltName=DNS:{host},IP:127.0.0.1,DNS:localhost",
             ],
@@ -786,7 +787,6 @@ class ConfigurationPreparation:
 
     def prepare_environment(self, config, values, *, backup):
         ingress = values["HOST_INGRESS"]
-        local_tls = values["LOCAL_TLS"]
         public_host = values.get("HOST_INGRESS_HOST", "")
         if backup and self.fix:
             prepare_backup_group(
@@ -799,10 +799,8 @@ class ConfigurationPreparation:
         prepare_backup_paths(config, fix=self.fix, interactive=self.interactive)
         if self.fix:
             prepare_backup_paths(config, fix=False)
-        if ingress == "0" and (not self.dev or local_tls == "1"):
-            prepare_local_tls(
-                public_host or "127.0.0.1", generate=local_tls == "1", fix=self.fix
-            )
+
+    def prepare_state(self, config, values):
         if self.dev:
             return
         directory = values.get("DEPLOYMENT_STATE_DIR") or str(
@@ -823,21 +821,81 @@ class ConfigurationPreparation:
             publication = Path.home() / ".local/share" / config["name"] / "backups-publication"
             save_prod_input("BACKUP_PUBLICATION_PATH", str(publication), path=self.path)
         self.prepare_environment(config, values, backup=backup)
+        return config, values
+
+
+def prepare_fixture(settings):
+    settings.publication.mkdir(parents=True, exist_ok=True)
+    settings.publication.chmod(0o2770)
+
+
+def run_configuration(options):
+    preparation = None
+    if options.mode == "fixture":
+        settings = fixture_configuration(
+            Path(options.env_file), options.common_env_file, options.example_env_file,
+            project=options.project_name, host_ingress=options.host_ingress,
+            profile=options.profile, backup_profile=options.backup_profile,
+        )
+        settings.write()
+        prepare_fixture(settings)
+        local_tls = settings.local_tls
+        tls = dict(
+            host=settings.host, generate=True, fix=True, directory=settings.certificates,
+            days=1, renew_before=3600,
+        )
+    else:
+        mode = options.mode
+        if options.example_env_file:
+            setup = Path(__file__).resolve().parents[1] / "deploy/setup-env.sh"
+            subprocess.run(["bash", setup, options.env_file, options.example_env_file], check=True)
+            if mode == "interactive" and not sys.stdin.isatty():
+                mode = "fix"
+        preparation = ConfigurationPreparation(options.env_file, dev=options.dev, mode=mode)
+        config, values = preparation.run()
+        generate = values["LOCAL_TLS"] == "1"
+        local_tls = values["HOST_INGRESS"] == "0" and (not options.dev or generate)
+        tls = dict(
+            host=values.get("HOST_INGRESS_HOST") or "127.0.0.1", generate=generate,
+            fix=preparation.fix, directory=Path("deploy/nginx/certs"),
+            days=365, renew_before=86400,
+        )
+    if local_tls:
+        prepare_local_tls(**tls)
+    if preparation is not None:
+        preparation.prepare_state(config, values)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-f", "--env-file", required=True)
     parser.add_argument("-d", "--dev", action="store_true")
-    parser.add_argument("-m", "--mode", choices=("check", "fix", "interactive"), default="check")
+    parser.add_argument("-m", "--mode", choices=("check", "fix", "interactive", "fixture"), default="check")
+    parser.add_argument("--example-env-file", type=Path)
+    parser.add_argument("--common-env-file", type=Path)
+    parser.add_argument("--host-ingress", choices=("0", "1"))
+    parser.add_argument("--project-name")
+    parser.add_argument("--profile")
+    parser.add_argument("--backup-profile")
     options = parser.parse_args()
+    if options.example_env_file and options.mode == "check":
+        parser.error("--example-env-file requires a preparation mode")
+    if options.mode == "fixture":
+        if not options.common_env_file or not options.example_env_file:
+            parser.error("Fixture preparation requires --common-env-file and --example-env-file")
+        if not options.project_name:
+            parser.error("Fixture preparation requires --project-name")
+    elif options.profile or options.backup_profile or options.host_ingress:
+        parser.error("Fixture overrides require --mode fixture")
     try:
-        ConfigurationPreparation(options.env_file, dev=options.dev, mode=options.mode).run()
+        run_configuration(options)
     except ConfigurationError as error:
         parser.exit(1, f"{error}\n")
     except (OSError, subprocess.CalledProcessError, KeyboardInterrupt):
         parser.exit(1, "Unable to prepare the private configuration\n")
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError) as error:
+        if options.mode == "fixture" and isinstance(error, ValueError):
+            parser.exit(1, f"Fixture preparation failed: {error}\n")
         parser.exit(1, "Invalid configuration; check the private env file and Compose services\n")
 
 
