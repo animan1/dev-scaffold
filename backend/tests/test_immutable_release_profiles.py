@@ -40,21 +40,28 @@ def test_prepared_ingress_selects_only_the_ephemeral_overlay(
     tmp_path: Path, profile: str, standalone: str
 ) -> None:
     fixture = tmp_path / "ephemeral.env"
-    fixture.write_text(f"HOST_INGRESS=0\nPROD_ENV_FILE={fixture}\n")
+    fixture.write_text(
+        f"HOST_INGRESS=0\nPROD_ENV_FILE={fixture}\n"
+        "DATABASE_URL=postgresql://app:app@db/app\nHTTP_PORT=28082\nHOST_INGRESS_PORT=28082\n"
+    )
     private = tmp_path / "prod.env"
     private.write_text("HOST_INGRESS=1\n")
     output = _make(
         profile,
         "--dry-run",
         "ps-ephemeral",
+        "ps-dev",
         "ps-prod",
         f"EPHEMERAL_ENV_FILE={fixture}",
+        f"DEV_ENV_FILE={tmp_path / 'dev.env'}",
         f"PROD_ENV_FILE={private}",
     )
-    ephemeral, prod = output.splitlines()
+    ephemeral, dev, prod = output.splitlines()
     assert standalone in ephemeral
     assert standalone not in prod
     assert str(fixture) not in prod
+    assert "docker-compose.dev-postgres.yml" not in dev
+    assert "28082" not in dev + prod
 
 
 def test_react_release_path_remains_selected_by_the_react_profile() -> None:
