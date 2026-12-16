@@ -46,20 +46,21 @@ def main():
     parser.add_argument("--backup-profile", required=True, choices=BACKUPS)
     parser.add_argument("--development", action="store_true")
     parser.add_argument("--env-file")
-    parser.add_argument("--development-backup", action="store_true")
     parser.add_argument("--host-ingress", action="store_true")
     parser.add_argument("--loopback", action="store_true")
     parser.add_argument("--monitoring")
     options = vars(parser.parse_args())
     env_file = options.pop("env_file")
     try:
-        inputs = read_inputs(Path(env_file), ("DATABASE_URL",)) if env_file else {}
+        keys = ("DATABASE_URL", "DEV_COMPOSE_PROFILES")
+        inputs = read_inputs(Path(env_file), keys) if env_file else {}
     except FileNotFoundError:
         inputs = {}
     except (OSError, ValueError) as error:
         parser.error(str(error))
     postgres = urlsplit(inputs.get("DATABASE_URL", "")).scheme in ("postgres", "postgresql")
-    print(*compose_files(**options, postgres=postgres))
+    development_backup = "backup" in inputs.get("DEV_COMPOSE_PROFILES", "").split()
+    print(*compose_files(**options, postgres=postgres, development_backup=development_backup))
 
 
 if __name__ == "__main__":
