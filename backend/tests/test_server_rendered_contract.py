@@ -184,13 +184,15 @@ def test_server_rendered_profile_exposes_django_admin() -> None:
     assert 'path("admin/", admin.site.urls)' in urls
 
 
-def test_server_rendered_ephemeral_wrapper_selects_the_profile() -> None:
+def test_server_rendered_ephemeral_wrapper_selects_the_profile(tmp_path: Path) -> None:
     script = _repository_root() / "profiles/server-rendered-django/ephemeral"
     project_name = _repository_root().name
+    fixture = tmp_path / "ephemeral.env"
+    fixture.write_text("HOST_INGRESS=0\n")
 
     assert os.access(script, os.X_OK)
     output = subprocess.run(
-        [script, "up", "--dry-run"],
+        [script, "up", "--dry-run", f"EPHEMERAL_ENV_FILE={fixture}"],
         cwd=_repository_root(),
         check=True,
         capture_output=True,

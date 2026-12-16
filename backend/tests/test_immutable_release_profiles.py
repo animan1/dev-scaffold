@@ -41,13 +41,15 @@ def test_prepared_ingress_selects_only_the_ephemeral_overlay(
 ) -> None:
     fixture = tmp_path / "ephemeral.env"
     fixture.write_text(f"HOST_INGRESS=0\nPROD_ENV_FILE={fixture}\n")
+    private = tmp_path / "prod.env"
+    private.write_text("HOST_INGRESS=1\n")
     output = _make(
         profile,
         "--dry-run",
         "ps-ephemeral",
         "ps-prod",
         f"EPHEMERAL_ENV_FILE={fixture}",
-        "HOST_INGRESS=1",
+        f"PROD_ENV_FILE={private}",
     )
     ephemeral, prod = output.splitlines()
     assert standalone in ephemeral
@@ -209,7 +211,6 @@ def test_release_configuration_resolves_production_project_and_volumes(
             "EPHEMERAL_COMPOSE_PROJECT=tenant-ephemeral",
             f"EPHEMERAL_ENV_FILE={ephemeral_private}",
             f"RELEASE_FILE={manifest}",
-            f"HOST_INGRESS={1 - int(host_ingress)}",
         )
     )
     assert ephemeral["name"] == "tenant-ephemeral"

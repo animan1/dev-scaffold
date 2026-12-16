@@ -1,5 +1,20 @@
 SCAFFOLD_ROOT := $(dir $(abspath $(firstword $(MAKEFILE_LIST))))
 COMMON_ENV_FILE := $(SCAFFOLD_ROOT)deploy/.env.common
+EPHEMERAL_ENV_FILE ?= $(CURDIR)/.tmp/ephemeral.env
+PROD_ENV_FILE ?= deploy/.env.prod
+# Capture the fixture's ingress mode before loading dev and prod settings.
+SAVED_PROD_ENV_FILE := $(PROD_ENV_FILE)
+SAVED_DATABASE_URL := $(DATABASE_URL)
+SAVED_HTTP_PORT := $(HTTP_PORT)
+SAVED_HTTPS_PORT := $(HTTPS_PORT)
+SAVED_HOST_INGRESS_PORT := $(HOST_INGRESS_PORT)
+-include $(EPHEMERAL_ENV_FILE)
+EPHEMERAL_HOST_INGRESS := $(HOST_INGRESS)
+PROD_ENV_FILE := $(SAVED_PROD_ENV_FILE)
+DATABASE_URL := $(SAVED_DATABASE_URL)
+HTTP_PORT := $(SAVED_HTTP_PORT)
+HTTPS_PORT := $(SAVED_HTTPS_PORT)
+HOST_INGRESS_PORT := $(SAVED_HOST_INGRESS_PORT)
 include $(COMMON_ENV_FILE)
 SHELL := /bin/bash
 PROJECT_NAME ?= $(notdir $(CURDIR))
@@ -24,8 +39,8 @@ DEV_DATABASE_URL := $(DATABASE_URL)
 APP_HOST_DEV := $(APP_HOST)
 HTTP_PORT_DEV := $(or $(DEV_HTTP_PORT),$(HTTP_PORT))
 DEV_COMPOSE_FILES = -f $(DEV_COMPOSE_FILE)
-PROD_ENV_FILE ?= deploy/.env.prod
 -include $(PROD_ENV_FILE)
+EPHEMERAL_HOST_INGRESS := $(or $(EPHEMERAL_HOST_INGRESS),$(HOST_INGRESS))
 DEPLOYMENT_STATE_DIR ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/dev-scaffold
 COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) \
 	$(if $(HOST_INGRESS_PORT),HOST_INGRESS_PORT="$(HOST_INGRESS_PORT)") \
@@ -34,9 +49,6 @@ COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) \
 COMPOSE_PROD = $(COMPOSE_PROD_BASE) --env-file $(RELEASE_FILE)
 COMPOSE_MONITOR = MONITOR_SECRETS_DIR="$(abspath deploy/secrets)" $(COMPOSE_PROD) \
 	-f $(if $(MONITORING_COMPOSE_FILE),$(MONITORING_COMPOSE_FILE),deploy/docker-compose.external-monitoring.yml) --profile monitoring
-EPHEMERAL_HOST_INGRESS = $(if $(wildcard $(EPHEMERAL_ENV_FILE)),\
-	$(shell MAKEFLAGS= MFLAGS= $(MAKE) --no-print-directory -f "$(SCAFFOLD_ROOT)deploy/ephemeral-ingress.mk" \
-		EPHEMERAL_ENV_FILE="$(EPHEMERAL_ENV_FILE)" ingress),$(HOST_INGRESS))
 COMPOSE_EPHEMERAL_BASE = COMPOSE_PROJECT_NAME=$(EPHEMERAL_COMPOSE_PROJECT) \
 	docker compose --project-directory $(COMPOSE_PROJECT_DIR) $(EPHEMERAL_COMPOSE_FILES) \
 	--env-file "$(EPHEMERAL_ENV_FILE)"
@@ -53,7 +65,7 @@ LOCAL_TLS ?= 0
 # Capture tenant/operator input before the smoke-test placeholder default.
 PREPARE_PUBLIC_HOST := $(HOST_INGRESS_HOST)
 ifdef RELEASE_HTTP_PORT
-HOST_INGRESS_PORT ?= $(RELEASE_HTTP_PORT)
+HOST_INGRESS_PORT := $(or $(HOST_INGRESS_PORT),$(RELEASE_HTTP_PORT))
 endif
 
 .PHONY: profiles
@@ -62,7 +74,6 @@ profiles:
 		--backup '$(SCAFFOLD_BACKUP_PROFILE)' --applications $(CI_PROFILES) \
 		--backups $(CI_BACKUP_PROFILES)
 
-EPHEMERAL_ENV_FILE ?= $(CURDIR)/.tmp/ephemeral.env
 UV_RUN = uv run --project $(CONTAINER_PYTHON_PROJECT_DIR)
 PRECOMMIT_CONFIG := .pre-commit-config.yaml
 GIT_COMMON_DIR ?= $(shell git rev-parse --path-format=absolute --git-common-dir)

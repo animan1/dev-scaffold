@@ -33,7 +33,7 @@ def test_ephemeral_refuses_to_mutate_a_persistent_project(
     compose = tmp_path / "compose.sh"
     compose.write_text(f'touch "{marker}"\n')
     private = tmp_path / "ephemeral.env"
-    private.write_text("existing configuration\n")
+    private.write_text("HOST_INGRESS=0\n")
     result = _make(
         target,
         "DEV_COMPOSE_PROJECT=existing-dev",
@@ -46,7 +46,7 @@ def test_ephemeral_refuses_to_mutate_a_persistent_project(
     assert result.returncode != 0
     assert "must be distinct from both prod and dev" in result.stderr
     assert not marker.exists()
-    assert private.read_text() == "existing configuration\n"
+    assert private.read_text() == "HOST_INGRESS=0\n"
 
 
 @pytest.mark.parametrize("environment", ["dev", "ephemeral"])
