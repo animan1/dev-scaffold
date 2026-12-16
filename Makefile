@@ -29,8 +29,7 @@ PROD_ENV_FILE ?= deploy/.env.prod
 -include $(PROD_ENV_FILE)
 COMPOSE_FILE_RESOLVER = python3 "$(SCAFFOLD_ROOT)scripts/compose_files.py" \
 	--profile "$(SCAFFOLD_PROFILE)" --backup-profile "$(SCAFFOLD_BACKUP_PROFILE)"
-DEV_COMPOSE_FILES = $(or $(shell $(COMPOSE_FILE_RESOLVER) --development --env-file "$(DEV_ENV_FILE)" \
-	$(if $(filter backup,$(DEV_COMPOSE_PROFILES)),--development-backup)),$(error Unable to resolve development Compose files))
+DEV_COMPOSE_FILES = $(or $(shell $(COMPOSE_FILE_RESOLVER) --development --env-file "$(DEV_ENV_FILE)"),$(error Unable to resolve development Compose files))
 RELEASE_COMPOSE_RESOLVER = $(COMPOSE_FILE_RESOLVER) $(if $(filter 1,$(HOST_INGRESS)),--host-ingress)
 PROD_COMPOSE_FILES = $(or $(shell $(RELEASE_COMPOSE_RESOLVER) $(if $(PROD_COMPOSE_PROFILES),--monitoring "$(MONITORING_COMPOSE_FILE)")),$(error Unable to resolve production Compose files))
 PROD_HTTPS_PORT ?= $(HTTPS_PORT)

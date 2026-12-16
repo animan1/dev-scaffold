@@ -83,15 +83,17 @@ def test_react_release_path_remains_selected_by_the_react_profile() -> None:
     ],
 )
 def test_compose_resolution_keeps_profile_files_and_backup_overlay_order(
-    profile: str, dev_file: str, prod_file: str
+    tmp_path: Path, profile: str, dev_file: str, prod_file: str
 ) -> None:
+    env_file = tmp_path / ".env.dev"
+    env_file.write_text("DEV_COMPOSE_PROFILES=--profile backup\n")
     commands = _make(
         profile,
         "--dry-run",
         "ps-dev",
         "ps-prod",
         "HOST_INGRESS=0",
-        "DEV_COMPOSE_PROFILES=--profile backup",
+        f"DEV_ENV_FILE={env_file}",
         "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
     ).splitlines()
     dev, prod = (re.findall(r"(?:^| )-f (\S+)", command) for command in commands)

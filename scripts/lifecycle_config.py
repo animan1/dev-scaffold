@@ -13,9 +13,7 @@ def read_inputs(path, keys=None):
         key, separator, value = line.strip().removeprefix("export ").partition("=")
         if separator and (keys is None or key.strip() in keys):
             words = shlex.split(value, comments=True)
-            if len(words) > 1:
-                raise ValueError(f"Invalid {key.strip()} in {path}")
-            values[key.strip()] = words[0] if words else ""
+            values[key.strip()] = " ".join(words)
     return values
 
 

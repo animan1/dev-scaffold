@@ -361,8 +361,9 @@ def test_setup_builds_and_up_dev_checks_the_configured_backup_image(tmp_path: Pa
     env_file = tmp_path / ".env.dev"
     env_file.write_text("DEV_COMPOSE_PROFILES=--profile backup\nBACKUP_PASSWORD=test-only\n")
     enabled = _make(*common, f"DEV_ENV_FILE={env_file}", "up-dev").stdout
-    disabled = _make(*common, f"DEV_ENV_FILE={env_file}", "DEV_COMPOSE_PROFILES=", "up-dev").stdout
     setup = _make(*common, f"DEV_ENV_FILE={env_file}", "setup").stdout
+    env_file.write_text("DEV_COMPOSE_PROFILES=\n")
+    disabled = _make(*common, f"DEV_ENV_FILE={env_file}", "up-dev").stdout
     assert "profiles/immutable-backup/development.compose.yml" in enabled
     assert "docker image inspect" in enabled
     assert "Run make setup" in enabled
