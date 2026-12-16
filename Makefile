@@ -447,10 +447,10 @@ integration-test-ephemeral: ## Check database writes and file delivery in the ep
 .PHONY: prepare-ephemeral
 prepare-ephemeral: ## Prepare isolated, non-secret release smoke-test configuration
 prepare-ephemeral: prepare-%:
-	@python3 "$(SCAFFOLD_ROOT)scripts/prepare_ephemeral.py" "$(ENV_FILE)" \
-		--ingress "$(HOST_INGRESS)" --host "$(HOST_INGRESS_HOST)" \
-		--http-port "$(EPHEMERAL_HTTP_PORT)" --https-port "$(EPHEMERAL_HTTPS_PORT)" \
-		--project "$(EPHEMERAL_COMPOSE_PROJECT)" --release "$(RELEASE_FILE)"
+	@HOST_INGRESS="$(HOST_INGRESS)" HOST_INGRESS_HOST="$(HOST_INGRESS_HOST)" \
+		HTTP_PORT="$(EPHEMERAL_HTTP_PORT)" HTTPS_PORT="$(EPHEMERAL_HTTPS_PORT)" \
+		COMPOSE_PROJECT_NAME="$(EPHEMERAL_COMPOSE_PROJECT)" RELEASE_FILE="$(RELEASE_FILE)" \
+		python3 "$(SCAFFOLD_ROOT)scripts/prepare_ephemeral.py" "$(ENV_FILE)"
 
 .PHONY: .check-ephemeral-release
 .check-ephemeral-release: prepare-ephemeral

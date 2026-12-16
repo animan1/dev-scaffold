@@ -65,7 +65,7 @@ def test_environment_namespaces_do_not_inherit_global_compose_project(
         output = _make(profile, "PROJECT_NAME=tenant", "--dry-run", *targets)
         projects = re.findall(r"(?:^|\s)COMPOSE_PROJECT_NAME=([^\s]+)", output)
         assert projects
-        assert set(projects) == {f"tenant-{suffix}"}
+        assert {project.strip('"') for project in projects} == {f"tenant-{suffix}"}
     verification = _make(profile, "--dry-run", "verify-ephemeral", "HOST_INGRESS=0")
     assert "scripts/verify.py" in verification
     assert "docker compose" not in verification

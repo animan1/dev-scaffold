@@ -5,24 +5,27 @@ import os
 import subprocess
 from pathlib import Path
 
-from lifecycle_config import require_port, write_inputs
+from lifecycle_config import require_input, require_port, write_inputs
 from validate_prod_config import ConfigurationError, prepare_local_tls
 
 
-def prepare(options):
-    path = options.env_file.absolute()
+def prepare(env_file, inputs):
+    path = env_file.absolute()
     publication = path.parent / "publication"
     certs = path.parent / "certs"
-    host = options.host
+    host = inputs["HOST_INGRESS_HOST"]
+    ingress = inputs["HOST_INGRESS"]
+    if ingress not in ("0", "1"):
+        raise ValueError("HOST_INGRESS must be 0 or 1")
     values = {
         "VERIFY_ROUTE": "origin",
-        "HOST_INGRESS": options.ingress,
+        "HOST_INGRESS": ingress,
         "HOST_INGRESS_HOST": host,
-        "HTTP_PORT": require_port(options.http_port, "HTTP_PORT"),
-        "HTTPS_PORT": require_port(options.https_port, "HTTPS_PORT"),
+        "HTTP_PORT": require_port(inputs["HTTP_PORT"], "HTTP_PORT"),
+        "HTTPS_PORT": require_port(inputs["HTTPS_PORT"], "HTTPS_PORT"),
         "HTTPS_CA": certs / "server.crt",
-        "COMPOSE_PROJECT_NAME": options.project,
-        "RELEASE_FILE": options.release,
+        "COMPOSE_PROJECT_NAME": inputs["COMPOSE_PROJECT_NAME"],
+        "RELEASE_FILE": inputs["RELEASE_FILE"],
         "DJANGO_SECRET_KEY": "release-ci-only-abcdefghijklmnopqrstuvwxyz-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ",
         "DJANGO_ALLOWED_HOSTS": f"localhost,127.0.0.1,{host}",
         "DJANGO_CSRF_TRUSTED_ORIGINS": f"https://{host}",
@@ -43,14 +46,16 @@ def prepare(options):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("env_file", type=Path)
-    parser.add_argument("--ingress", choices=("0", "1"), required=True)
-    parser.add_argument("--host", required=True)
-    parser.add_argument("--http-port", required=True)
-    parser.add_argument("--https-port", required=True)
-    parser.add_argument("--project", required=True)
-    parser.add_argument("--release", required=True)
+    options = parser.parse_args()
     try:
-        prepare(parser.parse_args())
+        inputs = {
+            key: require_input(os.environ, key, "process environment")
+            for key in (
+                "HOST_INGRESS", "HOST_INGRESS_HOST", "HTTP_PORT", "HTTPS_PORT",
+                "COMPOSE_PROJECT_NAME", "RELEASE_FILE",
+            )
+        }
+        prepare(options.env_file, inputs)
     except (ConfigurationError, ValueError, OSError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Ephemeral preparation failed: {error}\n")
 
