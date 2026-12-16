@@ -139,3 +139,34 @@ def test_ingress_contract_for_both_origin_services(
     assert (result.returncode == 0) is accepted
     assert "private" not in result.stdout + result.stderr
     assert "secret" not in result.stdout + result.stderr
+
+
+def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(tmp_path: Path) -> None:
+    root = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
+    private = tmp_path / "ephemeral.env"
+    command = [
+        "make",
+        "prepare-ephemeral",
+        f"EPHEMERAL_ENV_FILE={private}",
+        "HOST_INGRESS_HOST=tenant.example",
+        "EPHEMERAL_HTTP_PORT=28082",
+        "EPHEMERAL_HTTPS_PORT=28445",
+    ]
+    subprocess.run([*command, "HOST_INGRESS=0"], cwd=root, check=True, capture_output=True)
+    inputs = dict(line.split("=", 1) for line in private.read_text().splitlines())
+    assert inputs["VERIFY_ROUTE"] == "origin"
+    assert inputs["HOST_INGRESS"] == "0"
+    assert inputs["HTTP_PORT"] == "28082"
+    assert inputs["HTTPS_PORT"] == "28445"
+    assert inputs["DJANGO_CSRF_TRUSTED_ORIGINS"] == "https://tenant.example"
+    assert Path(inputs["BACKUP_PUBLICATION_PATH"]).stat().st_mode & 0o7777 == 0o2770
+
+    certificate = Path(inputs["HTTPS_CA"])
+    certificate_before = certificate.stat()
+    cert_subject = subprocess.check_output(
+        ["openssl", "x509", "-in", str(certificate), "-noout", "-subject"], text=True
+    )
+    assert "tenant.example" in cert_subject
+    subprocess.run([*command, "HOST_INGRESS=1"], cwd=root, check=True, capture_output=True)
+    assert "HOST_INGRESS=1\n" in private.read_text()
+    assert certificate.stat().st_mtime_ns == certificate_before.st_mtime_ns

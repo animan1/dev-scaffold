@@ -436,11 +436,10 @@ def prepare_ingress_port(*, path, port="", fix=True, interactive=False):
         save_prod_input(name, port, path=path)
 
 
-def prepare_local_tls(host, *, generate, fix):
-    directory = Path("deploy/nginx/certs")
+def prepare_local_tls(host, *, generate, fix, directory, days, renew_before):
     key, certificate = directory / "server.key", directory / "server.crt"
     check = ["openssl", "x509", "-in", str(certificate), "-noout", "-checkend"]
-    seconds = "86400" if fix and generate else "0"
+    seconds = str(renew_before if fix and generate else 0)
     if key.is_file() and subprocess.run(
         [*check, seconds], capture_output=True, check=False
     ).returncode == 0:
@@ -455,7 +454,7 @@ def prepare_local_tls(host, *, generate, fix):
         subprocess.run(
             [
                 "openssl", "req", "-x509", "-nodes", "-newkey", "rsa:2048",
-                "-keyout", str(key), "-out", str(certificate), "-days", "365",
+                "-keyout", str(key), "-out", str(certificate), "-days", str(days),
                 "-subj", f"/CN={host}",
                 "-addext", f"subjectAltName=DNS:{host},IP:127.0.0.1,DNS:localhost",
             ],
@@ -801,7 +800,8 @@ class ConfigurationPreparation:
             prepare_backup_paths(config, fix=False)
         if ingress == "0" and (not self.dev or local_tls == "1"):
             prepare_local_tls(
-                public_host or "127.0.0.1", generate=local_tls == "1", fix=self.fix
+                public_host or "127.0.0.1", generate=local_tls == "1", fix=self.fix,
+                directory=Path("deploy/nginx/certs"), days=365, renew_before=86400,
             )
         if self.dev:
             return

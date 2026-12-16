@@ -446,36 +446,11 @@ integration-test-ephemeral: ## Check database writes and file delivery in the ep
 
 .PHONY: prepare-ephemeral
 prepare-ephemeral: ## Prepare isolated, non-secret release smoke-test configuration
-	@mkdir -p "$(dir $(EPHEMERAL_ENV_FILE))publication" "$(EPHEMERAL_CERTS_PATH)"
-	@chmod 2770 "$(dir $(EPHEMERAL_ENV_FILE))publication"
-	@printf '%s\n' \
-		'VERIFY_ROUTE=origin' \
-		'HOST_INGRESS=$(HOST_INGRESS)' \
-		'HOST_INGRESS_HOST=$(HOST_INGRESS_HOST)' \
-		'HTTP_PORT=$(EPHEMERAL_HTTP_PORT)' \
-		'HTTPS_PORT=$(EPHEMERAL_HTTPS_PORT)' \
-		'HTTPS_CA=$(EPHEMERAL_CERTS_PATH)/server.crt' \
-		'COMPOSE_PROJECT_NAME=$(EPHEMERAL_COMPOSE_PROJECT)' \
-		'RELEASE_FILE=$(RELEASE_FILE)' \
-		'DJANGO_SECRET_KEY=release-ci-only-abcdefghijklmnopqrstuvwxyz-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ' \
-		'DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,$(HOST_INGRESS_HOST)' \
-		'DJANGO_CSRF_TRUSTED_ORIGINS=https://$(HOST_INGRESS_HOST)' \
-		'POSTGRES_USER=app' \
-		'POSTGRES_PASSWORD=release-ci-only' \
-		'POSTGRES_DB=app' \
-		'DATABASE_URL=postgresql://app:release-ci-only@db:5432/app' \
-		'BACKUP_PASSWORD=ephemeral-only' \
-		'BACKUP_PUBLICATION_PATH=$(dir $(EPHEMERAL_ENV_FILE))publication' \
-		'BACKUP_RUNTIME_GID=$(shell id -g)' \
-		> "$(EPHEMERAL_ENV_FILE)"
-	@if [ ! -f "$(EPHEMERAL_CERTS_PATH)/server.key" ] || \
-		! openssl x509 -in "$(EPHEMERAL_CERTS_PATH)/server.crt" -noout -checkend 3600 >/dev/null 2>&1; then \
-		openssl req -x509 -nodes -newkey rsa:2048 \
-			-keyout "$(EPHEMERAL_CERTS_PATH)/server.key" \
-			-out "$(EPHEMERAL_CERTS_PATH)/server.crt" \
-			-days 1 -subj '/CN=$(HOST_INGRESS_HOST)' \
-			-addext 'subjectAltName=DNS:$(HOST_INGRESS_HOST),IP:127.0.0.1,DNS:localhost'; \
-	fi
+prepare-ephemeral: prepare-%:
+	@python3 "$(SCAFFOLD_ROOT)scripts/prepare_ephemeral.py" "$(ENV_FILE)" \
+		--ingress "$(HOST_INGRESS)" --host "$(HOST_INGRESS_HOST)" \
+		--http-port "$(EPHEMERAL_HTTP_PORT)" --https-port "$(EPHEMERAL_HTTPS_PORT)" \
+		--project "$(EPHEMERAL_COMPOSE_PROJECT)" --release "$(RELEASE_FILE)"
 
 .PHONY: .check-ephemeral-release
 .check-ephemeral-release: prepare-ephemeral

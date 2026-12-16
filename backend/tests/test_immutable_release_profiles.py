@@ -42,7 +42,7 @@ def test_react_release_path_remains_selected_by_the_react_profile() -> None:
     assert "deploy/docker-compose.release.yml" in verify
     assert "--env-file deploy/releases/" in verify
     assert "HOST_INGRESS_PORT=18082 PROD_HTTPS_PORT=18445" in verify
-    assert "VERIFY_ROUTE=origin" in verify
+    assert "scripts/prepare_ephemeral.py" in verify
     assert "scripts/integration_test.py" in integration
     assert "docker-compose.ephemeral.yml" in integration
     assert "docker-compose.ephemeral.yml" in logs

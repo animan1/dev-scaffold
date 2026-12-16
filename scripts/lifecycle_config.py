@@ -1,6 +1,7 @@
 """Read lifecycle settings and recorded release metadata."""
 
 import shlex
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,6 +25,20 @@ def load_inputs(common, private, keys):
     if private.exists():
         values.update(read_inputs(private, keys))
     return values
+
+
+def write_inputs(path, values):
+    """Replace a generated env file in one operation."""
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+            temporary = Path(stream.name)
+            for key, value in values.items():
+                stream.write(f"{key}={shlex.quote(str(value))}\n")
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def require_input(values, key, *paths):
