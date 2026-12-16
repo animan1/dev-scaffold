@@ -160,13 +160,14 @@ def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(
         defaults.replace("HTTP_PORT=18082", "HTTP_PORT=28082").replace(
             "HTTPS_PORT=18445", "HTTPS_PORT=28445"
         )
-        + "HOST_INGRESS_HOST=tenant.example\nCOMPOSE_PROJECT_NAME=tenant-ephemeral\n"
+        + "HOST_INGRESS_HOST=tenant.example\n"
     )
     command = [
         "make",
         "prepare-ephemeral",
         f"SCAFFOLD_PROFILE={profile}",
         f"SCAFFOLD_BACKUP_PROFILE={backup_profile}",
+        "EPHEMERAL_COMPOSE_PROJECT=tenant-ephemeral",
         f"EPHEMERAL_ENV_FILE={private}",
         f"EPHEMERAL_ENV_EXAMPLE={example}",
     ]

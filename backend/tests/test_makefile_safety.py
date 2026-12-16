@@ -34,15 +34,11 @@ def test_ephemeral_refuses_to_mutate_a_persistent_project(
     compose.write_text(f'touch "{marker}"\n')
     private = tmp_path / "ephemeral.env"
     private.write_text("existing configuration\n")
-    example = tmp_path / "ephemeral.example"
-    example.write_text(
-        f"HTTP_PORT=18082\nHTTPS_PORT=18445\nCOMPOSE_PROJECT_NAME=existing-{environment}\n"
-    )
     result = _make(
         target,
         "DEV_COMPOSE_PROJECT=existing-dev",
         "PROD_COMPOSE_PROJECT=existing-prod",
-        f"EPHEMERAL_ENV_EXAMPLE={example}",
+        f"EPHEMERAL_COMPOSE_PROJECT=existing-{environment}",
         f"EPHEMERAL_ENV_FILE={private}",
         f"COMPOSE_EPHEMERAL=sh {compose}",
         check=False,
@@ -54,16 +50,12 @@ def test_ephemeral_refuses_to_mutate_a_persistent_project(
 
 
 @pytest.mark.parametrize("environment", ["dev", "ephemeral"])
-def test_rm_prod_requires_a_distinct_project(environment: str, tmp_path: Path) -> None:
-    example = tmp_path / "ephemeral.example"
-    example.write_text(
-        "HTTP_PORT=18082\nHTTPS_PORT=18445\nCOMPOSE_PROJECT_NAME=existing-ephemeral\n"
-    )
+def test_rm_prod_requires_a_distinct_project(environment: str) -> None:
     result = _make(
         "rm-prod",
         "CONFIRM=rm-prod",
         "DEV_COMPOSE_PROJECT=existing-dev",
-        f"EPHEMERAL_ENV_EXAMPLE={example}",
+        "EPHEMERAL_COMPOSE_PROJECT=existing-ephemeral",
         f"PROD_COMPOSE_PROJECT=existing-{environment}",
         check=False,
     )

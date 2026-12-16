@@ -52,9 +52,6 @@ def test_hotfix_builds_target_platform_and_checks_same_image_ids(
     monkeypatch.syspath_prepend(str(ROOT / "scripts"))
     source, values, spec = _arguments(tmp_path)
     root = tmp_path / "checkout"
-    example = source / "deploy/.env.ephemeral.example"
-    example.parent.mkdir()
-    example.write_text("HTTP_PORT=18082\nHTTPS_PORT=18445\n")
     env = {"PATH": "/bin"}
     git_calls = _install_git_fixture(monkeypatch)
     make_calls: list[tuple[Path, str, dict[str, str], dict[str, str]]] = []
@@ -62,11 +59,6 @@ def test_hotfix_builds_target_platform_and_checks_same_image_ids(
     def fake_make(
         path: Path, target: str, options: dict[str, str], environment: dict[str, str]
     ) -> None:
-        if target == "release-check":
-            selected_example = Path(options["EPHEMERAL_ENV_EXAMPLE"])
-            assert f"COMPOSE_PROJECT_NAME=emergency-check-{REVISION[:16]}-ephemeral" in (
-                selected_example.read_text()
-            )
         make_calls.append((path, target, options.copy(), environment.copy()))
 
     monkeypatch.setattr(bundle, "make", fake_make)

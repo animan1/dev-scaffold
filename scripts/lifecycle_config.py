@@ -1,6 +1,5 @@
 """Read lifecycle settings and recorded release metadata."""
 
-import argparse
 import shlex
 import tempfile
 from dataclasses import dataclass
@@ -123,31 +122,11 @@ def load_verification_settings(common, private):
 
 def load_ephemeral_inputs(common, example, ingress_file):
     keys = (
-        "HOST_INGRESS", "HOST_INGRESS_HOST", "HTTP_PORT", "HTTPS_PORT", "COMPOSE_PROJECT_NAME",
+        "HOST_INGRESS", "HOST_INGRESS_HOST", "HTTP_PORT", "HTTPS_PORT",
         "VERIFY_ROUTE", "DJANGO_SECRET_KEY", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB",
         "BACKUP_PASSWORD",
     )
     values = load_inputs(common, example, keys)
     if ingress_file:
         values.update(read_inputs(Path(ingress_file), ("HOST_INGRESS",)))
-    values.setdefault("COMPOSE_PROJECT_NAME", Path.cwd().name + "-ephemeral")
     return values
-
-
-def main():
-    parser = argparse.ArgumentParser(description="Read the ephemeral Compose project name.")
-    parser.add_argument("common_env_file", type=Path)
-    parser.add_argument("example_env_file", type=Path)
-    parser.add_argument("ingress_env_file")
-    options = parser.parse_args()
-    try:
-        values = load_ephemeral_inputs(
-            options.common_env_file, options.example_env_file, options.ingress_env_file
-        )
-        print(require_input(values, "COMPOSE_PROJECT_NAME", options.example_env_file))
-    except (OSError, ValueError) as error:
-        parser.exit(1, f"Unable to read ephemeral settings: {error}\n")
-
-
-if __name__ == "__main__":
-    main()

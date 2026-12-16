@@ -839,7 +839,7 @@ def prepare_fixture(options):
     inputs = load_ephemeral_inputs(common, fixture, options.ingress_env_file)
     for key in (
         "HOST_INGRESS", "HOST_INGRESS_HOST", "HTTP_PORT", "HTTPS_PORT",
-        "COMPOSE_PROJECT_NAME", "VERIFY_ROUTE", "DJANGO_SECRET_KEY",
+        "VERIFY_ROUTE", "DJANGO_SECRET_KEY",
         "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "BACKUP_PASSWORD",
     ):
         require_input(inputs, key, common, fixture)
@@ -863,6 +863,7 @@ def prepare_fixture(options):
         **inputs,
         "SCAFFOLD_PROFILE": profile,
         "SCAFFOLD_BACKUP_PROFILE": backup,
+        "COMPOSE_PROJECT_NAME": options.project_name,
         "HOST_INGRESS_PORT": http_port,
         "PROD_HTTPS_PORT": https_port,
         "INGRESS_CERTS_PATH": certs,
@@ -891,6 +892,7 @@ def main():
     parser.add_argument("--fixture-env-file", type=Path)
     parser.add_argument("--ingress-env-file")
     parser.add_argument("--release-file", type=Path)
+    parser.add_argument("--project-name")
     parser.add_argument("--profile")
     parser.add_argument("--backup-profile")
     options = parser.parse_args()
@@ -899,6 +901,8 @@ def main():
             parser.error("Fixture preparation requires --mode fix")
         if not options.common_env_file or not options.release_file:
             parser.error("Fixture preparation requires --common-env-file and --release-file")
+        if not options.project_name:
+            parser.error("Fixture preparation requires --project-name")
         try:
             prepare_fixture(options)
         except (ConfigurationError, ValueError, OSError, subprocess.CalledProcessError) as error:

@@ -6,7 +6,7 @@ PROJECT_NAME ?= $(notdir $(CURDIR))
 DIFF_BASE ?= origin/main
 DEV_COMPOSE_PROJECT ?= $(PROJECT_NAME)-dev
 PROD_COMPOSE_PROJECT ?= $(PROJECT_NAME)-prod
-override EPHEMERAL_COMPOSE_PROJECT = $(shell python3 "$(SCAFFOLD_ROOT)scripts/lifecycle_config.py" $(EPHEMERAL_INPUT_FILES))
+EPHEMERAL_COMPOSE_PROJECT ?= $(PROJECT_NAME)-ephemeral
 RELEASE_IMAGE_PREFIX ?= local/$(PROJECT_NAME)
 RELEASE_REVISION ?= $(shell git rev-parse HEAD)
 RELEASE_BACKEND_TAG ?= $(RELEASE_IMAGE_PREFIX)-backend:$(RELEASE_REVISION)
@@ -20,7 +20,6 @@ CI_BACKUP_PROFILES ?= immutable-backup
 DEV_ENV_FILE ?= deploy/.env.dev
 EPHEMERAL_ENV_EXAMPLE := $(SCAFFOLD_ROOT)deploy/.env.ephemeral.example
 EPHEMERAL_INGRESS_EXAMPLE ?=
-EPHEMERAL_INPUT_FILES = "$(COMMON_ENV_FILE)" "$(EPHEMERAL_ENV_EXAMPLE)" "$(EPHEMERAL_INGRESS_EXAMPLE)"
 -include $(DEV_ENV_FILE)
 # Save the dev settings used for port interpolation before loading production settings.
 APP_HOST_DEV := $(APP_HOST)
@@ -447,6 +446,7 @@ prepare-ephemeral: prepare-%:
 	@python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --mode fix --env-file "$(ENV_FILE)" \
 		--common-env-file "$(COMMON_ENV_FILE)" --fixture-env-file "$(EPHEMERAL_ENV_EXAMPLE)" \
 		--ingress-env-file "$(EPHEMERAL_INGRESS_EXAMPLE)" --release-file "$(RELEASE_FILE)" \
+		--project-name "$(EPHEMERAL_COMPOSE_PROJECT)" \
 		$(if $(filter command line,$(origin SCAFFOLD_PROFILE)),--profile "$(SCAFFOLD_PROFILE)") \
 		$(if $(filter command line,$(origin SCAFFOLD_BACKUP_PROFILE)),--backup-profile "$(SCAFFOLD_BACKUP_PROFILE)")
 
