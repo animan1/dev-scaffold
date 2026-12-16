@@ -157,10 +157,15 @@ def test_ci_checks_source_without_starting_dev_services(profile: str) -> None:
     assert "coverage-in-container" in output
     assert ("diff-cover coverage/lcov.info" in output) == (profile == "react-vite")
     assert ("frontend corepack pnpm fmt-check" in output) == (profile == "react-vite")
-    assert "up-ephemeral HOST_INGRESS=0" in output
-    assert "verify-ephemeral HOST_INGRESS=0" in output
-    assert "up-ephemeral HOST_INGRESS=1" in output
-    assert "verify-ephemeral HOST_INGRESS=1" in output
+    assert (
+        "up-ephemeral EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example" in output
+    )
+    assert (
+        "verify-ephemeral EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example"
+        in output
+    )
+    assert "up-ephemeral EPHEMERAL_INGRESS_EXAMPLE=" in output
+    assert "verify-ephemeral EPHEMERAL_INGRESS_EXAMPLE=" in output
     assert "down -v --remove-orphans" in output
 
 

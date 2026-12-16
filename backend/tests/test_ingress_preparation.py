@@ -141,7 +141,16 @@ def test_ingress_contract_for_both_origin_services(
     assert "secret" not in result.stdout + result.stderr
 
 
-def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("profile", "standalone"),
+    [
+        ("react-vite", "deploy/docker-compose.ephemeral.yml"),
+        ("server-rendered-django", "profiles/server-rendered-django/standalone.compose.yml"),
+    ],
+)
+def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(
+    tmp_path: Path, profile: str, standalone: str
+) -> None:
     root = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
     private = tmp_path / "ephemeral.env"
     example = tmp_path / "example.env"
@@ -155,16 +164,25 @@ def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(tmp_path
     command = [
         "make",
         "prepare-ephemeral",
+        f"SCAFFOLD_PROFILE={profile}",
+        "SCAFFOLD_BACKUP_PROFILE=none",
         f"EPHEMERAL_ENV_FILE={private}",
         f"EPHEMERAL_ENV_EXAMPLE={example}",
     ]
-    subprocess.run([*command, "HOST_INGRESS=0"], cwd=root, check=True, capture_output=True)
+    subprocess.run(
+        [*command, "EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    )
     inputs = dict(line.split("=", 1) for line in private.read_text().splitlines())
     assert inputs["VERIFY_ROUTE"] == "origin"
     assert inputs["HOST_INGRESS"] == "0"
     assert inputs["HTTP_PORT"] == "28082"
     assert inputs["HTTPS_PORT"] == "28445"
     assert inputs["COMPOSE_PROJECT_NAME"] == "tenant-ephemeral"
+    assert standalone in inputs["COMPOSE_FILE"]
+    assert "profiles/immutable-backup/" not in inputs["COMPOSE_FILE"]
     assert inputs["DJANGO_CSRF_TRUSTED_ORIGINS"] == "https://tenant.example"
     assert Path(inputs["BACKUP_PUBLICATION_PATH"]).stat().st_mode & 0o7777 == 0o2770
 
@@ -174,6 +192,6 @@ def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(tmp_path
         ["openssl", "x509", "-in", str(certificate), "-noout", "-subject"], text=True
     )
     assert "tenant.example" in cert_subject
-    subprocess.run([*command, "HOST_INGRESS=1"], cwd=root, check=True, capture_output=True)
+    subprocess.run(command, cwd=root, check=True, capture_output=True)
     assert "HOST_INGRESS=1\n" in private.read_text()
     assert certificate.stat().st_mtime_ns == certificate_before.st_mtime_ns

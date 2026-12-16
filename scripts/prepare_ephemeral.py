@@ -7,10 +7,11 @@ from pathlib import Path
 from urllib.parse import quote
 
 from lifecycle_config import load_ephemeral_inputs, require_input, require_port, write_inputs
+from profile_metadata import APPLICATIONS, BACKUPS, ephemeral_compose_files
 from validate_prod_config import ConfigurationError, prepare_local_tls
 
 
-def prepare(env_file, inputs, release_file):
+def prepare(env_file, inputs, release_file, profile, backup_profile):
     path = env_file.absolute()
     publication = path.parent / "publication"
     certs = path.parent / "certs"
@@ -21,12 +22,18 @@ def prepare(env_file, inputs, release_file):
     user, password, database = (
         quote(inputs[key], safe="") for key in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
     )
+    files = ephemeral_compose_files(profile, backup_profile, ingress == "1")
+    http_port = require_port(inputs["HTTP_PORT"], "HTTP_PORT")
+    https_port = require_port(inputs["HTTPS_PORT"], "HTTPS_PORT")
     values = {
         **inputs,
-        "HOST_INGRESS": ingress,
-        "HOST_INGRESS_HOST": host,
-        "HTTP_PORT": require_port(inputs["HTTP_PORT"], "HTTP_PORT"),
-        "HTTPS_PORT": require_port(inputs["HTTPS_PORT"], "HTTPS_PORT"),
+        "HTTP_PORT": http_port,
+        "HTTPS_PORT": https_port,
+        "HOST_INGRESS_PORT": http_port,
+        "PROD_HTTPS_PORT": https_port,
+        "INGRESS_CERTS_PATH": certs,
+        "PROD_ENV_FILE": path,
+        "COMPOSE_FILE": os.pathsep.join(str(Path(name).absolute()) for name in files),
         "HTTPS_CA": certs / "server.crt",
         "COMPOSE_PROJECT_NAME": inputs["COMPOSE_PROJECT_NAME"],
         "RELEASE_FILE": release_file,
@@ -49,6 +56,8 @@ def main():
     parser.add_argument("ingress_env_file")
     parser.add_argument("release_file", type=Path)
     parser.add_argument("env_file", type=Path)
+    parser.add_argument("--profile", required=True, choices=APPLICATIONS)
+    parser.add_argument("--backup-profile", required=True, choices=BACKUPS)
     options = parser.parse_args()
     try:
         values = load_ephemeral_inputs(
@@ -63,7 +72,7 @@ def main():
             key: require_input(values, key, options.common_env_file, options.example_env_file)
             for key in keys
         }
-        prepare(options.env_file, inputs, options.release_file)
+        prepare(options.env_file, inputs, options.release_file, options.profile, options.backup_profile)
     except (ConfigurationError, ValueError, OSError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Ephemeral preparation failed: {error}\n")
 

@@ -22,6 +22,24 @@ APPLICATIONS = tuple(PROFILES)
 BACKUPS = ("none", "immutable-backup")
 
 
+def ephemeral_compose_files(application, backup, host_ingress):
+    if application == "react-vite":
+        files = [
+            "deploy/docker-compose.prod.yml",
+            "deploy/docker-compose.release.yml",
+            "deploy/docker-compose.host-ingress.yml" if host_ingress else "deploy/docker-compose.ephemeral.yml",
+        ]
+    else:
+        files = ["profiles/server-rendered-django/release.compose.yml"]
+        if not host_ingress:
+            files.append("profiles/server-rendered-django/standalone.compose.yml")
+    if backup == "immutable-backup":
+        files.extend(
+            f"profiles/immutable-backup/{name}.yml" for name in ("compose", "publication.compose", "monitor.compose")
+        )
+    return files
+
+
 def metadata(application, backup, applications, backups):
     if application not in APPLICATIONS or backup not in BACKUPS:
         raise ValueError("unknown selected scaffold profile")

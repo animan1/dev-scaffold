@@ -6,7 +6,7 @@ PROJECT_NAME ?= $(notdir $(CURDIR))
 DIFF_BASE ?= origin/main
 DEV_COMPOSE_PROJECT ?= $(PROJECT_NAME)-dev
 PROD_COMPOSE_PROJECT ?= $(PROJECT_NAME)-prod
-override EPHEMERAL_COMPOSE_PROJECT = $(word 1,$(EPHEMERAL_SETTINGS))
+override EPHEMERAL_COMPOSE_PROJECT = $(shell python3 "$(SCAFFOLD_ROOT)scripts/lifecycle_config.py" $(EPHEMERAL_INPUT_FILES))
 RELEASE_IMAGE_PREFIX ?= local/$(PROJECT_NAME)
 RELEASE_REVISION ?= $(shell git rev-parse HEAD)
 RELEASE_BACKEND_TAG ?= $(RELEASE_IMAGE_PREFIX)-backend:$(RELEASE_REVISION)
@@ -14,19 +14,13 @@ RELEASE_WEB_TAG ?= $(RELEASE_IMAGE_PREFIX)-web:$(RELEASE_REVISION)
 RELEASE_BACKUP_TAG ?= $(RELEASE_IMAGE_PREFIX)-backup:$(RELEASE_REVISION)
 RELEASE_FILE ?= deploy/releases/$(RELEASE_REVISION).env
 RELEASE_PLATFORM ?=
-export PROD_HTTPS_PORT
 UV_IMAGE ?= ghcr.io/astral-sh/uv:0.8.17-python3.12-bookworm-slim@sha256:c6fad5e08092142ea53fc03cbebb6304c5d06a25dd53ab450114f6c5f03376a7
 SCAFFOLD_BACKUP_PROFILE ?= immutable-backup
 CI_BACKUP_PROFILES ?= immutable-backup
 DEV_ENV_FILE ?= deploy/.env.dev
 EPHEMERAL_ENV_EXAMPLE := $(SCAFFOLD_ROOT)deploy/.env.ephemeral.example
-EPHEMERAL_INGRESS_EXAMPLE = $(if $(and $(filter command line,$(origin HOST_INGRESS)),$(filter 0,$(HOST_INGRESS))),$(SCAFFOLD_ROOT)deploy/.env.ephemeral-standalone.example)
+EPHEMERAL_INGRESS_EXAMPLE ?=
 EPHEMERAL_INPUT_FILES = "$(COMMON_ENV_FILE)" "$(EPHEMERAL_ENV_EXAMPLE)" "$(EPHEMERAL_INGRESS_EXAMPLE)"
-EPHEMERAL_SETTINGS := $(shell python3 "$(SCAFFOLD_ROOT)scripts/lifecycle_config.py" $(EPHEMERAL_INPUT_FILES))
-override EPHEMERAL_HTTP_PORT = $(word 2,$(EPHEMERAL_SETTINGS))
-override EPHEMERAL_HTTPS_PORT = $(word 3,$(EPHEMERAL_SETTINGS))
-EPHEMERAL_HOST = $(word 4,$(EPHEMERAL_SETTINGS))
-EPHEMERAL_HOST_INGRESS = $(word 5,$(EPHEMERAL_SETTINGS))
 -include $(DEV_ENV_FILE)
 # Save the dev URL before loading production settings.
 DEV_DATABASE_URL := $(DATABASE_URL)
@@ -37,18 +31,15 @@ PROD_ENV_FILE ?= deploy/.env.prod
 -include $(PROD_ENV_FILE)
 PROD_HTTPS_PORT ?= $(HTTPS_PORT)
 DEPLOYMENT_STATE_DIR ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/dev-scaffold
-COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) \
+COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) PROD_HTTPS_PORT="$(PROD_HTTPS_PORT)" \
 	$(if $(HOST_INGRESS_PORT),HOST_INGRESS_PORT="$(HOST_INGRESS_PORT)") \
 	PROD_ENV_FILE=$(abspath $(PROD_ENV_FILE)) docker compose --project-directory $(COMPOSE_PROJECT_DIR) \
 	$(PROD_COMPOSE_FILES) $(PROD_COMPOSE_PROFILES) --env-file $(PROD_ENV_FILE)
 COMPOSE_PROD = $(COMPOSE_PROD_BASE) --env-file $(RELEASE_FILE)
 COMPOSE_MONITOR = MONITOR_SECRETS_DIR="$(abspath deploy/secrets)" $(COMPOSE_PROD) \
 	-f $(if $(MONITORING_COMPOSE_FILE),$(MONITORING_COMPOSE_FILE),deploy/docker-compose.external-monitoring.yml) --profile monitoring
-COMPOSE_EPHEMERAL_BASE = COMPOSE_PROJECT_NAME=$(EPHEMERAL_COMPOSE_PROJECT) \
-	PROD_ENV_FILE=$(abspath $(EPHEMERAL_ENV_FILE)) HOST_INGRESS_PORT=$(EPHEMERAL_HTTP_PORT) \
-	PROD_HTTPS_PORT=$(EPHEMERAL_HTTPS_PORT) INGRESS_CERTS_PATH="$(EPHEMERAL_CERTS_PATH)" \
-	docker compose --project-directory $(COMPOSE_PROJECT_DIR) $(EPHEMERAL_COMPOSE_FILES) \
-	--env-file $(EPHEMERAL_ENV_FILE)
+COMPOSE_EPHEMERAL_BASE = python3 "$(SCAFFOLD_ROOT)scripts/ephemeral_compose.py" "$(EPHEMERAL_ENV_FILE)" \
+	--project-name "$(EPHEMERAL_COMPOSE_PROJECT)" --project-directory $(COMPOSE_PROJECT_DIR)
 COMPOSE_EPHEMERAL = $(COMPOSE_EPHEMERAL_BASE) --env-file $(RELEASE_FILE)
 RELEASE_PULL ?= $(COMPOSE) pull $(APPLICATION_SERVICE) $(PROD_WEB_SERVICE)$(if $(BACKUP_BUILD_COMMAND), backup)
 RUN_RELEASE = $(COMPOSE) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) $(APPLICATION_SERVICE)
@@ -95,7 +86,7 @@ setup-backend:
 	$(COMPOSE_DEV) build $(APPLICATION_SERVICE)
 
 .PHONY: build
-RELEASE_RUNTIME_FILES = $(sort $(filter-out -f,$(PROD_COMPOSE_FILES) $(EPHEMERAL_COMPOSE_FILES)) $(STANDALONE_COMPOSE_FILE))
+RELEASE_RUNTIME_FILES = $(sort $(filter-out -f,$(PROD_COMPOSE_FILES)) $(EPHEMERAL_RUNTIME_FILES) $(STANDALONE_COMPOSE_FILE))
 build: ## Build and record production images and prepare pinned runtime dependencies
 	@set -e -o pipefail; \
 		head="$$(git rev-parse --verify HEAD)"; \
@@ -144,13 +135,13 @@ ci-ephemeral: ## Check source and exercise the recorded release in disposable Co
 	$(MAKE) check
 	$(MAKE) build
 	$(MAKE) image-check
-	@trap 'status=$$?; $(MAKE) rm-ephemeral HOST_INGRESS=0 || { if [ "$$status" -eq 0 ]; then exit 1; fi; }; exit "$$status"' EXIT; \
-		$(MAKE) up-ephemeral HOST_INGRESS=0 && \
-		$(MAKE) integration-test-ephemeral HOST_INGRESS=0 && \
-		$(MAKE) verify-ephemeral HOST_INGRESS=0 && \
-		$(MAKE) down-ephemeral HOST_INGRESS=0 && \
-		$(MAKE) up-ephemeral HOST_INGRESS=1 && \
-		$(MAKE) verify-ephemeral HOST_INGRESS=1
+	@trap 'status=$$?; $(MAKE) rm-ephemeral EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example || { if [ "$$status" -eq 0 ]; then exit 1; fi; }; exit "$$status"' EXIT; \
+		$(MAKE) up-ephemeral EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example && \
+		$(MAKE) integration-test-ephemeral EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example && \
+		$(MAKE) verify-ephemeral EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example && \
+		$(MAKE) down-ephemeral EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example && \
+		$(MAKE) up-ephemeral EPHEMERAL_INGRESS_EXAMPLE= && \
+		$(MAKE) verify-ephemeral EPHEMERAL_INGRESS_EXAMPLE=
 
 .PHONY: publish
 publish: ## Push verified images and record their immutable digests
@@ -435,7 +426,6 @@ logs-prod: ## Follow recent production logs
 EPHEMERAL_PROJECT_TARGETS := down-ephemeral verify-ephemeral integration-test-ephemeral prepare-ephemeral
 $(EPHEMERAL_PROJECT_TARGETS): CHECKED_ENV = EPHEMERAL
 $(EPHEMERAL_PROJECT_TARGETS): check-project
-EPHEMERAL_CERTS_PATH := $(dir $(abspath $(EPHEMERAL_ENV_FILE)))certs
 %-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
 
 .PHONY: verify-monitoring-config
@@ -450,12 +440,14 @@ integration-test-ephemeral: ## Check database writes and file delivery in the ep
 .PHONY: prepare-ephemeral
 prepare-ephemeral: ## Prepare isolated, non-secret release smoke-test configuration
 prepare-ephemeral: prepare-%:
-	@python3 "$(SCAFFOLD_ROOT)scripts/prepare_ephemeral.py" $(EPHEMERAL_INPUT_FILES) "$(RELEASE_FILE)" "$(ENV_FILE)"
+	@python3 "$(SCAFFOLD_ROOT)scripts/prepare_ephemeral.py" $(EPHEMERAL_INPUT_FILES) "$(RELEASE_FILE)" "$(ENV_FILE)" \
+		--profile "$(SCAFFOLD_PROFILE)" --backup-profile "$(SCAFFOLD_BACKUP_PROFILE)"
 
 .PHONY: .check-ephemeral-release
 .check-ephemeral-release: prepare-ephemeral
 	@set -o pipefail; $(call RELEASE_RUNTIME_IMAGES,$(COMPOSE_EPHEMERAL)) >/dev/null
-	@$(if $(filter 1,$(EPHEMERAL_HOST_INGRESS)),set -o pipefail; $(COMPOSE_EPHEMERAL) config --format json | python3 "$(SCAFFOLD_ROOT)scripts/validate_ingress.py" "$(APPLICATION_SERVICE)" "$(EPHEMERAL_HOST)")
+	@set -o pipefail; $(COMPOSE_EPHEMERAL) config --format json | \
+		python3 "$(SCAFFOLD_ROOT)scripts/validate_ingress.py" "$(EPHEMERAL_ENV_FILE)" --profile "$(SCAFFOLD_PROFILE)"
 
 initialize-ephemeral: .check-ephemeral-release ## Initialize test data through the recorded-release workflow
 	$(MAKE) initialize-release 'COMPOSE=$(COMPOSE_EPHEMERAL)' RELEASE_PULL=true

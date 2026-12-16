@@ -136,7 +136,7 @@ def load_ephemeral_inputs(common, example, ingress_file):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Read the ephemeral Compose inputs.")
+    parser = argparse.ArgumentParser(description="Read the ephemeral Compose project name.")
     parser.add_argument("common_env_file", type=Path)
     parser.add_argument("example_env_file", type=Path)
     parser.add_argument("ingress_env_file")
@@ -145,13 +145,7 @@ def main():
         values = load_ephemeral_inputs(
             options.common_env_file, options.example_env_file, options.ingress_env_file
         )
-        print(
-            values["COMPOSE_PROJECT_NAME"],
-            require_port(require_input(values, "HTTP_PORT", options.example_env_file), "HTTP_PORT"),
-            require_port(require_input(values, "HTTPS_PORT", options.example_env_file), "HTTPS_PORT"),
-            require_input(values, "HOST_INGRESS_HOST", options.common_env_file, options.example_env_file),
-            require_input(values, "HOST_INGRESS", options.common_env_file, options.example_env_file),
-        )
+        print(require_input(values, "COMPOSE_PROJECT_NAME", options.example_env_file))
     except (OSError, ValueError) as error:
         parser.exit(1, f"Unable to read ephemeral settings: {error}\n")
 

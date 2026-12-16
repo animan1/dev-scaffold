@@ -662,10 +662,15 @@ def test_production_input_validation_checks_resolved_credentials_without_leaking
 
 
 @pytest.mark.parametrize(("address", "valid"), [("127.0.0.1", True), ("0.0.0.0", False)])
-@pytest.mark.parametrize(("application", "origin"), [("backend", "nginx"), ("app", "web")])
+@pytest.mark.parametrize(
+    ("profile", "application", "origin"),
+    [("react-vite", "backend", "nginx"), ("server-rendered-django", "app", "web")],
+)
 def test_host_ingress_only_validation_checks_all_origin_bindings(
-    address: str, valid: bool, application: str, origin: str
+    tmp_path: Path, address: str, valid: bool, profile: str, application: str, origin: str
 ) -> None:
+    env_file = tmp_path / "ephemeral.env"
+    env_file.write_text("HOST_INGRESS=1\nHOST_INGRESS_HOST=127.0.0.1\n")
     config = {
         "services": {
             application: {"environment": {"DJANGO_ALLOWED_HOSTS": "127.0.0.1"}},
@@ -681,8 +686,9 @@ def test_host_ingress_only_validation_checks_all_origin_bindings(
         [
             sys.executable,
             str(_repo_root() / "scripts/validate_ingress.py"),
-            application,
-            "127.0.0.1",
+            str(env_file),
+            "--profile",
+            profile,
         ],
         input=json.dumps(config),
         capture_output=True,
