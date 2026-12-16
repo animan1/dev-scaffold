@@ -30,23 +30,28 @@ SCAFFOLD_BACKUP_PROFILE ?= immutable-backup
 CI_BACKUP_PROFILES ?= immutable-backup
 DEV_ENV_FILE ?= deploy/.env.dev
 -include $(DEV_ENV_FILE)
-# Save the dev URL before loading production settings.
-DEV_DATABASE_URL := $(DATABASE_URL)
+# Save the dev settings used for port interpolation before loading production settings.
 APP_HOST_DEV := $(APP_HOST)
 HTTP_PORT_DEV := $(or $(DEV_HTTP_PORT),$(HTTP_PORT))
-DEV_COMPOSE_FILES = -f $(DEV_COMPOSE_FILE)
 -include $(PROD_ENV_FILE)
 EPHEMERAL_HOST_INGRESS := $(or $(EPHEMERAL_HOST_INGRESS),$(HOST_INGRESS))
+COMPOSE_FILE_RESOLVER = python3 "$(SCAFFOLD_ROOT)scripts/compose_files.py" \
+	--profile "$(SCAFFOLD_PROFILE)" --backup-profile "$(SCAFFOLD_BACKUP_PROFILE)"
+DEV_COMPOSE_FILES = $(or $(shell $(COMPOSE_FILE_RESOLVER) --development --env-file "$(DEV_ENV_FILE)" \
+	$(if $(filter backup,$(DEV_COMPOSE_PROFILES)),--development-backup)),$(error Unable to resolve development Compose files))
+RELEASE_COMPOSE_RESOLVER = $(COMPOSE_FILE_RESOLVER) $(if $(filter 1,$(HOST_INGRESS)),--host-ingress)
+PROD_COMPOSE_FILES = $(or $(shell $(RELEASE_COMPOSE_RESOLVER) $(if $(PROD_COMPOSE_PROFILES),--monitoring "$(MONITORING_COMPOSE_FILE)")),$(error Unable to resolve production Compose files))
+EPHEMERAL_COMPOSE_FILES = $(or $(shell $(COMPOSE_FILE_RESOLVER) --loopback $(if $(filter 1,$(EPHEMERAL_HOST_INGRESS)),--host-ingress)),$(error Unable to resolve ephemeral Compose files))
 DEPLOYMENT_STATE_DIR ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/dev-scaffold
 COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) \
 	$(if $(HOST_INGRESS_PORT),HOST_INGRESS_PORT="$(HOST_INGRESS_PORT)") \
 	PROD_ENV_FILE=$(abspath $(PROD_ENV_FILE)) docker compose --project-directory $(COMPOSE_PROJECT_DIR) \
-	$(PROD_COMPOSE_FILES) $(PROD_COMPOSE_PROFILES) --env-file $(PROD_ENV_FILE)
+	$(addprefix -f ,$(PROD_COMPOSE_FILES)) $(PROD_COMPOSE_PROFILES) --env-file $(PROD_ENV_FILE)
 COMPOSE_PROD = $(COMPOSE_PROD_BASE) --env-file $(RELEASE_FILE)
 COMPOSE_MONITOR = MONITOR_SECRETS_DIR="$(abspath deploy/secrets)" $(COMPOSE_PROD) \
 	-f $(if $(MONITORING_COMPOSE_FILE),$(MONITORING_COMPOSE_FILE),deploy/docker-compose.external-monitoring.yml) --profile monitoring
 COMPOSE_EPHEMERAL_BASE = COMPOSE_PROJECT_NAME=$(EPHEMERAL_COMPOSE_PROJECT) \
-	docker compose --project-directory $(COMPOSE_PROJECT_DIR) $(EPHEMERAL_COMPOSE_FILES) \
+	docker compose --project-directory $(COMPOSE_PROJECT_DIR) $(addprefix -f ,$(EPHEMERAL_COMPOSE_FILES)) \
 	--env-file "$(EPHEMERAL_ENV_FILE)"
 COMPOSE_EPHEMERAL = $(COMPOSE_EPHEMERAL_BASE) --env-file $(RELEASE_FILE)
 RELEASE_PULL ?= $(COMPOSE) pull $(APPLICATION_SERVICE) $(PROD_WEB_SERVICE)$(if $(BACKUP_BUILD_COMMAND), backup)
@@ -78,7 +83,7 @@ HOST_GID ?= $(shell id -g)
 COMPOSE_DEV = COMPOSE_PROJECT_NAME=$(DEV_COMPOSE_PROJECT) APP_HOST=$(APP_HOST_DEV) DEV_HTTP_PORT=$(HTTP_PORT_DEV) \
 	GIT_COMMON_DIR="$(GIT_COMMON_DIR)" HOST_UID=$(HOST_UID) HOST_GID=$(HOST_GID) \
 	docker compose --project-directory $(COMPOSE_PROJECT_DIR) \
-	$(DEV_COMPOSE_FILES)$(if $(DEV_COMPOSE_PROFILES), $(DEV_COMPOSE_PROFILES))$(if $(wildcard $(DEV_ENV_FILE)), --env-file "$(DEV_ENV_FILE)")
+	$(addprefix -f ,$(DEV_COMPOSE_FILES))$(if $(DEV_COMPOSE_PROFILES), $(DEV_COMPOSE_PROFILES))$(if $(wildcard $(DEV_ENV_FILE)), --env-file "$(DEV_ENV_FILE)")
 DEV_RUN_BACKEND_MAKE = $(COMPOSE_DEV) run --rm --workdir /workspace/backend --env REPO_DIR=/workspace $(1) \
 	$(APPLICATION_SERVICE) make --no-print-directory -f /workspace/Makefile SCAFFOLD_PROFILE=$(SCAFFOLD_PROFILE)
 DJANGO_DEV_MANAGE = $(COMPOSE_DEV) run --rm$(if $(1), $(1)) --workdir $(CONTAINER_PYTHON_PROJECT_DIR) \
@@ -93,7 +98,7 @@ setup-backend:
 	$(COMPOSE_DEV) build $(APPLICATION_SERVICE)
 
 .PHONY: build
-RELEASE_RUNTIME_FILES = $(sort $(filter-out -f,$(PROD_COMPOSE_FILES) $(EPHEMERAL_COMPOSE_FILES)) $(STANDALONE_COMPOSE_FILE))
+RELEASE_RUNTIME_FILES = $(sort $(PROD_COMPOSE_FILES) $(EPHEMERAL_COMPOSE_FILES) $(STANDALONE_COMPOSE_FILE))
 build: ## Build and record production images and prepare pinned runtime dependencies
 	@set -e -o pipefail; \
 		head="$$(git rev-parse --verify HEAD)"; \

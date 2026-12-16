@@ -85,6 +85,49 @@ def test_react_release_path_remains_selected_by_the_react_profile() -> None:
     assert "collectstatic --noinput --clear" in initialize
 
 
+@pytest.mark.parametrize(
+    ("profile", "dev_file", "prod_file", "standalone_file"),
+    [
+        (
+            "react-vite",
+            "deploy/docker-compose.dev.yml",
+            "deploy/docker-compose.prod.yml",
+            "deploy/docker-compose.ephemeral.yml",
+        ),
+        (
+            "server-rendered-django",
+            "profiles/server-rendered-django/compose.yml",
+            "profiles/server-rendered-django/release.compose.yml",
+            "profiles/server-rendered-django/standalone.compose.yml",
+        ),
+    ],
+)
+def test_compose_resolution_keeps_profile_files_and_backup_overlay_order(
+    profile: str, dev_file: str, prod_file: str, standalone_file: str
+) -> None:
+    commands = _make(
+        profile,
+        "--dry-run",
+        "ps-dev",
+        "ps-prod",
+        "ps-ephemeral",
+        "HOST_INGRESS=0",
+        "DEV_COMPOSE_PROFILES=--profile backup",
+        "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
+    ).splitlines()
+    dev, prod, ephemeral = (re.findall(r"(?:^| )-f (\S+)", command) for command in commands)
+    backup = [
+        "profiles/immutable-backup/compose.yml",
+        "profiles/immutable-backup/publication.compose.yml",
+    ]
+    assert dev[0] == dev_file
+    assert dev[-3:] == [*backup, "profiles/immutable-backup/development.compose.yml"]
+    for release in (prod, ephemeral):
+        assert release[0] == prod_file
+        assert release[-3:] == [*backup, "profiles/immutable-backup/monitor.compose.yml"]
+    assert ephemeral[-4] == standalone_file
+
+
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 def test_environment_namespaces_do_not_inherit_global_compose_project(
     profile: str, monkeypatch: pytest.MonkeyPatch

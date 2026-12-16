@@ -7,10 +7,6 @@ APPLICATION_SERVICE := app
 PROD_WEB_SERVICE := web
 RELEASE_COMPOSE_FILE := profiles/server-rendered-django/release.compose.yml
 STANDALONE_COMPOSE_FILE := profiles/server-rendered-django/standalone.compose.yml
-PROD_COMPOSE_FILES = -f $(RELEASE_COMPOSE_FILE) \
-	$(if $(filter 0,$(HOST_INGRESS)),-f $(STANDALONE_COMPOSE_FILE))
-EPHEMERAL_COMPOSE_FILES = -f $(RELEASE_COMPOSE_FILE) \
-	$(if $(filter 0,$(EPHEMERAL_HOST_INGRESS)),-f $(STANDALONE_COMPOSE_FILE))
 
 RELEASE_BACKEND_CONTEXT := .
 RELEASE_BACKEND_DOCKERFILE := profiles/server-rendered-django/backend.Dockerfile

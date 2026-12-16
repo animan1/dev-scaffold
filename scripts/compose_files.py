@@ -1,0 +1,66 @@
+"""Resolve the ordered Compose files for a scaffold application."""
+
+import argparse
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from lifecycle_config import read_inputs
+from profile_metadata import APPLICATIONS, BACKUPS
+
+
+def compose_files(
+    profile, backup_profile, *, development=False, postgres=False,
+    development_backup=False, host_ingress=False, loopback=False, monitoring=None,
+):
+    django = "profiles/server-rendered-django"
+    backup = "profiles/immutable-backup"
+    if development:
+        files = ["deploy/docker-compose.dev.yml"]
+        if profile == "server-rendered-django":
+            files = [f"{django}/compose.yml"]
+        elif postgres:
+            files.append("deploy/docker-compose.dev-postgres.yml")
+    elif profile == "server-rendered-django":
+        files = [f"{django}/release.compose.yml"]
+        if not host_ingress:
+            files.append(f"{django}/standalone.compose.yml")
+    else:
+        files = ["deploy/docker-compose.prod.yml", "deploy/docker-compose.release.yml"]
+        if host_ingress:
+            files.append("deploy/docker-compose.host-ingress.yml")
+        elif loopback:
+            files.append("deploy/docker-compose.ephemeral.yml")
+        if monitoring:
+            files.append(monitoring)
+
+    if backup_profile == "immutable-backup" and (not development or development_backup):
+        files.extend((f"{backup}/compose.yml", f"{backup}/publication.compose.yml"))
+        overlay = "development" if development else "monitor"
+        files.append(f"{backup}/{overlay}.compose.yml")
+    return files
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", required=True, choices=APPLICATIONS)
+    parser.add_argument("--backup-profile", required=True, choices=BACKUPS)
+    parser.add_argument("--development", action="store_true")
+    parser.add_argument("--env-file")
+    parser.add_argument("--development-backup", action="store_true")
+    parser.add_argument("--host-ingress", action="store_true")
+    parser.add_argument("--loopback", action="store_true")
+    parser.add_argument("--monitoring")
+    options = vars(parser.parse_args())
+    env_file = options.pop("env_file")
+    try:
+        inputs = read_inputs(Path(env_file), ("DATABASE_URL",)) if env_file else {}
+    except FileNotFoundError:
+        inputs = {}
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    postgres = urlsplit(inputs.get("DATABASE_URL", "")).scheme in ("postgres", "postgresql")
+    print(*compose_files(**options, postgres=postgres))
+
+
+if __name__ == "__main__":
+    main()

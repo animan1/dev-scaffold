@@ -55,6 +55,8 @@ def require_input(values, key, *paths):
 def load_profile(common, *, manifest=None):
     key = "SCAFFOLD_PROFILE"
     if manifest is not None:
+        from release_bundle import manifest_values
+
         return require_input(manifest_values(manifest), key, manifest)
     return require_input(read_inputs(common, (key,)), key, common)
 
