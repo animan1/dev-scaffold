@@ -41,7 +41,6 @@ def test_react_release_path_remains_selected_by_the_react_profile() -> None:
     assert "profiles/server-rendered-django" not in build
     assert "deploy/docker-compose.release.yml" in verify
     assert "--env-file deploy/releases/" in verify
-    assert "scripts/validate_prod_config.py" in verify
     assert "scripts/integration_test.py" in integration
     assert "docker-compose.ephemeral.yml" in integration
     assert "docker-compose.ephemeral.yml" in logs
@@ -113,7 +112,7 @@ def test_release_configuration_resolves_production_project_and_volumes(
                 f"PROD_COMPOSE_PROJECT={project}",
                 "SCAFFOLD_BACKUP_PROFILE=none",
                 f"HOST_INGRESS={host_ingress}",
-                "PROD_HTTPS_PORT=28043",
+                "HTTPS_PORT=28043",
                 f"PROD_ENV_FILE={os.path.relpath(private, _repository_root())}",
                 f"RELEASE_FILE={manifest}",
             )
@@ -142,10 +141,9 @@ def test_release_configuration_resolves_production_project_and_volumes(
         if profile == "react-vite" and host_ingress == "0":
             nginx = config["services"]["nginx"]
             assert nginx["ports"][1]["published"] == "28043"
-            assert nginx["environment"]["PROD_HTTPS_PORT"] == "28043"
+            assert nginx["environment"]["HTTPS_PORT"] == "28043"
             assert (
-                nginx["environment"]["NGINX_ENVSUBST_FILTER"].replace("$$", "$")
-                == "^PROD_HTTPS_PORT$"
+                nginx["environment"]["NGINX_ENVSUBST_FILTER"].replace("$$", "$") == "^HTTPS_PORT$"
             )
         assert all(
             volume["name"].startswith(f"{project}_") for volume in config["volumes"].values()
@@ -172,7 +170,7 @@ def test_release_configuration_resolves_production_project_and_volumes(
         f"EXTRA_ARGS=--profile {profile} --backup-profile none --host-ingress {host_ingress}",
         f"HOST_INGRESS={host_ingress}",
         "EPHEMERAL_COMPOSE_PROJECT=tenant-ephemeral",
-        f"EPHEMERAL_ENV_EXAMPLE={example}",
+        f"PREPARE_EXAMPLE={example}",
         f"EPHEMERAL_ENV_FILE={ephemeral_private}",
     )
     ephemeral = json.loads(
@@ -185,7 +183,7 @@ def test_release_configuration_resolves_production_project_and_volumes(
             "EPHEMERAL_COMPOSE_PROJECT=tenant-ephemeral",
             f"EPHEMERAL_ENV_FILE={ephemeral_private}",
             f"RELEASE_FILE={manifest}",
-            f"HOST_INGRESS={host_ingress}",
+            f"HOST_INGRESS={1 - int(host_ingress)}",
         )
     )
     assert ephemeral["name"] == "tenant-ephemeral"
@@ -204,7 +202,7 @@ def test_release_configuration_resolves_production_project_and_volumes(
         assert ingress["environment"]["INGRESS_HTTPS_PORT"] == "28044"
     else:
         ingress = ephemeral["services"]["nginx"]
-        assert ingress["environment"]["PROD_HTTPS_PORT"] == "28044"
+        assert ingress["environment"]["HTTPS_PORT"] == "28044"
     assert [(port["host_ip"], port["published"]) for port in ingress["ports"]] == [
         ("127.0.0.1", "28081"),
         ("127.0.0.1", "28044"),
@@ -554,6 +552,7 @@ def test_failed_migration_never_starts_a_persistent_application(
     prod_file = tmp_path / "production.env"
     prod_file.write_text("POSTGRES_USER=app\nPOSTGRES_PASSWORD=test-only\nPOSTGRES_DB=app\n")
     ci_env_file = tmp_path / "release-ci.env"
+    ci_env_file.write_text("HOST_INGRESS=0\n")
     arguments = tuple(
         argument.format(release_file=release_file, ci_env_file=ci_env_file)
         for argument in extra_arguments
@@ -579,7 +578,6 @@ def test_failed_migration_never_starts_a_persistent_application(
             "--no-print-directory",
             "SCAFFOLD_PROFILE=server-rendered-django",
             "SCAFFOLD_BACKUP_PROFILE=none",
-            "EXTRA_ARGS=--profile server-rendered-django --backup-profile none --host-ingress 0",
             f"PROD_ENV_FILE={prod_file}",
             target,
             *arguments,

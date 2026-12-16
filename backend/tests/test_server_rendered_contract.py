@@ -132,7 +132,6 @@ def test_prod_and_ephemeral_use_the_same_recorded_release_workflow() -> None:
     assert "release-ci-only" not in production
     assert "pull app web" not in production
     assert "standalone.compose.yml" in ephemeral
-    assert "scripts/validate_prod_config.py" in ephemeral
     assert "pull app web" not in ephemeral
     assert "deploy/.env.prod" not in ephemeral
 
@@ -156,6 +155,7 @@ def test_server_rendered_ephemeral_uses_local_tls_ingress() -> None:
     assert "scripts/verify.py" in smoke
     custom = _make(
         "--dry-run",
+        "prepare-ephemeral",
         "up-ephemeral",
         "verify-ephemeral",
         "SCAFFOLD_BACKUP_PROFILE=none",

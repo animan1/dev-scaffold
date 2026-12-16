@@ -161,7 +161,7 @@ def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(
         "prepare-ephemeral",
         "EPHEMERAL_COMPOSE_PROJECT=tenant-ephemeral",
         f"EPHEMERAL_ENV_FILE={private}",
-        f"EPHEMERAL_ENV_EXAMPLE={example}",
+        f"PREPARE_EXAMPLE={example}",
     ]
     profile_args = f"--profile {profile} --backup-profile {backup_profile}"
     subprocess.run(
@@ -180,7 +180,6 @@ def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(
     assert inputs["HTTPS_PORT"] == "28445"
     assert inputs["COMPOSE_PROJECT_NAME"] == "tenant-ephemeral"
     assert inputs["HOST_INGRESS_PORT"] == "28082"
-    assert inputs["PROD_HTTPS_PORT"] == "28445"
     assert inputs["DJANGO_CSRF_TRUSTED_ORIGINS"] == "https://tenant.example"
     assert Path(inputs["BACKUP_PUBLICATION_PATH"]).stat().st_mode & 0o7777 == 0o2770
 

@@ -1,6 +1,7 @@
 """Read lifecycle settings and recorded release metadata."""
 
 import shlex
+import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -106,9 +107,10 @@ class VerificationSettings:
 
     @property
     def manifest(self):
-        if self._manifest is None:
-            raise ValueError("Release verification requires --manifest")
-        return self._manifest
+        if self._manifest is not None:
+            return self._manifest
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        return Path("deploy/releases") / f"{revision}.env"
 
     @property
     def project(self):

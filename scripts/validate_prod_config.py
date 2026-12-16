@@ -866,7 +866,7 @@ def prepare_fixture(options):
         "SCAFFOLD_BACKUP_PROFILE": backup,
         "COMPOSE_PROJECT_NAME": options.project_name,
         "HOST_INGRESS_PORT": http_port,
-        "PROD_HTTPS_PORT": https_port,
+        "HTTPS_PORT": https_port,
         "INGRESS_CERTS_PATH": certs,
         "PROD_ENV_FILE": path,
         "HTTPS_CA": certs / "server.crt",

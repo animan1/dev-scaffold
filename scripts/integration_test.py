@@ -44,7 +44,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("common", type=Path)
     parser.add_argument("private", type=Path)
-    parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("--manifest", type=Path)
     parser.add_argument("--compose", nargs=argparse.REMAINDER, required=True)
     options = parser.parse_args()
     try:

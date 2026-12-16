@@ -18,7 +18,6 @@ UV_IMAGE ?= ghcr.io/astral-sh/uv:0.8.17-python3.12-bookworm-slim@sha256:c6fad5e0
 SCAFFOLD_BACKUP_PROFILE ?= immutable-backup
 CI_BACKUP_PROFILES ?= immutable-backup
 DEV_ENV_FILE ?= deploy/.env.dev
-EPHEMERAL_ENV_EXAMPLE := $(SCAFFOLD_ROOT)deploy/.env.ephemeral.example
 -include $(DEV_ENV_FILE)
 # Save the dev URL before loading production settings.
 DEV_DATABASE_URL := $(DATABASE_URL)
@@ -27,15 +26,15 @@ HTTP_PORT_DEV := $(or $(DEV_HTTP_PORT),$(HTTP_PORT))
 DEV_COMPOSE_FILES = -f $(DEV_COMPOSE_FILE)
 PROD_ENV_FILE ?= deploy/.env.prod
 -include $(PROD_ENV_FILE)
-PROD_HTTPS_PORT ?= $(HTTPS_PORT)
 DEPLOYMENT_STATE_DIR ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/dev-scaffold
-COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) PROD_HTTPS_PORT="$(PROD_HTTPS_PORT)" \
+COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) \
 	$(if $(HOST_INGRESS_PORT),HOST_INGRESS_PORT="$(HOST_INGRESS_PORT)") \
 	PROD_ENV_FILE=$(abspath $(PROD_ENV_FILE)) docker compose --project-directory $(COMPOSE_PROJECT_DIR) \
 	$(PROD_COMPOSE_FILES) $(PROD_COMPOSE_PROFILES) --env-file $(PROD_ENV_FILE)
 COMPOSE_PROD = $(COMPOSE_PROD_BASE) --env-file $(RELEASE_FILE)
 COMPOSE_MONITOR = MONITOR_SECRETS_DIR="$(abspath deploy/secrets)" $(COMPOSE_PROD) \
 	-f $(if $(MONITORING_COMPOSE_FILE),$(MONITORING_COMPOSE_FILE),deploy/docker-compose.external-monitoring.yml) --profile monitoring
+EPHEMERAL_HOST_INGRESS = $(or $(shell sed -n 's/^HOST_INGRESS=//p' "$(EPHEMERAL_ENV_FILE)" 2>/dev/null),$(HOST_INGRESS))
 COMPOSE_EPHEMERAL_BASE = COMPOSE_PROJECT_NAME=$(EPHEMERAL_COMPOSE_PROJECT) \
 	docker compose --project-directory $(COMPOSE_PROJECT_DIR) $(EPHEMERAL_COMPOSE_FILES) \
 	--env-file "$(EPHEMERAL_ENV_FILE)"
@@ -134,13 +133,15 @@ ci-ephemeral: ## Check source and exercise the recorded release in disposable Co
 	$(MAKE) check
 	$(MAKE) build
 	$(MAKE) image-check
-	@trap 'status=$$?; $(MAKE) rm-ephemeral HOST_INGRESS=0 || { if [ "$$status" -eq 0 ]; then exit 1; fi; }; exit "$$status"' EXIT; \
-		$(MAKE) up-ephemeral HOST_INGRESS=0 EXTRA_ARGS="$(EXTRA_ARGS) --host-ingress 0" && \
-		$(MAKE) integration-test-ephemeral HOST_INGRESS=0 && \
-		$(MAKE) verify-ephemeral HOST_INGRESS=0 && \
-		$(MAKE) down-ephemeral HOST_INGRESS=0 && \
-		$(MAKE) up-ephemeral HOST_INGRESS=1 EXTRA_ARGS="$(EXTRA_ARGS) --host-ingress 1" && \
-		$(MAKE) verify-ephemeral HOST_INGRESS=1
+	@trap 'status=$$?; $(MAKE) rm-ephemeral || { if [ "$$status" -eq 0 ]; then exit 1; fi; }; exit "$$status"' EXIT; \
+		$(MAKE) prepare-ephemeral EXTRA_ARGS="$(EXTRA_ARGS) --host-ingress 0" && \
+		$(MAKE) up-ephemeral && \
+		$(MAKE) integration-test-ephemeral && \
+		$(MAKE) verify-ephemeral && \
+		$(MAKE) down-ephemeral && \
+		$(MAKE) prepare-ephemeral EXTRA_ARGS="$(EXTRA_ARGS) --host-ingress 1" && \
+		$(MAKE) up-ephemeral && \
+		$(MAKE) verify-ephemeral
 
 .PHONY: publish
 publish: ## Push verified images and record their immutable digests
@@ -342,8 +343,9 @@ wait-dev wait-prod wait-ephemeral: wait-%:
 
 .PHONY: verify-dev verify-prod verify-ephemeral
 verify-dev: ## Check development health, static delivery, and homepage
+MANIFEST_OVERRIDE = $(if $(filter command line environment override,$(origin RELEASE_FILE)),--manifest "$(RELEASE_FILE)")
 verify-dev verify-prod verify-ephemeral: verify-%:
-	@python3 "$(SCAFFOLD_ROOT)scripts/verify.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)" --manifest "$(RELEASE_FILE)"
+	@python3 "$(SCAFFOLD_ROOT)scripts/verify.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)" $(MANIFEST_OVERRIDE)
 
 verify-prod: ## Check production health, static delivery, and homepage over HTTPS
 verify-ephemeral: ## Verify the running ephemeral release in its selected ingress mode
@@ -434,10 +436,13 @@ verify-monitoring-config: prepare-ephemeral ## Validate the optional monitoring 
 .PHONY: integration-test-ephemeral
 integration-test-ephemeral: ## Check database writes and file delivery in the ephemeral release
 	@python3 "$(SCAFFOLD_ROOT)scripts/integration_test.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)" \
-		--manifest "$(RELEASE_FILE)" --compose env $(COMPOSE_EPHEMERAL)
+		$(MANIFEST_OVERRIDE) --compose env $(COMPOSE_EPHEMERAL)
 
 .PHONY: .check-ephemeral-release
-.check-ephemeral-release: prepare-ephemeral
+.check-ephemeral-release: CHECKED_ENV = EPHEMERAL
+.check-ephemeral-release:
+	@$(MAKE) check-project CHECKED_ENV="$(CHECKED_ENV)"
+	@test -f "$(EPHEMERAL_ENV_FILE)" || { echo 'Run make prepare-ephemeral first.' >&2; exit 1; }
 	@set -o pipefail; $(call RELEASE_RUNTIME_IMAGES,$(COMPOSE_EPHEMERAL)) >/dev/null
 	@set -o pipefail; $(COMPOSE_EPHEMERAL) config --format json | \
 		python3 "$(SCAFFOLD_ROOT)scripts/validate_ingress.py" "$(EPHEMERAL_ENV_FILE)"
@@ -490,23 +495,18 @@ history-prod: ## List recorded production deployments
 
 .PHONY: prepare-dev prepare-prod prepare-ephemeral
 prepare-dev: ## Prepare and validate private development inputs without starting services
-prepare-dev: CHECKED_ENV = DEV
-prepare-dev: PREPARE_EXAMPLE = $(SCAFFOLD_ROOT)deploy/.env.dev.example
 prepare-dev: EXTRA_ARGS = --dev
 prepare-dev prepare-prod: PREPARE_MODE = interactive
 prepare-prod: ## Prepare and validate private production inputs without starting services
-prepare-prod: CHECKED_ENV = PROD
-prepare-prod: PREPARE_EXAMPLE = $(SCAFFOLD_ROOT)deploy/.env.prod.example
 prepare-prod: EXTRA_ARGS =
 prepare-ephemeral: ## Prepare isolated, non-secret release smoke-test configuration
-prepare-ephemeral: CHECKED_ENV = EPHEMERAL
-prepare-ephemeral: PREPARE_EXAMPLE = $(EPHEMERAL_ENV_EXAMPLE)
 prepare-ephemeral: PREPARE_MODE = fixture
+PREPARE_EXAMPLE ?= $(SCAFFOLD_ROOT)deploy/.env.$*.example
 prepare-dev prepare-prod prepare-ephemeral: prepare-%:
-	@$(MAKE) check-project CHECKED_ENV="$(CHECKED_ENV)"
+	@$(MAKE) check-project CHECKED_ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --env-file "$(ENV_FILE)" \
 		--mode "$(PREPARE_MODE)" --example-env-file "$(PREPARE_EXAMPLE)" \
-		--common-env-file "$(COMMON_ENV_FILE)" --project-name "$(CHECKED_PROJECT)" $(EXTRA_ARGS)
+		--common-env-file "$(COMMON_ENV_FILE)" --project-name "$($(ENV)_COMPOSE_PROJECT)" $(EXTRA_ARGS)
 
 .PHONY: .dev-compose-config .prod-compose-config
 .dev-compose-config: COMPOSE = $(COMPOSE_DEV)

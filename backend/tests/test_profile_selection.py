@@ -157,10 +157,10 @@ def test_ci_checks_source_without_starting_dev_services(profile: str) -> None:
     assert "coverage-in-container" in output
     assert ("diff-cover coverage/lcov.info" in output) == (profile == "react-vite")
     assert ("frontend corepack pnpm fmt-check" in output) == (profile == "react-vite")
-    assert "up-ephemeral HOST_INGRESS=0" in output
-    assert "verify-ephemeral HOST_INGRESS=0" in output
-    assert "up-ephemeral HOST_INGRESS=1" in output
-    assert "verify-ephemeral HOST_INGRESS=1" in output
+    assert 'prepare-ephemeral EXTRA_ARGS=" --host-ingress 0"' in output
+    assert 'prepare-ephemeral EXTRA_ARGS=" --host-ingress 1"' in output
+    assert "up-ephemeral HOST_INGRESS=" not in output
+    assert "verify-ephemeral HOST_INGRESS=" not in output
     assert "down -v --remove-orphans" in output
 
 
@@ -192,13 +192,15 @@ def test_ci_cleans_up_release_validation_and_reports_failure(
     if failure != "check":
         expected += ["build", "image-check"]
     if failure not in ("check", "image-check"):
-        expected.append("up-ephemeral")
+        expected.extend(["prepare-ephemeral", "up-ephemeral"])
         if failure != "up-ephemeral":
             expected.append("integration-test-ephemeral")
             if failure != "integration-test-ephemeral":
                 expected.append("verify-ephemeral")
                 if failure != "verify-ephemeral":
-                    expected.extend(["down-ephemeral", "up-ephemeral", "verify-ephemeral"])
+                    expected.extend(
+                        ["down-ephemeral", "prepare-ephemeral", "up-ephemeral", "verify-ephemeral"]
+                    )
         expected.append("rm-ephemeral")
     assert log.read_text().splitlines() == expected
     assert (result.returncode != 0) == bool(failure)
