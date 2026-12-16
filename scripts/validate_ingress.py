@@ -14,14 +14,16 @@ from validate_prod_config import ConfigurationError, validate_ingress
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("env_file", type=Path)
-    parser.add_argument("--profile", required=True, choices=PROFILES)
     options = parser.parse_args()
     try:
-        settings = read_inputs(options.env_file, ("HOST_INGRESS", "HOST_INGRESS_HOST"))
+        settings = read_inputs(
+            options.env_file, ("HOST_INGRESS", "HOST_INGRESS_HOST", "SCAFFOLD_PROFILE")
+        )
+        config = json.load(sys.stdin)
         if require_input(settings, "HOST_INGRESS", options.env_file) == "0":
             return
-        config = json.load(sys.stdin)
-        application = config["services"][PROFILES[options.profile].application]["environment"]
+        profile = require_input(settings, "SCAFFOLD_PROFILE", options.env_file)
+        application = config["services"][PROFILES[profile].application]["environment"]
         validate_ingress(
             config, application,
             public_host=require_input(settings, "HOST_INGRESS_HOST", options.env_file),

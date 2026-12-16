@@ -670,7 +670,9 @@ def test_host_ingress_only_validation_checks_all_origin_bindings(
     tmp_path: Path, address: str, valid: bool, profile: str, application: str, origin: str
 ) -> None:
     env_file = tmp_path / "ephemeral.env"
-    env_file.write_text("HOST_INGRESS=1\nHOST_INGRESS_HOST=127.0.0.1\n")
+    env_file.write_text(
+        f"HOST_INGRESS=1\nHOST_INGRESS_HOST=127.0.0.1\nSCAFFOLD_PROFILE={profile}\n"
+    )
     config = {
         "services": {
             application: {"environment": {"DJANGO_ALLOWED_HOSTS": "127.0.0.1"}},
@@ -687,8 +689,6 @@ def test_host_ingress_only_validation_checks_all_origin_bindings(
             sys.executable,
             str(_repo_root() / "scripts/validate_ingress.py"),
             str(env_file),
-            "--profile",
-            profile,
         ],
         input=json.dumps(config),
         capture_output=True,
@@ -697,3 +697,27 @@ def test_host_ingress_only_validation_checks_all_origin_bindings(
     assert (result.returncode == 0) is valid
     if not valid:
         assert "Host-ingress origin requires loopback TCP port bindings" in result.stderr
+
+
+def test_standalone_ingress_consumes_the_compose_model(tmp_path: Path) -> None:
+    env_file = tmp_path / "ephemeral.env"
+    env_file.write_text("HOST_INGRESS=0\n")
+    model = tmp_path / "compose.json"
+    model.write_text(json.dumps({"services": {}, "x-padding": " " * (1024 * 1024)}))
+    result = subprocess.run(
+        [
+            "bash",
+            "-o",
+            "pipefail",
+            "-c",
+            'cat "$1" | "$2" "$3" "$4"',
+            "validate-ingress",
+            str(model),
+            sys.executable,
+            str(_repo_root() / "scripts/validate_ingress.py"),
+            str(env_file),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr

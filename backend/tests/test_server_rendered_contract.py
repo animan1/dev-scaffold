@@ -139,7 +139,7 @@ def test_prod_and_ephemeral_use_the_same_recorded_release_workflow() -> None:
     assert "release-ci-only" not in production
     assert "pull app web" not in production
     assert "scripts/ephemeral_compose.py" in ephemeral
-    assert "scripts/prepare_ephemeral.py" in ephemeral
+    assert "scripts/validate_prod_config.py" in ephemeral
     assert "pull app web" not in ephemeral
     assert "deploy/.env.prod" not in ephemeral
 

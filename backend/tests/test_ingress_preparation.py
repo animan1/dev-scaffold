@@ -178,6 +178,8 @@ def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(
     )
     inputs = dict(line.split("=", 1) for line in private.read_text().splitlines())
     assert inputs["VERIFY_ROUTE"] == "origin"
+    assert inputs["SCAFFOLD_PROFILE"] == profile
+    assert inputs["SCAFFOLD_BACKUP_PROFILE"] == backup_profile
     assert inputs["HOST_INGRESS"] == "0"
     assert inputs["HTTP_PORT"] == "28082"
     assert inputs["HTTPS_PORT"] == "28445"

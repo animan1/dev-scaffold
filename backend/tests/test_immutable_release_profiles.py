@@ -57,7 +57,7 @@ def test_react_release_path_remains_selected_by_the_react_profile() -> None:
     assert "profiles/server-rendered-django" not in build
     assert "scripts/ephemeral_compose.py" in verify
     assert "--env-file deploy/releases/" in verify
-    assert "scripts/prepare_ephemeral.py" in verify
+    assert "scripts/validate_prod_config.py" in verify
     assert "scripts/integration_test.py" in integration
     assert "scripts/ephemeral_compose.py" in integration
     assert "scripts/ephemeral_compose.py" in logs

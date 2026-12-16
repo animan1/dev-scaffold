@@ -1,4 +1,4 @@
-"""Check or prepare development and production configuration."""
+"""Check or prepare lifecycle configuration."""
 
 import argparse
 import getpass
@@ -825,12 +825,87 @@ class ConfigurationPreparation:
         self.prepare_environment(config, values, backup=backup)
 
 
+def prepare_fixture(options):
+    from compose_files import compose_files
+    from lifecycle_config import (
+        load_ephemeral_inputs, read_inputs, require_input, require_port, write_inputs,
+    )
+    from profile_metadata import APPLICATIONS, BACKUPS
+
+    path = Path(options.env_file).absolute()
+    publication = path.parent / "publication"
+    certs = path.parent / "certs"
+    common, fixture = options.common_env_file, options.fixture_env_file
+    inputs = load_ephemeral_inputs(common, fixture, options.ingress_env_file)
+    for key in (
+        "HOST_INGRESS", "HOST_INGRESS_HOST", "HTTP_PORT", "HTTPS_PORT",
+        "COMPOSE_PROJECT_NAME", "VERIFY_ROUTE", "DJANGO_SECRET_KEY",
+        "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "BACKUP_PASSWORD",
+    ):
+        require_input(inputs, key, common, fixture)
+    profile_keys = ("SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE")
+    defaults = read_inputs(common, profile_keys)
+    profile = options.profile or require_input(defaults, profile_keys[0], common)
+    backup = options.backup_profile or require_input(defaults, profile_keys[1], common)
+    if profile not in APPLICATIONS or backup not in BACKUPS:
+        raise ConfigurationError("Unknown scaffold application or backup profile")
+    host = inputs["HOST_INGRESS_HOST"]
+    ingress = inputs["HOST_INGRESS"]
+    if ingress not in ("0", "1"):
+        raise ConfigurationError("HOST_INGRESS must be 0 or 1")
+    user, password, database = (
+        quote(inputs[key], safe="") for key in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
+    )
+    files = compose_files(profile, backup, host_ingress=ingress == "1", loopback=True)
+    http_port = require_port(inputs["HTTP_PORT"], "HTTP_PORT")
+    https_port = require_port(inputs["HTTPS_PORT"], "HTTPS_PORT")
+    values = {
+        **inputs,
+        "SCAFFOLD_PROFILE": profile,
+        "SCAFFOLD_BACKUP_PROFILE": backup,
+        "HOST_INGRESS_PORT": http_port,
+        "PROD_HTTPS_PORT": https_port,
+        "INGRESS_CERTS_PATH": certs,
+        "PROD_ENV_FILE": path,
+        "COMPOSE_FILE": os.pathsep.join(str(Path(name).absolute()) for name in files),
+        "HTTPS_CA": certs / "server.crt",
+        "RELEASE_FILE": options.release_file,
+        "DJANGO_ALLOWED_HOSTS": f"localhost,127.0.0.1,{host}",
+        "DJANGO_CSRF_TRUSTED_ORIGINS": f"https://{host}",
+        "DATABASE_URL": f"postgresql://{user}:{password}@db:5432/{database}",
+        "BACKUP_PUBLICATION_PATH": publication,
+        "BACKUP_RUNTIME_GID": os.getgid(),
+    }
+    publication.mkdir(parents=True, exist_ok=True)
+    publication.chmod(0o2770)
+    prepare_local_tls(host, generate=True, fix=True, directory=certs, days=1, renew_before=3600)
+    write_inputs(path, values)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-f", "--env-file", required=True)
     parser.add_argument("-d", "--dev", action="store_true")
     parser.add_argument("-m", "--mode", choices=("check", "fix", "interactive"), default="check")
+    parser.add_argument("--common-env-file", type=Path)
+    parser.add_argument("--fixture-env-file", type=Path)
+    parser.add_argument("--ingress-env-file")
+    parser.add_argument("--release-file", type=Path)
+    parser.add_argument("--profile")
+    parser.add_argument("--backup-profile")
     options = parser.parse_args()
+    if options.fixture_env_file:
+        if options.mode != "fix":
+            parser.error("Fixture preparation requires --mode fix")
+        if not options.common_env_file or not options.release_file:
+            parser.error("Fixture preparation requires --common-env-file and --release-file")
+        try:
+            prepare_fixture(options)
+        except (ConfigurationError, ValueError, OSError, subprocess.CalledProcessError) as error:
+            parser.exit(1, f"Fixture preparation failed: {error}\n")
+        return
+    if options.profile or options.backup_profile:
+        parser.error("Profile overrides require --fixture-env-file")
     try:
         ConfigurationPreparation(options.env_file, dev=options.dev, mode=options.mode).run()
     except ConfigurationError as error:

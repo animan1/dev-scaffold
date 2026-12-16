@@ -444,14 +444,17 @@ integration-test-ephemeral: ## Check database writes and file delivery in the ep
 .PHONY: prepare-ephemeral
 prepare-ephemeral: ## Prepare isolated, non-secret release smoke-test configuration
 prepare-ephemeral: prepare-%:
-	@python3 "$(SCAFFOLD_ROOT)scripts/prepare_ephemeral.py" $(EPHEMERAL_INPUT_FILES) "$(RELEASE_FILE)" "$(ENV_FILE)" \
-		--profile "$(SCAFFOLD_PROFILE)" --backup-profile "$(SCAFFOLD_BACKUP_PROFILE)"
+	@python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --mode fix --env-file "$(ENV_FILE)" \
+		--common-env-file "$(COMMON_ENV_FILE)" --fixture-env-file "$(EPHEMERAL_ENV_EXAMPLE)" \
+		--ingress-env-file "$(EPHEMERAL_INGRESS_EXAMPLE)" --release-file "$(RELEASE_FILE)" \
+		$(if $(filter command line,$(origin SCAFFOLD_PROFILE)),--profile "$(SCAFFOLD_PROFILE)") \
+		$(if $(filter command line,$(origin SCAFFOLD_BACKUP_PROFILE)),--backup-profile "$(SCAFFOLD_BACKUP_PROFILE)")
 
 .PHONY: .check-ephemeral-release
 .check-ephemeral-release: prepare-ephemeral
 	@set -o pipefail; $(call RELEASE_RUNTIME_IMAGES,$(COMPOSE_EPHEMERAL)) >/dev/null
 	@set -o pipefail; $(COMPOSE_EPHEMERAL) config --format json | \
-		python3 "$(SCAFFOLD_ROOT)scripts/validate_ingress.py" "$(EPHEMERAL_ENV_FILE)" --profile "$(SCAFFOLD_PROFILE)"
+		python3 "$(SCAFFOLD_ROOT)scripts/validate_ingress.py" "$(EPHEMERAL_ENV_FILE)"
 
 initialize-ephemeral: .check-ephemeral-release ## Initialize test data through the recorded-release workflow
 	$(MAKE) initialize-release 'COMPOSE=$(COMPOSE_EPHEMERAL)' RELEASE_PULL=true
