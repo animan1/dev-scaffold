@@ -12,7 +12,7 @@ case "${action}" in
     [ "${action}" != smoke ] || target=verify-ephemeral
     exec make --no-print-directory --directory="${repository_root}" \
       SCAFFOLD_PROFILE=server-rendered-django HOST_INGRESS=0 \
-      EXTRA_ARGS='--profile server-rendered-django' "${target}" "$@"
+      EXTRA_ARGS='--profile server-rendered-django --host-ingress 0' "${target}" "$@"
     ;;
   *)
     echo "Usage: profiles/server-rendered-django/ephemeral {up|smoke|down} [make arguments...]" >&2

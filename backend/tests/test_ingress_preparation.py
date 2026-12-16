@@ -159,13 +159,13 @@ def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(
     command = [
         "make",
         "prepare-ephemeral",
-        f"EXTRA_ARGS=--profile {profile} --backup-profile {backup_profile}",
         "EPHEMERAL_COMPOSE_PROJECT=tenant-ephemeral",
         f"EPHEMERAL_ENV_FILE={private}",
         f"EPHEMERAL_ENV_EXAMPLE={example}",
     ]
+    profile_args = f"--profile {profile} --backup-profile {backup_profile}"
     subprocess.run(
-        [*command, "HOST_INGRESS=0"],
+        [*command, f"EXTRA_ARGS={profile_args} --host-ingress 0"],
         cwd=root,
         check=True,
         capture_output=True,
@@ -174,6 +174,7 @@ def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(
     assert inputs["VERIFY_ROUTE"] == "origin"
     assert inputs["SCAFFOLD_PROFILE"] == profile
     assert inputs["SCAFFOLD_BACKUP_PROFILE"] == backup_profile
+    assert "RELEASE_FILE" not in inputs
     assert inputs["HOST_INGRESS"] == "0"
     assert inputs["HTTP_PORT"] == "28082"
     assert inputs["HTTPS_PORT"] == "28445"
@@ -189,6 +190,8 @@ def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(
         ["openssl", "x509", "-in", str(certificate), "-noout", "-subject"], text=True
     )
     assert "tenant.example" in cert_subject
-    subprocess.run(command, cwd=root, check=True, capture_output=True)
+    subprocess.run(
+        [*command, f"EXTRA_ARGS={profile_args}"], cwd=root, check=True, capture_output=True
+    )
     assert "HOST_INGRESS=1\n" in private.read_text()
     assert certificate.stat().st_mtime_ns == certificate_before.st_mtime_ns

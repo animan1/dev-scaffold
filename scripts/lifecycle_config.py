@@ -64,6 +64,7 @@ class VerificationSettings:
     common: Path
     private: Path
     _values: dict[str, str]
+    _manifest: Path | None
 
     def _required(self, key):
         return require_input(self._values, key, self.common, self.private)
@@ -105,16 +106,18 @@ class VerificationSettings:
 
     @property
     def manifest(self):
-        return Path(self._required("RELEASE_FILE"))
+        if self._manifest is None:
+            raise ValueError("Release verification requires --manifest")
+        return self._manifest
 
     @property
     def project(self):
         return self._required("COMPOSE_PROJECT_NAME")
 
 
-def load_verification_settings(common, private):
+def load_verification_settings(common, private, *, manifest=None):
     keys = (
         "VERIFY_ROUTE", "APP_HOST", "HOST_INGRESS", "HOST_INGRESS_HOST",
-        "HTTP_PORT", "HTTPS_PORT", "HTTPS_CA", "RELEASE_FILE", "COMPOSE_PROJECT_NAME",
+        "HTTP_PORT", "HTTPS_PORT", "HTTPS_CA", "COMPOSE_PROJECT_NAME",
     )
-    return VerificationSettings(common, private, load_inputs(common, private, keys))
+    return VerificationSettings(common, private, load_inputs(common, private, keys), manifest)

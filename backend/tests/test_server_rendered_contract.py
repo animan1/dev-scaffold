@@ -160,8 +160,9 @@ def test_server_rendered_ephemeral_uses_local_tls_ingress() -> None:
         "verify-ephemeral",
         "SCAFFOLD_BACKUP_PROFILE=none",
         "HOST_INGRESS=0",
+        "EXTRA_ARGS=--host-ingress 0",
     ).stdout
-    assert '--host-ingress "0"' in custom
+    assert "--host-ingress 0" in custom
     assert "docker build" not in custom
 
 

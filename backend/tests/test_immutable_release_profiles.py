@@ -169,7 +169,7 @@ def test_release_configuration_resolves_production_project_and_volumes(
     _make(
         profile,
         "prepare-ephemeral",
-        f"EXTRA_ARGS=--profile {profile} --backup-profile none",
+        f"EXTRA_ARGS=--profile {profile} --backup-profile none --host-ingress {host_ingress}",
         f"HOST_INGRESS={host_ingress}",
         "EPHEMERAL_COMPOSE_PROJECT=tenant-ephemeral",
         f"EPHEMERAL_ENV_EXAMPLE={example}",
@@ -366,7 +366,7 @@ def test_verify_ephemeral_uses_private_ingress_settings(
     manifest.write_text("SCAFFOLD_PROFILE=server-rendered-django\n")
     private.write_text(
         "VERIFY_ROUTE=origin\nHOST_INGRESS=0\nHTTP_PORT=18082\nHTTPS_PORT=29445\nHTTPS_CA=/example/certs/server.crt\n"
-        f"COMPOSE_PROJECT_NAME=test-ephemeral\nRELEASE_FILE={manifest}\n"
+        "COMPOSE_PROJECT_NAME=test-ephemeral\nRELEASE_FILE=/obsolete.env\n"
     )
     prod = tmp_path / "prod.env"
     prod.write_text("HOST_INGRESS=1\nHTTPS_PORT=19445\n")
@@ -387,6 +387,7 @@ def test_verify_ephemeral_uses_private_ingress_settings(
             "verify-ephemeral",
             f"EPHEMERAL_ENV_FILE={private}",
             f"PROD_ENV_FILE={prod}",
+            f"RELEASE_FILE={manifest}",
         ],
         cwd=_repository_root(),
         capture_output=True,
@@ -408,9 +409,7 @@ def test_integration_restarts_application_after_failed_file_probe(
     manifest = tmp_path / "release.env"
     manifest.write_text(f"SCAFFOLD_PROFILE={profile}\n")
     private = tmp_path / "ephemeral.env"
-    private.write_text(
-        f"VERIFY_ROUTE=origin\nHOST_INGRESS=1\nHTTP_PORT=18082\nRELEASE_FILE={manifest}\n"
-    )
+    private.write_text("VERIFY_ROUTE=origin\nHOST_INGRESS=1\nHTTP_PORT=18082\n")
     log = tmp_path / "operations"
     compose = tmp_path / "compose"
     compose.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$OPERATION_LOG"\n')
@@ -427,6 +426,7 @@ def test_integration_restarts_application_after_failed_file_probe(
             "integration-test-ephemeral",
             f"EPHEMERAL_ENV_FILE={private}",
             f"COMPOSE_EPHEMERAL={compose}",
+            f"RELEASE_FILE={manifest}",
         ],
         cwd=_repository_root(),
         capture_output=True,
@@ -579,7 +579,7 @@ def test_failed_migration_never_starts_a_persistent_application(
             "--no-print-directory",
             "SCAFFOLD_PROFILE=server-rendered-django",
             "SCAFFOLD_BACKUP_PROFILE=none",
-            "EXTRA_ARGS=--profile server-rendered-django --backup-profile none",
+            "EXTRA_ARGS=--profile server-rendered-django --backup-profile none --host-ingress 0",
             f"PROD_ENV_FILE={prod_file}",
             target,
             *arguments,

@@ -870,7 +870,6 @@ def prepare_fixture(options):
         "INGRESS_CERTS_PATH": certs,
         "PROD_ENV_FILE": path,
         "HTTPS_CA": certs / "server.crt",
-        "RELEASE_FILE": options.release_file,
         "DJANGO_ALLOWED_HOSTS": f"localhost,127.0.0.1,{host}",
         "DJANGO_CSRF_TRUSTED_ORIGINS": f"https://{host}",
         "DATABASE_URL": f"postgresql://{user}:{password}@db:5432/{database}",
@@ -887,20 +886,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-f", "--env-file", required=True)
     parser.add_argument("-d", "--dev", action="store_true")
-    parser.add_argument("-m", "--mode", choices=("check", "fix", "interactive"), default="check")
+    parser.add_argument("-m", "--mode", choices=("check", "fix", "interactive", "fixture"), default="check")
     parser.add_argument("--example-env-file", type=Path)
     parser.add_argument("--common-env-file", type=Path)
-    parser.add_argument("--host-ingress", choices=("", "0", "1"))
-    parser.add_argument("--release-file")
+    parser.add_argument("--host-ingress", choices=("0", "1"))
     parser.add_argument("--project-name")
     parser.add_argument("--profile")
     parser.add_argument("--backup-profile")
     options = parser.parse_args()
     if options.example_env_file and options.mode == "check":
-        parser.error("--example-env-file requires --mode interactive or --mode fix")
-    if options.release_file:
-        if options.mode != "fix":
-            parser.error("Fixture preparation requires --mode fix")
+        parser.error("--example-env-file requires a preparation mode")
+    if options.mode == "fixture":
         if not options.common_env_file or not options.example_env_file:
             parser.error("Fixture preparation requires --common-env-file and --example-env-file")
         if not options.project_name:
@@ -911,7 +907,7 @@ def main():
             parser.exit(1, f"Fixture preparation failed: {error}\n")
         return
     if options.profile or options.backup_profile or options.host_ingress:
-        parser.error("Fixture overrides require --release-file")
+        parser.error("Fixture overrides require --mode fixture")
     try:
         mode = options.mode
         if options.example_env_file:

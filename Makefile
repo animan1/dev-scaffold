@@ -135,11 +135,11 @@ ci-ephemeral: ## Check source and exercise the recorded release in disposable Co
 	$(MAKE) build
 	$(MAKE) image-check
 	@trap 'status=$$?; $(MAKE) rm-ephemeral HOST_INGRESS=0 || { if [ "$$status" -eq 0 ]; then exit 1; fi; }; exit "$$status"' EXIT; \
-		$(MAKE) up-ephemeral HOST_INGRESS=0 && \
+		$(MAKE) up-ephemeral HOST_INGRESS=0 EXTRA_ARGS="$(EXTRA_ARGS) --host-ingress 0" && \
 		$(MAKE) integration-test-ephemeral HOST_INGRESS=0 && \
 		$(MAKE) verify-ephemeral HOST_INGRESS=0 && \
 		$(MAKE) down-ephemeral HOST_INGRESS=0 && \
-		$(MAKE) up-ephemeral HOST_INGRESS=1 && \
+		$(MAKE) up-ephemeral HOST_INGRESS=1 EXTRA_ARGS="$(EXTRA_ARGS) --host-ingress 1" && \
 		$(MAKE) verify-ephemeral HOST_INGRESS=1
 
 .PHONY: publish
@@ -343,7 +343,7 @@ wait-dev wait-prod wait-ephemeral: wait-%:
 .PHONY: verify-dev verify-prod verify-ephemeral
 verify-dev: ## Check development health, static delivery, and homepage
 verify-dev verify-prod verify-ephemeral: verify-%:
-	@python3 "$(SCAFFOLD_ROOT)scripts/verify.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)"
+	@python3 "$(SCAFFOLD_ROOT)scripts/verify.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)" --manifest "$(RELEASE_FILE)"
 
 verify-prod: ## Check production health, static delivery, and homepage over HTTPS
 verify-ephemeral: ## Verify the running ephemeral release in its selected ingress mode
@@ -434,7 +434,7 @@ verify-monitoring-config: prepare-ephemeral ## Validate the optional monitoring 
 .PHONY: integration-test-ephemeral
 integration-test-ephemeral: ## Check database writes and file delivery in the ephemeral release
 	@python3 "$(SCAFFOLD_ROOT)scripts/integration_test.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)" \
-		--compose env $(COMPOSE_EPHEMERAL)
+		--manifest "$(RELEASE_FILE)" --compose env $(COMPOSE_EPHEMERAL)
 
 .PHONY: .check-ephemeral-release
 .check-ephemeral-release: prepare-ephemeral
@@ -494,8 +494,6 @@ prepare-dev: CHECKED_ENV = DEV
 prepare-dev: PREPARE_EXAMPLE = $(SCAFFOLD_ROOT)deploy/.env.dev.example
 prepare-dev: EXTRA_ARGS = --dev
 prepare-dev prepare-prod: PREPARE_MODE = interactive
-prepare-dev prepare-prod: PREPARE_RELEASE_FILE =
-prepare-dev prepare-prod: PREPARE_HOST_INGRESS =
 prepare-prod: ## Prepare and validate private production inputs without starting services
 prepare-prod: CHECKED_ENV = PROD
 prepare-prod: PREPARE_EXAMPLE = $(SCAFFOLD_ROOT)deploy/.env.prod.example
@@ -503,15 +501,12 @@ prepare-prod: EXTRA_ARGS =
 prepare-ephemeral: ## Prepare isolated, non-secret release smoke-test configuration
 prepare-ephemeral: CHECKED_ENV = EPHEMERAL
 prepare-ephemeral: PREPARE_EXAMPLE = $(EPHEMERAL_ENV_EXAMPLE)
-prepare-ephemeral: PREPARE_MODE = fix
-prepare-ephemeral: PREPARE_RELEASE_FILE = $(RELEASE_FILE)
-prepare-ephemeral: PREPARE_HOST_INGRESS = $(HOST_INGRESS)
+prepare-ephemeral: PREPARE_MODE = fixture
 prepare-dev prepare-prod prepare-ephemeral: prepare-%:
 	@$(MAKE) check-project CHECKED_ENV="$(CHECKED_ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --env-file "$(ENV_FILE)" \
 		--mode "$(PREPARE_MODE)" --example-env-file "$(PREPARE_EXAMPLE)" \
-		--common-env-file "$(COMMON_ENV_FILE)" --project-name "$(CHECKED_PROJECT)" \
-		--release-file "$(PREPARE_RELEASE_FILE)" --host-ingress "$(PREPARE_HOST_INGRESS)" $(EXTRA_ARGS)
+		--common-env-file "$(COMMON_ENV_FILE)" --project-name "$(CHECKED_PROJECT)" $(EXTRA_ARGS)
 
 .PHONY: .dev-compose-config .prod-compose-config
 .dev-compose-config: COMPOSE = $(COMPOSE_DEV)

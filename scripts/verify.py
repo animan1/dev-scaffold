@@ -45,9 +45,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("common", type=Path)
     parser.add_argument("private", type=Path)
+    parser.add_argument("--manifest", type=Path)
     options = parser.parse_args()
     try:
-        settings = load_verification_settings(options.common, options.private)
+        settings = load_verification_settings(options.common, options.private, manifest=options.manifest)
         client = HttpClient.from_settings(settings)
         profile = PROFILES[settings.profile]
         verify(client, profile.homepage_pattern)
