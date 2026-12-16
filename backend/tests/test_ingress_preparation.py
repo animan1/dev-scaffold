@@ -172,7 +172,7 @@ def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(
         f"EPHEMERAL_ENV_EXAMPLE={example}",
     ]
     subprocess.run(
-        [*command, "EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example"],
+        [*command, "HOST_INGRESS=0"],
         cwd=root,
         check=True,
         capture_output=True,

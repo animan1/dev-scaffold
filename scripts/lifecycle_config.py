@@ -118,15 +118,3 @@ def load_verification_settings(common, private):
         "HTTP_PORT", "HTTPS_PORT", "HTTPS_CA", "RELEASE_FILE", "COMPOSE_PROJECT_NAME",
     )
     return VerificationSettings(common, private, load_inputs(common, private, keys))
-
-
-def load_ephemeral_inputs(common, example, ingress_file):
-    keys = (
-        "HOST_INGRESS", "HOST_INGRESS_HOST", "HTTP_PORT", "HTTPS_PORT",
-        "VERIFY_ROUTE", "DJANGO_SECRET_KEY", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB",
-        "BACKUP_PASSWORD",
-    )
-    values = load_inputs(common, example, keys)
-    if ingress_file:
-        values.update(read_inputs(Path(ingress_file), ("HOST_INGRESS",)))
-    return values

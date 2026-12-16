@@ -828,7 +828,7 @@ class ConfigurationPreparation:
 def prepare_fixture(options):
     from compose_files import compose_files
     from lifecycle_config import (
-        load_ephemeral_inputs, read_inputs, require_input, require_port, write_inputs,
+        load_inputs, read_inputs, require_input, require_port, write_inputs,
     )
     from profile_metadata import APPLICATIONS, BACKUPS
 
@@ -836,12 +836,15 @@ def prepare_fixture(options):
     publication = path.parent / "publication"
     certs = path.parent / "certs"
     common, fixture = options.common_env_file, options.fixture_env_file
-    inputs = load_ephemeral_inputs(common, fixture, options.ingress_env_file)
-    for key in (
+    keys = (
         "HOST_INGRESS", "HOST_INGRESS_HOST", "HTTP_PORT", "HTTPS_PORT",
         "VERIFY_ROUTE", "DJANGO_SECRET_KEY",
         "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "BACKUP_PASSWORD",
-    ):
+    )
+    inputs = load_inputs(common, fixture, keys)
+    if options.host_ingress is not None:
+        inputs["HOST_INGRESS"] = options.host_ingress
+    for key in keys:
         require_input(inputs, key, common, fixture)
     profile_keys = ("SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE")
     defaults = read_inputs(common, profile_keys)
@@ -890,7 +893,7 @@ def main():
     parser.add_argument("-m", "--mode", choices=("check", "fix", "interactive"), default="check")
     parser.add_argument("--common-env-file", type=Path)
     parser.add_argument("--fixture-env-file", type=Path)
-    parser.add_argument("--ingress-env-file")
+    parser.add_argument("--host-ingress", choices=("0", "1"))
     parser.add_argument("--release-file", type=Path)
     parser.add_argument("--project-name")
     parser.add_argument("--profile")
@@ -908,8 +911,8 @@ def main():
         except (ConfigurationError, ValueError, OSError, subprocess.CalledProcessError) as error:
             parser.exit(1, f"Fixture preparation failed: {error}\n")
         return
-    if options.profile or options.backup_profile:
-        parser.error("Profile overrides require --fixture-env-file")
+    if options.profile or options.backup_profile or options.host_ingress is not None:
+        parser.error("Fixture overrides require --fixture-env-file")
     try:
         ConfigurationPreparation(options.env_file, dev=options.dev, mode=options.mode).run()
     except ConfigurationError as error:

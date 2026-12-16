@@ -36,19 +36,19 @@ def test_react_release_path_remains_selected_by_the_react_profile() -> None:
         "--dry-run",
         "up-ephemeral",
         "verify-ephemeral",
-        "EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example",
+        "HOST_INGRESS=0",
     )
     integration = _make(
         "react-vite",
         "--dry-run",
         "integration-test-ephemeral",
-        "EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example",
+        "HOST_INGRESS=0",
     )
     logs = _make(
         "react-vite",
         "--dry-run",
         "logs-ephemeral",
-        "EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example",
+        "HOST_INGRESS=0",
     )
     initialize = _make("react-vite", "--dry-run", "initialize-release", "COMPOSE=$(COMPOSE_PROD)")
 
@@ -130,7 +130,7 @@ def test_environment_namespaces_do_not_inherit_global_compose_project(
         profile,
         "--dry-run",
         "verify-ephemeral",
-        "EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example",
+        "HOST_INGRESS=0",
     )
     assert "scripts/verify.py" in verification
     assert "docker compose" not in verification
@@ -232,16 +232,11 @@ def test_release_configuration_resolves_production_project_and_volumes(
         .replace("HTTPS_PORT=18445", "HTTPS_PORT=28044")
     )
     ephemeral_private = tmp_path / "ephemeral.env"
-    ephemeral_mode = (
-        "EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example"
-        if host_ingress == "0"
-        else "EPHEMERAL_INGRESS_EXAMPLE="
-    )
     _make(
         profile,
         "prepare-ephemeral",
         "SCAFFOLD_BACKUP_PROFILE=none",
-        ephemeral_mode,
+        f"HOST_INGRESS={host_ingress}",
         "EPHEMERAL_COMPOSE_PROJECT=tenant-ephemeral",
         f"EPHEMERAL_ENV_EXAMPLE={example}",
         f"EPHEMERAL_ENV_FILE={ephemeral_private}",
@@ -524,19 +519,19 @@ def test_server_rendered_release_path_builds_and_tests_its_exact_images() -> Non
         "server-rendered-django",
         "--dry-run",
         "up-ephemeral",
-        "EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example",
+        "HOST_INGRESS=0",
     )
     smoke = _make(
         "server-rendered-django",
         "--dry-run",
         "verify-ephemeral",
-        "EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example",
+        "HOST_INGRESS=0",
     )
     integration = _make(
         "server-rendered-django",
         "--dry-run",
         "integration-test-ephemeral",
-        "EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example",
+        "HOST_INGRESS=0",
     )
     logs = _make("server-rendered-django", "--dry-run", "logs-ephemeral")
 
@@ -593,7 +588,7 @@ def test_server_rendered_release_preserves_manifest_deploy_and_rollback_contract
             (
                 "EPHEMERAL_ENV_FILE={ci_env_file}",
                 "RELEASE_FILE={release_file}",
-                "EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example",
+                "HOST_INGRESS=0",
             ),
             False,
         ),
@@ -602,7 +597,7 @@ def test_server_rendered_release_preserves_manifest_deploy_and_rollback_contract
             (
                 "EPHEMERAL_ENV_FILE={ci_env_file}",
                 "RELEASE_FILE={release_file}",
-                "EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example",
+                "HOST_INGRESS=0",
             ),
             True,
         ),

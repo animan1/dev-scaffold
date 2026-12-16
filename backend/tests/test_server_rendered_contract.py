@@ -118,7 +118,7 @@ def test_prod_and_ephemeral_use_the_same_recorded_release_workflow() -> None:
     ephemeral = _make(
         "--dry-run",
         "up-ephemeral",
-        "EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example",
+        "HOST_INGRESS=0",
     ).stdout
     for suffix, output in (("prod", production), ("ephemeral", ephemeral)):
         assert (
@@ -156,7 +156,7 @@ def test_server_rendered_ephemeral_uses_local_tls_ingress() -> None:
     smoke = _make(
         "--dry-run",
         "verify-ephemeral",
-        "EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example",
+        "HOST_INGRESS=0",
     ).stdout
 
     assert "return 308 https://$host:${INGRESS_HTTPS_PORT}$request_uri" in ingress
@@ -170,9 +170,9 @@ def test_server_rendered_ephemeral_uses_local_tls_ingress() -> None:
         "up-ephemeral",
         "verify-ephemeral",
         "SCAFFOLD_BACKUP_PROFILE=none",
-        "EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example",
+        "HOST_INGRESS=0",
     ).stdout
-    assert "deploy/.env.ephemeral-standalone.example" in custom
+    assert '--host-ingress "0"' in custom
     assert "docker build" not in custom
 
 
@@ -207,7 +207,7 @@ def test_server_rendered_ephemeral_wrapper_selects_the_profile() -> None:
         text=True,
     ).stdout
 
-    assert "deploy/.env.ephemeral-standalone.example" in output
+    assert '--host-ingress "0"' in output
     assert '--profile "server-rendered-django"' in output
     assert f'--project-name "{project_name}-ephemeral"' in output
     assert "deploy/docker-compose.prod.yml" not in output

@@ -19,7 +19,6 @@ SCAFFOLD_BACKUP_PROFILE ?= immutable-backup
 CI_BACKUP_PROFILES ?= immutable-backup
 DEV_ENV_FILE ?= deploy/.env.dev
 EPHEMERAL_ENV_EXAMPLE := $(SCAFFOLD_ROOT)deploy/.env.ephemeral.example
-EPHEMERAL_INGRESS_EXAMPLE ?=
 -include $(DEV_ENV_FILE)
 # Save the dev settings used for port interpolation before loading production settings.
 APP_HOST_DEV := $(APP_HOST)
@@ -138,13 +137,13 @@ ci-ephemeral: ## Check source and exercise the recorded release in disposable Co
 	$(MAKE) check
 	$(MAKE) build
 	$(MAKE) image-check
-	@trap 'status=$$?; $(MAKE) rm-ephemeral EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example || { if [ "$$status" -eq 0 ]; then exit 1; fi; }; exit "$$status"' EXIT; \
-		$(MAKE) up-ephemeral EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example && \
-		$(MAKE) integration-test-ephemeral EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example && \
-		$(MAKE) verify-ephemeral EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example && \
-		$(MAKE) down-ephemeral EPHEMERAL_INGRESS_EXAMPLE=deploy/.env.ephemeral-standalone.example && \
-		$(MAKE) up-ephemeral EPHEMERAL_INGRESS_EXAMPLE= && \
-		$(MAKE) verify-ephemeral EPHEMERAL_INGRESS_EXAMPLE=
+	@trap 'status=$$?; $(MAKE) rm-ephemeral HOST_INGRESS=0 || { if [ "$$status" -eq 0 ]; then exit 1; fi; }; exit "$$status"' EXIT; \
+		$(MAKE) up-ephemeral HOST_INGRESS=0 && \
+		$(MAKE) integration-test-ephemeral HOST_INGRESS=0 && \
+		$(MAKE) verify-ephemeral HOST_INGRESS=0 && \
+		$(MAKE) down-ephemeral HOST_INGRESS=0 && \
+		$(MAKE) up-ephemeral HOST_INGRESS=1 && \
+		$(MAKE) verify-ephemeral HOST_INGRESS=1
 
 .PHONY: publish
 publish: ## Push verified images and record their immutable digests
@@ -508,8 +507,9 @@ prepare-dev prepare-prod prepare-ephemeral: prepare-%:
 	python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --env-file "$(ENV_FILE)" --mode "$$mode" \
 		$(if $(filter dev,$*),--dev) \
 		$(if $(filter ephemeral,$*),--common-env-file "$(COMMON_ENV_FILE)" --fixture-env-file "$(EPHEMERAL_ENV_EXAMPLE)" \
-			--ingress-env-file "$(EPHEMERAL_INGRESS_EXAMPLE)" --release-file "$(RELEASE_FILE)" \
+			--release-file "$(RELEASE_FILE)" \
 			--project-name "$(EPHEMERAL_COMPOSE_PROJECT)" \
+			$(if $(filter command line,$(origin HOST_INGRESS)),--host-ingress "$(HOST_INGRESS)") \
 			$(if $(filter command line,$(origin SCAFFOLD_PROFILE)),--profile "$(SCAFFOLD_PROFILE)") \
 			$(if $(filter command line,$(origin SCAFFOLD_BACKUP_PROFILE)),--backup-profile "$(SCAFFOLD_BACKUP_PROFILE)"))
 

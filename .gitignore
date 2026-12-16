@@ -21,7 +21,6 @@ coverage/
 !/deploy/.env.common
 !/deploy/.env.dev.example
 !/deploy/.env.ephemeral.example
-!/deploy/.env.ephemeral-standalone.example
 !/deploy/.env.prod.example
 
 # VS Code
