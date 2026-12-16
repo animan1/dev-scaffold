@@ -750,6 +750,7 @@ def test_build_checks_revision_and_uses_committed_context(
         "scripts/compose_files.py",
         "scripts/lifecycle_config.py",
         "scripts/profile_metadata.py",
+        "scripts/release_bundle.py",
     )
     for name in files:
         target = checkout / name
