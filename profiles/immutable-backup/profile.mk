@@ -195,9 +195,10 @@ backup-%: prepare-% .force-backup-ready
 	$(MAKE) -o prepare-$* backup-storage-ready-$*
 	$(MAKE) backup-database-ready-$*
 	@set -e; \
-		$(if $(BACKUP_RELEASE_TAGS),container="$$( $(BACKUP_COMPOSE) ps -q $(APPLICATION_SERVICE) )"; \
+		compose() { $(BACKUP_COMPOSE) "$$@"; }; \
+		$(if $(BACKUP_RELEASE_TAGS),container="$$( compose ps -q $(APPLICATION_SERVICE) )"; \
 		image="$$(docker container inspect --format '{{.Image}}' "$$container")";) \
-		$(BACKUP_COMPOSE) $(BACKUP_RUN) once
+		compose $(BACKUP_RUN) once
 
 backup-test-prod: ## Restore the latest backup into an isolated temporary database
 backup-test-%: .force-backup-ready
@@ -220,15 +221,15 @@ snapshots-%: .force-backup-ready
 
 .PHONY: up-prod-backup down-prod-backup
 up-prod-backup: ## Start only the backup worker using the recorded release
-	@set -o pipefail; $(PROD_RUNTIME_IMAGES) --only-service backup >/dev/null
-	@set -e; \
-		db="$$( $(COMPOSE_PROD) ps -q $(BACKUP_DATABASE_SERVICE) )"; \
-		init="$$( $(COMPOSE_PROD) ps --all -q backup-init )"; \
+	@set -e -o pipefail; compose() { $(COMPOSE_PROD) "$$@"; }; \
+		$(call RELEASE_RUNTIME_IMAGES,compose) --only-service backup >/dev/null; \
+		db="$$( compose ps -q $(BACKUP_DATABASE_SERVICE) )"; \
+		init="$$( compose ps --all -q backup-init )"; \
 		test -n "$$db" && test "$$(docker container inspect --format '{{.State.Health.Status}}' "$$db")" = healthy || \
 			{ echo 'Start the production database and wait for it to be healthy before starting the backup worker.' >&2; exit 1; }; \
 		test -n "$$init" && test "$$(docker container inspect --format '{{.State.Status}}:{{.State.ExitCode}}' "$$init")" = exited:0 || \
-			{ echo 'Run the full production startup to initialize backup storage before starting the backup worker.' >&2; exit 1; }
-	$(COMPOSE_PROD) up -d --wait --no-deps --no-build --pull never backup
+			{ echo 'Run the full production startup to initialize backup storage before starting the backup worker.' >&2; exit 1; }; \
+		compose up -d --wait --no-deps --no-build --pull never backup
 
 down-prod-backup: ## Stop only the backup worker
 	$(COMPOSE_PROD) stop backup
@@ -254,9 +255,10 @@ restore-prod: ## Replace the configured database from BACKUP_SNAPSHOT; requires 
 	fi
 	$(BACKUP_BUILD)
 	$(MAKE) backup-storage-ready-prod
-	$(COMPOSE_PROD) stop $(BACKUP_WRITER_SERVICES)
-	$(MAKE) backup-database-ready-prod
-	$(COMPOSE_PROD) run --rm --no-deps \
+	set -e; compose() { $(COMPOSE_PROD) "$$@"; }; \
+		compose stop $(BACKUP_WRITER_SERVICES); \
+		"$(MAKE_COMMAND)" backup-database-ready-prod; \
+		compose run --rm --no-deps \
 		-e BACKUP_RESTORE_CONFIRMATION=$(BACKUP_RESTORE_CONFIRM_VALUE) \
 		-e BACKUP_RESTORE_SNAPSHOT=$(BACKUP_SNAPSHOT) $(BACKUP_SERVICE) restore
 	@echo "Database restore complete; run the consuming project's migration, startup, and smoke procedures."

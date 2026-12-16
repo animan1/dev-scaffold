@@ -106,7 +106,8 @@ def test_prod_and_ephemeral_use_the_same_recorded_release_workflow() -> None:
     up_prod = _make("--dry-run", "up-prod").stdout
     assert "--deployment-services" in up_prod
     assert "deploy-release" in up_prod
-    assert f"COMPOSE=COMPOSE_PROJECT_NAME={project_name}-prod" in up_prod
+    assert f"compose_command='COMPOSE_PROJECT_NAME={project_name}-prod" in up_prod
+    assert '"COMPOSE=$compose_command"' in up_prod
     production = _make(
         "--dry-run",
         "deploy-release",

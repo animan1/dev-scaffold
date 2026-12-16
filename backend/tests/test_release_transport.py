@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
@@ -724,13 +725,50 @@ def test_release_build_targets_platform_and_labels_exact_revision(profile: str) 
     assert build_commands.count("--platform linux/arm64") == 2
     runtime_preparation = build_commands.split("python3 scripts/pull_runtime_images.py", 1)[1]
     assert '--platform "linux/arm64"' in runtime_preparation
+    assert "$runtime_files" in runtime_preparation
+    runtime_files = subprocess.check_output(
+        [
+            sys.executable,
+            str(ROOT / "scripts/compose_files.py"),
+            "--profile",
+            profile,
+            "--backup-profile",
+            "none",
+            "--host-ingress",
+            "--ephemeral-ingress",
+            "0",
+        ],
+        text=True,
+    ).split()
     if profile == "server-rendered-django":
-        assert "profiles/server-rendered-django/release.compose.yml" in runtime_preparation
-        assert "profiles/server-rendered-django/standalone.compose.yml" in runtime_preparation
+        assert "profiles/server-rendered-django/release.compose.yml" in runtime_files
+        assert "profiles/server-rendered-django/standalone.compose.yml" in runtime_files
     else:
-        assert "deploy/docker-compose.prod.yml" in runtime_preparation
+        assert "deploy/docker-compose.prod.yml" in runtime_files
+        assert "deploy/docker-compose.ephemeral.yml" in runtime_files
     assert f"test \"$head\" = '{revision}'" in output
     assert output.count('--label org.opencontainers.image.revision="$head"') == 2
+
+
+@pytest.mark.parametrize(
+    ("target", "options", "calls"),
+    [
+        ("help", (), 0),
+        ("initialize-release", ("COMPOSE=$(COMPOSE_PROD)",), 1),
+        ("up-prod", (), 1),
+        ("up-prod-db", (), 1),
+        ("up-prod-backup", (), 1),
+        (".check-release-ephemeral", (), 1),
+    ],
+)
+def test_compose_resolution_only_runs_once_per_recipe(
+    target: str, options: tuple[str, ...], calls: int, tmp_path: Path
+) -> None:
+    log = tmp_path / "resolver.log"
+    resolver = tmp_path / "resolver.sh"
+    resolver.write_text('echo resolve >> "$1"\necho deploy/docker-compose.prod.yml\n')
+    dry_run("react-vite", target, f'COMPOSE_FILE_RESOLVER=bash "{resolver}" "{log}"', *options)
+    assert (len(log.read_text().splitlines()) if log.exists() else 0) == calls
 
 
 @pytest.mark.parametrize("change", ["clean", "tracked", "staged", "untracked", "wrong-revision"])

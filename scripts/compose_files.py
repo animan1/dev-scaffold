@@ -49,8 +49,19 @@ def main():
     parser.add_argument("--host-ingress", action="store_true")
     parser.add_argument("--loopback", action="store_true")
     parser.add_argument("--monitoring")
+    parser.add_argument("--ephemeral-ingress", choices=("0", "1", ""))
     options = vars(parser.parse_args())
     env_file = options.pop("env_file")
+    ephemeral_ingress = options.pop("ephemeral_ingress")
+    if ephemeral_ingress is not None:
+        production = compose_files(**options)
+        ephemeral = compose_files(**(options | {
+            "host_ingress": ephemeral_ingress == "1", "loopback": True, "monitoring": None,
+        }))
+        if options["profile"] == "server-rendered-django":
+            production.append("profiles/server-rendered-django/standalone.compose.yml")
+        print(*sorted(set(production + ephemeral)))
+        return
     try:
         keys = ("DATABASE_URL", "DEV_COMPOSE_PROFILES")
         inputs = read_inputs(Path(env_file), keys) if env_file else {}
