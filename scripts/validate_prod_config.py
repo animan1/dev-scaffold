@@ -440,13 +440,28 @@ def prepare_ingress_port(*, path, port="", fix=True, interactive=False):
         save_prod_input(name, port, path=path)
 
 
-def prepare_local_tls(host, *, generate, fix, directory, days, renew_before):
+def tls_inputs_valid(directory, seconds=0):
     key, certificate = directory / "server.key", directory / "server.crt"
     check = ["openssl", "x509", "-in", str(certificate), "-noout", "-checkend"]
-    seconds = str(renew_before if fix and generate else 0)
-    if key.is_file() and subprocess.run(
-        [*check, seconds], capture_output=True, check=False
-    ).returncode == 0:
+    return key.is_file() and subprocess.run(
+        [*check, str(seconds)], capture_output=True, check=False
+    ).returncode == 0
+
+
+def validate_release_tls(config):
+    for service in config["services"].values():
+        for volume in service.get("volumes", []):
+            if volume.get("target") == "/etc/nginx/certs" and volume.get("type") == "bind":
+                directory = Path(volume["source"])
+                if tls_inputs_valid(directory):
+                    return
+                raise ConfigurationError(f"Invalid TLS inputs in {directory}; run make prepare-<env>")
+    raise ConfigurationError("Missing release TLS certificate mount; run make prepare-<env>")
+
+
+def prepare_local_tls(host, *, generate, fix, directory, days, renew_before):
+    key, certificate = directory / "server.key", directory / "server.crt"
+    if tls_inputs_valid(directory, renew_before if fix and generate else 0):
         return
     if not fix or not generate:
         raise ConfigurationError(

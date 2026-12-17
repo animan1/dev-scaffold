@@ -13,7 +13,7 @@ from lifecycle_config import load_compose_settings
 from record_local_release import inspect_image
 from release_bundle import Rejected, manifest_values, write_json_atomic
 from release_bundle import image_id as validate_image_id
-from validate_prod_config import ConfigurationError, validate
+from validate_prod_config import ConfigurationError, validate, validate_release_tls
 
 PINNED_IMAGE = re.compile(r"(?:[a-zA-Z0-9_./:-]+@)?sha256:[0-9a-f]{64}")
 
@@ -150,12 +150,14 @@ def check_deployment(options):
             raise ValueError(f"{service} must use its recorded release image")
     if services[backend].get("environment", {}).get("RELEASE_REVISION") != revision:
         raise ValueError(f"{backend} must report the recorded release revision")
-    if options.validate_prod_config:
-        settings = load_compose_settings(*options.validate_prod_config)
+    if options.validate_config:
+        settings = load_compose_settings(*options.validate_config)
         validate(
             config, backend, interactive=False,
             host_ingress=settings.host_ingress, public_host=settings.public_host,
         )
+        if not settings.host_ingress:
+            validate_release_tls(config)
     if options.only_service:
         if options.only_service not in services:
             raise ValueError(f"release does not configure service {options.only_service}")
@@ -204,7 +206,7 @@ def main():
     parser.add_argument("--require-backup", action="store_true")
     parser.add_argument("--deployment-services", nargs=2, metavar=("BACKEND", "WEB"))
     parser.add_argument("--only-service")
-    parser.add_argument("--validate-prod-config", nargs=2, type=Path, metavar=("COMMON_ENV_FILE", "ENV_FILE"))
+    parser.add_argument("--validate-config", nargs=2, type=Path, metavar=("COMMON_ENV_FILE", "ENV_FILE"))
     options = parser.parse_args()
     try:
         if options.deployment_services:

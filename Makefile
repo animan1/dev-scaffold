@@ -382,7 +382,6 @@ restart restart-dev restart-prod:
 
 .PHONY: .check-prod-restart
 .check-prod-restart:
-	@$(CHECK_PROD_TLS)
 	@$(call PROD_RELEASE_HISTORY,$(COMPOSE_PROD)) $(PROD_PROMOTION_FLAGS)
 
 .PHONY: up-dev down-dev logs-dev ps-dev up-prod down-prod logs-prod
@@ -454,9 +453,7 @@ integration-test-ephemeral: ## Check database writes and file delivery in the ep
 	@$(MAKE) check-project ENV="$(ENV)"
 	@test -f "$(EPHEMERAL_ENV_FILE)" || { echo 'Run make prepare-ephemeral first.' >&2; exit 1; }
 	@set -e -o pipefail; compose() { $(COMPOSE_EPHEMERAL) "$$@"; }; \
-		$(call RELEASE_RUNTIME_IMAGES,compose) >/dev/null; \
-		compose config --format json | \
-		python3 "$(SCAFFOLD_ROOT)scripts/validate_ingress.py" "$(COMMON_ENV_FILE)" "$(EPHEMERAL_ENV_FILE)"
+		$(call RELEASE_RUNTIME_IMAGES,compose) --validate-config "$(COMMON_ENV_FILE)" "$(EPHEMERAL_ENV_FILE)" >/dev/null
 
 initialize-ephemeral: .check-release-ephemeral ## Initialize test data through the recorded-release workflow
 	$(MAKE) initialize-release 'COMPOSE=$(COMPOSE_EPHEMERAL)' RELEASE_PULL=true
@@ -475,8 +472,7 @@ RELEASE_RUNTIME_IMAGES = test -f "$(RELEASE_FILE)" || { \
 	python3 "$(SCAFFOLD_ROOT)scripts/check_release_images.py" --manifest "$(RELEASE_FILE)" \
 	--profile "$(SCAFFOLD_PROFILE)" $(if $(BACKUP_BUILD_COMMAND),--require-backup) \
 	--deployment-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)"
-PROD_INPUT_CHECK = --validate-prod-config "$(COMMON_ENV_FILE)" "$(PROD_ENV_FILE)"
-CHECK_PROD_TLS = python3 "$(SCAFFOLD_ROOT)scripts/validate_ingress.py" --tls "$(COMMON_ENV_FILE)" "$(PROD_ENV_FILE)"
+PROD_INPUT_CHECK = --validate-config "$(COMMON_ENV_FILE)" "$(PROD_ENV_FILE)"
 PROD_RELEASE_HISTORY = set -e -o pipefail; runtime_images="$$( $(call RELEASE_RUNTIME_IMAGES,$(1)) $(PROD_INPUT_CHECK) )"; \
 	python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" \
 		"$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --manifest "$(RELEASE_FILE)" \
@@ -490,7 +486,6 @@ RUN_PROD_RELEASE = compose_command='$(COMPOSE_PROD)'; \
 		"COMPOSE=$$compose_command" RELEASE_PULL=true
 
 up-prod: ## Deploy the recorded production release using prepared inputs and local images
-	@$(CHECK_PROD_TLS)
 	@$(call RUN_PROD_RELEASE,deploy-release,$(PROD_PROMOTION_FLAGS))
 
 .PHONY: up-prod-db
