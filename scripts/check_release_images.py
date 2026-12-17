@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from time import time
 
+from lifecycle_config import load_compose_settings
 from record_local_release import inspect_image
 from release_bundle import Rejected, manifest_values, write_json_atomic
 from release_bundle import image_id as validate_image_id
@@ -150,9 +151,10 @@ def check_deployment(options):
     if services[backend].get("environment", {}).get("RELEASE_REVISION") != revision:
         raise ValueError(f"{backend} must report the recorded release revision")
     if options.validate_prod_config:
-        ingress, public_host = options.validate_prod_config
+        settings = load_compose_settings(*options.validate_prod_config)
         validate(
-            config, backend, interactive=False, host_ingress=ingress == "1", public_host=public_host
+            config, backend, interactive=False,
+            host_ingress=settings.host_ingress, public_host=settings.public_host,
         )
     if options.only_service:
         if options.only_service not in services:
@@ -202,7 +204,7 @@ def main():
     parser.add_argument("--require-backup", action="store_true")
     parser.add_argument("--deployment-services", nargs=2, metavar=("BACKEND", "WEB"))
     parser.add_argument("--only-service")
-    parser.add_argument("--validate-prod-config", nargs=2, metavar=("INGRESS", "PUBLIC_HOST"))
+    parser.add_argument("--validate-prod-config", nargs=2, type=Path, metavar=("COMMON_ENV_FILE", "ENV_FILE"))
     options = parser.parse_args()
     try:
         if options.deployment_services:

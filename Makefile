@@ -30,12 +30,10 @@ UV_IMAGE ?= ghcr.io/astral-sh/uv:0.8.17-python3.12-bookworm-slim@sha256:c6fad5e0
 SCAFFOLD_BACKUP_PROFILE ?= immutable-backup
 CI_BACKUP_PROFILES ?= immutable-backup
 DEV_ENV_FILE ?= deploy/.env.dev
-COMMON_HOST_INGRESS := $(HOST_INGRESS)
 -include $(DEV_ENV_FILE)
 # Save the dev settings used for port interpolation before loading production settings.
 APP_HOST_DEV := $(APP_HOST)
 HTTP_PORT_DEV := $(or $(DEV_HTTP_PORT),$(HTTP_PORT))
-HOST_INGRESS := $(COMMON_HOST_INGRESS)
 -include $(PROD_ENV_FILE)
 ifneq ($(filter up-ephemeral down-ephemeral rm-ephemeral ps-ephemeral logs-ephemeral initialize-ephemeral integration-test-ephemeral verify-ephemeral,$(MAKECMDGOALS)),)
 SCAFFOLD_PROFILE := $(or $(EPHEMERAL_APPLICATION),$(SCAFFOLD_PROFILE))
@@ -66,8 +64,6 @@ RELEASE_CONFIG_IMAGES = RELEASE_BACKEND_IMAGE=$(RELEASE_BACKEND_TAG) RELEASE_WEB
 	$(if $(RELEASE_BACKUP_IMAGE),RELEASE_BACKUP_IMAGE="$(RELEASE_BACKUP_IMAGE)")
 COMPOSE_PROD_WITHOUT_MANIFEST = $(RELEASE_CONFIG_IMAGES) $(COMPOSE_PROD_BASE)
 LOCAL_TLS ?= 0
-# Capture tenant/operator input before the smoke-test placeholder default.
-PREPARE_PUBLIC_HOST := $(HOST_INGRESS_HOST)
 ifdef RELEASE_HTTP_PORT
 HOST_INGRESS_PORT := $(or $(HOST_INGRESS_PORT),$(RELEASE_HTTP_PORT))
 endif
@@ -460,7 +456,7 @@ integration-test-ephemeral: ## Check database writes and file delivery in the ep
 	@set -e -o pipefail; compose() { $(COMPOSE_EPHEMERAL) "$$@"; }; \
 		$(call RELEASE_RUNTIME_IMAGES,compose) >/dev/null; \
 		compose config --format json | \
-		python3 "$(SCAFFOLD_ROOT)scripts/validate_ingress.py" "$(EPHEMERAL_ENV_FILE)"
+		python3 "$(SCAFFOLD_ROOT)scripts/validate_ingress.py" "$(COMMON_ENV_FILE)" "$(EPHEMERAL_ENV_FILE)"
 
 initialize-ephemeral: .check-release-ephemeral ## Initialize test data through the recorded-release workflow
 	$(MAKE) initialize-release 'COMPOSE=$(COMPOSE_EPHEMERAL)' RELEASE_PULL=true
@@ -479,11 +475,8 @@ RELEASE_RUNTIME_IMAGES = test -f "$(RELEASE_FILE)" || { \
 	python3 "$(SCAFFOLD_ROOT)scripts/check_release_images.py" --manifest "$(RELEASE_FILE)" \
 	--profile "$(SCAFFOLD_PROFILE)" $(if $(BACKUP_BUILD_COMMAND),--require-backup) \
 	--deployment-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)"
-PROD_INPUT_CHECK = --validate-prod-config "$(HOST_INGRESS)" "$(PREPARE_PUBLIC_HOST)"
-CHECK_PROD_TLS = if [ "$(HOST_INGRESS)" != "1" ]; then \
-	test -f deploy/nginx/certs/server.key && \
-	openssl x509 -in deploy/nginx/certs/server.crt -noout -checkend 0 >/dev/null || \
-	{ echo 'Install valid production TLS inputs, or set LOCAL_TLS=1 in the production env file and run make prepare-prod for the local dummy' >&2; exit 1; }; fi
+PROD_INPUT_CHECK = --validate-prod-config "$(COMMON_ENV_FILE)" "$(PROD_ENV_FILE)"
+CHECK_PROD_TLS = python3 "$(SCAFFOLD_ROOT)scripts/validate_ingress.py" --tls "$(COMMON_ENV_FILE)" "$(PROD_ENV_FILE)"
 PROD_RELEASE_HISTORY = set -e -o pipefail; runtime_images="$$( $(call RELEASE_RUNTIME_IMAGES,$(1)) $(PROD_INPUT_CHECK) )"; \
 	python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" \
 		"$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --manifest "$(RELEASE_FILE)" \

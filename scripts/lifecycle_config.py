@@ -66,13 +66,14 @@ class ComposeSettings:
     postgres: bool
     development_backup: bool
     host_ingress: bool
+    public_host: str
     monitoring: bool
 
 
 def load_compose_settings(common, private):
     keys = (
         "SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE", "DATABASE_URL", "DEV_COMPOSE_PROFILES",
-        "HOST_INGRESS", "MONITORING",
+        "HOST_INGRESS", "HOST_INGRESS_HOST", "MONITORING",
     )
     values = load_inputs(common, private, keys) if private else read_inputs(common, keys)
     profile = require_input(values, "SCAFFOLD_PROFILE", common, private)
@@ -85,6 +86,7 @@ def load_compose_settings(common, private):
         postgres=urlsplit(values.get("DATABASE_URL", "")).scheme in ("postgres", "postgresql"),
         development_backup="backup" in values.get("DEV_COMPOSE_PROFILES", "").split(),
         host_ingress=values.get("HOST_INGRESS") == "1",
+        public_host=values.get("HOST_INGRESS_HOST", ""),
         monitoring=values.get("MONITORING") == "1",
     )
 
@@ -93,16 +95,6 @@ def require_port(value, key):
     if not value.isascii() or not value.isdecimal() or not 1 <= int(value) <= 65535:
         raise ValueError(f"{key} must be a TCP port from 1 to 65535")
     return int(value)
-
-
-def host_ingress_settings(path):
-    values = read_inputs(path, ("HOST_INGRESS", "HOST_INGRESS_HOST", "SCAFFOLD_PROFILE"))
-    if require_input(values, "HOST_INGRESS", path) == "0":
-        return None
-    return (
-        require_input(values, "SCAFFOLD_PROFILE", path),
-        require_input(values, "HOST_INGRESS_HOST", path),
-    )
 
 
 @dataclass(frozen=True)

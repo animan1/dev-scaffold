@@ -690,6 +690,7 @@ def test_host_ingress_only_validation_checks_all_origin_bindings(
         [
             sys.executable,
             str(_repo_root() / "scripts/validate_ingress.py"),
+            str(_repo_root() / "deploy/.env.common"),
             str(env_file),
         ],
         input=json.dumps(config),
@@ -712,14 +713,36 @@ def test_standalone_ingress_consumes_the_compose_model(tmp_path: Path) -> None:
             "-o",
             "pipefail",
             "-c",
-            'cat "$1" | "$2" "$3" "$4"',
+            'cat "$1" | "$2" "$3" "$4" "$5"',
             "validate-ingress",
             str(model),
             sys.executable,
             str(_repo_root() / "scripts/validate_ingress.py"),
+            str(_repo_root() / "deploy/.env.common"),
             str(env_file),
         ],
         capture_output=True,
         text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("host_ingress", ["0", "1"])
+def test_tls_preflight_reads_release_ingress_setting(tmp_path: Path, host_ingress: str) -> None:
+    private = tmp_path / "prod.env"
+    private.write_text(f"HOST_INGRESS={host_ingress}\n")
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(_repo_root() / "scripts/validate_ingress.py"),
+            "--tls",
+            str(_repo_root() / "deploy/.env.common"),
+            str(private),
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode == 0) == (host_ingress == "1")
+    if host_ingress == "0":
+        assert "run make prepare-prod" in result.stderr
