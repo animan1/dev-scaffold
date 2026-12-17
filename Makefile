@@ -444,9 +444,10 @@ EPHEMERAL_PROJECT_TARGETS := down-ephemeral verify-ephemeral integration-test-ep
 $(EPHEMERAL_PROJECT_TARGETS): check-project
 %-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
 
-.PHONY: verify-monitoring-config
-verify-monitoring-config: prepare-ephemeral ## Validate the optional monitoring Compose profile
-	$(COMPOSE_EPHEMERAL) $(if $(MONITORING_COMPOSE_FILE),-f $(MONITORING_COMPOSE_FILE)) --profile monitoring config --quiet
+.PHONY: verify-monitoring-config-ephemeral
+verify-monitoring-config-ephemeral: ## Validate the optional monitoring Compose profile in ephemeral
+verify-monitoring-config-ephemeral: verify-monitoring-config-%: prepare-%
+	$(COMPOSE) $(if $(MONITORING_COMPOSE_FILE),-f $(MONITORING_COMPOSE_FILE)) --profile monitoring config --quiet
 
 .PHONY: integration-test-ephemeral
 integration-test-ephemeral: ## Check database writes and file delivery in the ephemeral release

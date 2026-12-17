@@ -54,9 +54,10 @@ def test_monitoring_config_resolves_without_a_daemon(profile: str, tmp_path: Pat
     subprocess.run(
         [
             "make",
-            "verify-monitoring-config",
+            "verify-monitoring-config-ephemeral",
             f"SCAFFOLD_PROFILE={profile}",
             "SCAFFOLD_BACKUP_PROFILE=none",
+            f"EXTRA_ARGS=--profile {profile} --backup-profile none",
             "DOCKER_HOST=unix:///nonexistent",
             f"EPHEMERAL_ENV_FILE={tmp_path / 'ephemeral.env'}",
             f"RELEASE_FILE={manifest}",
@@ -66,7 +67,7 @@ def test_monitoring_config_resolves_without_a_daemon(profile: str, tmp_path: Pat
         check=True,
         text=True,
     )
-    command = _make("verify-monitoring-config", f"SCAFFOLD_PROFILE={profile}")
+    command = _make("verify-monitoring-config-ephemeral", f"SCAFFOLD_PROFILE={profile}")
     assert ("-f deploy/docker-compose.external-monitoring.yml" in command) == (
         profile == "react-vite"
     )
