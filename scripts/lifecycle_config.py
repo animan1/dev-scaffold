@@ -7,7 +7,7 @@ import tempfile
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from profile_metadata import APPLICATIONS, BACKUPS
 from release_bundle import manifest_values
@@ -59,6 +59,36 @@ def load_profile(common, *, manifest=None):
     return require_input(read_inputs(common, (key,)), key, common)
 
 
+@dataclass(frozen=True)
+class ComposeSettings:
+    profile: str
+    backup_profile: str
+    postgres: bool
+    development_backup: bool
+    host_ingress: bool
+    monitoring: bool
+
+
+def load_compose_settings(common, private):
+    keys = (
+        "SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE", "DATABASE_URL", "DEV_COMPOSE_PROFILES",
+        "HOST_INGRESS", "MONITORING",
+    )
+    values = load_inputs(common, private, keys) if private else read_inputs(common, keys)
+    profile = require_input(values, "SCAFFOLD_PROFILE", common, private)
+    backup = require_input(values, "SCAFFOLD_BACKUP_PROFILE", common, private)
+    if profile not in APPLICATIONS or backup not in BACKUPS:
+        raise ValueError("Unknown scaffold application or backup profile")
+    return ComposeSettings(
+        profile=profile,
+        backup_profile=backup,
+        postgres=urlsplit(values.get("DATABASE_URL", "")).scheme in ("postgres", "postgresql"),
+        development_backup="backup" in values.get("DEV_COMPOSE_PROFILES", "").split(),
+        host_ingress=values.get("HOST_INGRESS") == "1",
+        monitoring=values.get("MONITORING") == "1",
+    )
+
+
 def require_port(value, key):
     if not value.isascii() or not value.isdecimal() or not 1 <= int(value) <= 65535:
         raise ValueError(f"{key} must be a TCP port from 1 to 65535")
@@ -98,7 +128,7 @@ def fixture_configuration(path, common, example, *, project, host_ingress, profi
         "VERIFY_ROUTE", "DJANGO_SECRET_KEY",
         "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "BACKUP_PASSWORD",
     )
-    inputs = load_inputs(common, example, keys)
+    inputs = load_inputs(common, example, (*keys, "MONITORING"))
     if host_ingress:
         inputs["HOST_INGRESS"] = host_ingress
     for key in keys:
@@ -121,6 +151,7 @@ def fixture_configuration(path, common, example, *, project, host_ingress, profi
         "COMPOSE_PROJECT_NAME": project,
         "HOST_INGRESS_PORT": require_port(inputs["HTTP_PORT"], "HTTP_PORT"),
         "HTTPS_PORT": require_port(inputs["HTTPS_PORT"], "HTTPS_PORT"),
+        "RELEASE_BIND_ADDRESS": "127.0.0.1",
         "INGRESS_CERTS_PATH": certificates,
         "PROD_ENV_FILE": path,
         "HTTPS_CA": certificates / "server.crt",

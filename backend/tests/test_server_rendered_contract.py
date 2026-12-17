@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from compose_test_settings import compose_test_settings
 
 
 def _repository_root() -> Path:
@@ -18,13 +19,21 @@ def _repository_root() -> Path:
 
 
 def _make(*arguments: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["make", "--no-print-directory", "SCAFFOLD_PROFILE=server-rendered-django", *arguments],
-        cwd=_repository_root(),
-        check=check,
-        capture_output=True,
-        text=True,
-    )
+    with compose_test_settings(
+        _repository_root(), "SCAFFOLD_PROFILE=server-rendered-django", *arguments
+    ) as configured:
+        return subprocess.run(
+            [
+                "make",
+                "--no-print-directory",
+                "SCAFFOLD_PROFILE=server-rendered-django",
+                *configured,
+            ],
+            cwd=_repository_root(),
+            check=check,
+            capture_output=True,
+            text=True,
+        )
 
 
 def test_server_rendered_make_contract_and_quality_gates() -> None:
@@ -101,12 +110,13 @@ def test_server_rendered_precommit_is_a_recipe() -> None:
     assert "corepack pnpm" not in output
 
 
-def test_prod_and_ephemeral_use_the_same_recorded_release_workflow() -> None:
+def test_prod_and_ephemeral_use_the_same_recorded_release_workflow(tmp_path: Path) -> None:
     project_name = _repository_root().name
     up_prod = _make("--dry-run", "up-prod").stdout
     assert "--deployment-services" in up_prod
     assert "deploy-release" in up_prod
-    assert f"COMPOSE=COMPOSE_PROJECT_NAME={project_name}-prod" in up_prod
+    assert f"compose_command='COMPOSE_PROJECT_NAME={project_name}-prod" in up_prod
+    assert '"COMPOSE=$compose_command"' in up_prod
     production = _make(
         "--dry-run",
         "deploy-release",
@@ -115,7 +125,9 @@ def test_prod_and_ephemeral_use_the_same_recorded_release_workflow() -> None:
         "RELEASE_PULL=true",
         "RELEASE_START_FLAGS=--pull never",
     ).stdout
-    ephemeral = _make("--dry-run", "up-ephemeral", "HOST_INGRESS=0").stdout
+    fixture = tmp_path / "ephemeral.env"
+    fixture.write_text("HOST_INGRESS=0\nSCAFFOLD_PROFILE=server-rendered-django\n")
+    ephemeral = _make("--dry-run", "up-ephemeral", f"EPHEMERAL_ENV_FILE={fixture}").stdout
     for suffix, output in (("prod", production), ("ephemeral", ephemeral)):
         assert f"COMPOSE_PROJECT_NAME={project_name}-{suffix}" in output
         assert "profiles/server-rendered-django/backend.Dockerfile" not in output
@@ -188,7 +200,9 @@ def test_server_rendered_ephemeral_wrapper_selects_the_profile(tmp_path: Path) -
     script = _repository_root() / "profiles/server-rendered-django/ephemeral"
     project_name = _repository_root().name
     fixture = tmp_path / "ephemeral.env"
-    fixture.write_text("HOST_INGRESS=0\n")
+    fixture.write_text(
+        "HOST_INGRESS=0\nSCAFFOLD_PROFILE=server-rendered-django\nSCAFFOLD_BACKUP_PROFILE=none\n"
+    )
 
     assert os.access(script, os.X_OK)
     output = subprocess.run(
@@ -202,6 +216,7 @@ def test_server_rendered_ephemeral_wrapper_selects_the_profile(tmp_path: Path) -
     assert "profiles/server-rendered-django/standalone.compose.yml" in output
     assert f"COMPOSE_PROJECT_NAME={project_name}-ephemeral" in output
     assert "deploy/docker-compose.prod.yml" not in output
+    assert "profiles/immutable-backup/compose.yml" not in output
 
     smoke = subprocess.run(
         [script, "smoke", "--dry-run"],

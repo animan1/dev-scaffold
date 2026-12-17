@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from compose_test_settings import compose_test_settings
 
 
 def _repository_root() -> Path:
@@ -19,29 +20,32 @@ def _repository_root() -> Path:
 
 
 def _make(profile: str, *arguments: str) -> str:
-    result = subprocess.run(
-        ["make", "--no-print-directory", f"SCAFFOLD_PROFILE={profile}", *arguments],
-        cwd=_repository_root(),
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    with compose_test_settings(
+        _repository_root(), f"SCAFFOLD_PROFILE={profile}", *arguments
+    ) as configured:
+        result = subprocess.run(
+            ["make", "--no-print-directory", f"SCAFFOLD_PROFILE={profile}", *configured],
+            cwd=_repository_root(),
+            check=True,
+            capture_output=True,
+            text=True,
+        )
     return result.stdout
 
 
 @pytest.mark.parametrize(
     ("profile", "standalone"),
     [
-        ("react-vite", "deploy/docker-compose.ephemeral.yml"),
+        ("react-vite", "deploy/docker-compose.release.yml"),
         ("server-rendered-django", "profiles/server-rendered-django/standalone.compose.yml"),
     ],
 )
-def test_prepared_ingress_selects_only_the_ephemeral_overlay(
+def test_release_file_selection_reads_each_environment(
     tmp_path: Path, profile: str, standalone: str
 ) -> None:
     fixture = tmp_path / "ephemeral.env"
     fixture.write_text(
-        f"HOST_INGRESS=0\nPROD_ENV_FILE={fixture}\n"
+        f"HOST_INGRESS=0\nMONITORING=1\nPROD_ENV_FILE={fixture}\n"
         "DATABASE_URL=postgresql://app:app@db/app\nHTTP_PORT=28082\nHOST_INGRESS_PORT=28082\n"
     )
     private = tmp_path / "prod.env"
@@ -58,17 +62,27 @@ def test_prepared_ingress_selects_only_the_ephemeral_overlay(
     )
     ephemeral, dev, prod = output.splitlines()
     assert standalone in ephemeral
-    assert standalone not in prod
+    assert ("deploy/docker-compose.host-ingress.yml" in prod) == (profile == "react-vite")
+    assert "deploy/docker-compose.host-ingress.yml" not in ephemeral
+    if profile == "server-rendered-django":
+        assert standalone not in prod
+    monitoring = "deploy/docker-compose.external-monitoring.yml"
+    assert (monitoring in ephemeral) == (profile == "react-vite")
+    assert ("--profile monitoring" in ephemeral) == (profile == "react-vite")
+    assert monitoring not in prod
     assert str(fixture) not in prod
     assert "docker-compose.dev-postgres.yml" not in dev
     assert "28082" not in dev + prod
 
 
-def test_react_release_path_remains_selected_by_the_react_profile() -> None:
+def test_react_release_path_remains_selected_by_the_react_profile(tmp_path: Path) -> None:
+    fixture = tmp_path / "ephemeral.env"
+    fixture.write_text("HOST_INGRESS=0\nSCAFFOLD_PROFILE=react-vite\n")
+    env_file = f"EPHEMERAL_ENV_FILE={fixture}"
     build = _make("react-vite", "--dry-run", "build")
-    verify = _make("react-vite", "--dry-run", "up-ephemeral", "verify-ephemeral", "HOST_INGRESS=0")
-    integration = _make("react-vite", "--dry-run", "integration-test-ephemeral", "HOST_INGRESS=0")
-    logs = _make("react-vite", "--dry-run", "logs-ephemeral", "HOST_INGRESS=0")
+    verify = _make("react-vite", "--dry-run", "up-ephemeral", "verify-ephemeral", env_file)
+    integration = _make("react-vite", "--dry-run", "integration-test-ephemeral", env_file)
+    logs = _make("react-vite", "--dry-run", "logs-ephemeral", env_file)
     initialize = _make("react-vite", "--dry-run", "initialize-release", "COMPOSE=$(COMPOSE_PROD)")
 
     assert 'backend/Dockerfile" --target prod' in build
@@ -77,12 +91,63 @@ def test_react_release_path_remains_selected_by_the_react_profile() -> None:
     assert "deploy/docker-compose.release.yml" in verify
     assert "--env-file deploy/releases/" in verify
     assert "scripts/integration_test.py" in integration
-    assert "docker-compose.ephemeral.yml" in integration
-    assert "docker-compose.ephemeral.yml" in logs
+    assert "docker-compose.release.yml" in integration
+    assert "docker-compose.release.yml" in logs
     assert "logs -f --tail=200" in logs
     assert "pull backend nginx" in initialize
     assert "run --rm --no-deps backend python -m app.manage migrate" in initialize
     assert "collectstatic --noinput --clear" in initialize
+
+
+@pytest.mark.parametrize(
+    ("profile", "dev_file", "prod_file", "standalone_file"),
+    [
+        (
+            "react-vite",
+            "deploy/docker-compose.dev.yml",
+            "deploy/docker-compose.prod.yml",
+            "deploy/docker-compose.release.yml",
+        ),
+        (
+            "server-rendered-django",
+            "profiles/server-rendered-django/compose.yml",
+            "profiles/server-rendered-django/release.compose.yml",
+            "profiles/server-rendered-django/standalone.compose.yml",
+        ),
+    ],
+)
+def test_compose_resolution_keeps_profile_files_and_backup_overlay_order(
+    tmp_path: Path, profile: str, dev_file: str, prod_file: str, standalone_file: str
+) -> None:
+    env_file = tmp_path / ".env.dev"
+    env_file.write_text("DEV_COMPOSE_PROFILES=--profile backup\n")
+    prod_file_env = tmp_path / ".env.prod"
+    ephemeral_file_env = tmp_path / ".env.ephemeral"
+    for release_env in (prod_file_env, ephemeral_file_env):
+        release_env.write_text("HOST_INGRESS=0\n")
+    commands = _make(
+        profile,
+        "--dry-run",
+        "ps-dev",
+        "ps-prod",
+        "ps-ephemeral",
+        f"DEV_ENV_FILE={env_file}",
+        f"PROD_ENV_FILE={prod_file_env}",
+        f"EPHEMERAL_ENV_FILE={ephemeral_file_env}",
+        "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
+    ).splitlines()
+    dev, prod, ephemeral = (re.findall(r"(?:^| )-f (\S+)", command) for command in commands)
+    backup = [
+        "profiles/immutable-backup/compose.yml",
+        "profiles/immutable-backup/publication.compose.yml",
+    ]
+    assert dev[0] == dev_file
+    assert dev[-3:] == [*backup, "profiles/immutable-backup/development.compose.yml"]
+    for release in (prod, ephemeral):
+        assert release[0] == prod_file
+        assert release[-3:] == [*backup, "profiles/immutable-backup/monitor.compose.yml"]
+    assert prod == ephemeral
+    assert ephemeral[-4] == standalone_file
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
@@ -507,14 +572,17 @@ def test_integration_restarts_application_after_failed_file_probe(
     assert not manifest.with_suffix(".integration-check.json").exists()
 
 
-def test_server_rendered_release_path_builds_and_tests_its_exact_images() -> None:
+def test_server_rendered_release_path_builds_and_tests_its_exact_images(tmp_path: Path) -> None:
+    fixture = tmp_path / "ephemeral.env"
+    fixture.write_text("HOST_INGRESS=0\nSCAFFOLD_PROFILE=server-rendered-django\n")
+    env_file = f"EPHEMERAL_ENV_FILE={fixture}"
     build = _make("server-rendered-django", "--dry-run", "build")
-    verify = _make("server-rendered-django", "--dry-run", "up-ephemeral", "HOST_INGRESS=0")
+    verify = _make("server-rendered-django", "--dry-run", "up-ephemeral", env_file)
     smoke = _make("server-rendered-django", "--dry-run", "verify-ephemeral", "HOST_INGRESS=0")
     integration = _make(
-        "server-rendered-django", "--dry-run", "integration-test-ephemeral", "HOST_INGRESS=0"
+        "server-rendered-django", "--dry-run", "integration-test-ephemeral", env_file
     )
-    logs = _make("server-rendered-django", "--dry-run", "logs-ephemeral")
+    logs = _make("server-rendered-django", "--dry-run", "logs-ephemeral", env_file)
 
     assert "profiles/server-rendered-django/backend.Dockerfile" in build
     assert "profiles/server-rendered-django/release-nginx.Dockerfile" in build

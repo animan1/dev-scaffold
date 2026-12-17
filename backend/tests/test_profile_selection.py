@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from compose_test_settings import compose_test_settings
 
 
 def _repository_root() -> Path:
@@ -18,13 +19,14 @@ def _repository_root() -> Path:
 
 
 def _make(*arguments: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["make", "--no-print-directory", *arguments],
-        cwd=_repository_root(),
-        check=check,
-        capture_output=True,
-        text=True,
-    )
+    with compose_test_settings(_repository_root(), *arguments) as configured:
+        return subprocess.run(
+            ["make", "--no-print-directory", *configured],
+            cwd=_repository_root(),
+            check=check,
+            capture_output=True,
+            text=True,
+        )
 
 
 def _committed_profiles() -> tuple[str, list[str]]:
@@ -38,6 +40,7 @@ def _committed_profiles() -> tuple[str, list[str]]:
 
 def test_committed_profile_selects_its_make_and_ci_contracts(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     monkeypatch.delenv("SCAFFOLD_PROFILE", raising=False)
     monkeypatch.delenv("MAKEFLAGS", raising=False)
@@ -48,11 +51,15 @@ def test_committed_profile_selects_its_make_and_ci_contracts(
     }
 
     assert selected_profile in ci_profiles
-    metadata = json.loads(_make("profiles").stdout)
+    inputs = (
+        f"DEV_ENV_FILE={tmp_path / 'dev.env'}",
+        f"PROD_ENV_FILE={tmp_path / 'prod.env'}",
+    )
+    metadata = json.loads(_make(*inputs, "profiles").stdout)
     assert metadata["selected"]["application"] == selected_profile
     assert metadata["selected"]["backup"] == "immutable-backup"
     assert metadata["validation"]["application"] == ci_profiles
-    assert expected_compose[selected_profile] in _make("--dry-run", "up-dev").stdout
+    assert expected_compose[selected_profile] in _make(*inputs, "--dry-run", "up-dev").stdout
 
 
 def test_unknown_profile_requires_its_own_implementation() -> None:
@@ -157,8 +164,11 @@ def test_ci_checks_source_without_starting_dev_services(profile: str) -> None:
     assert "coverage-in-container" in output
     assert ("diff-cover coverage/lcov.info" in output) == (profile == "react-vite")
     assert ("frontend corepack pnpm fmt-check" in output) == (profile == "react-vite")
-    assert 'prepare-ephemeral EXTRA_ARGS=" --host-ingress 0"' in output
-    assert 'prepare-ephemeral EXTRA_ARGS=" --host-ingress 1"' in output
+    assert f'prepare-ephemeral EXTRA_ARGS="--profile {profile} --backup-profile' in output
+    assert '--host-ingress 0"' in output
+    assert '--host-ingress 1"' in output
+    for target in ("setup", "check", "build", "image-check"):
+        assert f"make {target}\n" in output
     assert "up-ephemeral HOST_INGRESS=" not in output
     assert "verify-ephemeral HOST_INGRESS=" not in output
     assert "down -v --remove-orphans" in output
@@ -325,11 +335,10 @@ def test_ci_routes_profiles_without_duplicate_pr_push_runs() -> None:
         in workflow
     )
     server_job = workflow.split("  server-rendered-profile:", 1)[1].split("\n  backend:", 1)[0]
-    assert "run: make ci-ephemeral SCAFFOLD_PROFILE=server-rendered-django" in server_job
-    assert "EXTRA_ARGS='--profile server-rendered-django'" in server_job
+    assert "make prepare-dev EXTRA_ARGS='--profile server-rendered-django'" in server_job
+    assert "make ci-ephemeral" in server_job
     assert "> deploy/.env.common" not in server_job
-    assert "run: make ci-ephemeral SCAFFOLD_PROFILE=react-vite" in workflow
-    assert "EXTRA_ARGS='--profile react-vite'" in workflow
+    assert "make prepare-dev EXTRA_ARGS='--profile react-vite'" in workflow
     assert "run: make up-dev" not in workflow
     assert "SCAFFOLD_PROFILE:" not in server_job
     assert "pnpm" not in server_job

@@ -350,12 +350,12 @@ with `MONITOR_<CHANNEL>_INTERVAL_SECONDS` or
 `MONITOR_<CHANNEL>_GRACE_SECONDS`, update the provider to the same values, then
 run `make monitor-check-external-prod` again.
 
-Start the restartable operational watcher explicitly:
+Set `MONITORING=1` in `deploy/.env.prod` to enable the restartable operational watcher:
 
 ```bash
-make up-prod MONITORING=1
+make up-prod
 make logs-prod-monitor
-make down-prod MONITORING=1
+make down-prod
 ```
 
 Backup and restore-verification jobs should wrap their real command so the

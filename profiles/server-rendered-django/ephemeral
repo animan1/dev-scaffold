@@ -15,7 +15,7 @@ case "${action}" in
         EXTRA_ARGS='--profile server-rendered-django --host-ingress 0' prepare-ephemeral "$@"
     fi
     exec make --no-print-directory --directory="${repository_root}" \
-      SCAFFOLD_PROFILE=server-rendered-django "${target}" "$@"
+      "${target}" "$@"
     ;;
   *)
     echo "Usage: profiles/server-rendered-django/ephemeral {up|smoke|down} [make arguments...]" >&2

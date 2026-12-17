@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from compose_test_settings import compose_test_settings
 
 
 def _repository_root() -> Path:
@@ -26,13 +27,14 @@ def _operation(start: str, end: str) -> str:
 
 
 def _make(*arguments: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["make", "--no-print-directory", "--dry-run", *arguments],
-        cwd=_repository_root(),
-        check=check,
-        capture_output=True,
-        text=True,
-    )
+    with compose_test_settings(_repository_root(), *arguments) as configured:
+        return subprocess.run(
+            ["make", "--no-print-directory", "--dry-run", *configured],
+            cwd=_repository_root(),
+            check=check,
+            capture_output=True,
+            text=True,
+        )
 
 
 def _restore(*, database: str, confirmation: str) -> subprocess.CompletedProcess[str]:
@@ -361,8 +363,9 @@ def test_setup_builds_and_up_dev_checks_the_configured_backup_image(tmp_path: Pa
     env_file = tmp_path / ".env.dev"
     env_file.write_text("DEV_COMPOSE_PROFILES=--profile backup\nBACKUP_PASSWORD=test-only\n")
     enabled = _make(*common, f"DEV_ENV_FILE={env_file}", "up-dev").stdout
-    disabled = _make(*common, f"DEV_ENV_FILE={env_file}", "DEV_COMPOSE_PROFILES=", "up-dev").stdout
     setup = _make(*common, f"DEV_ENV_FILE={env_file}", "setup").stdout
+    env_file.write_text("DEV_COMPOSE_PROFILES=\n")
+    disabled = _make(*common, f"DEV_ENV_FILE={env_file}", "up-dev").stdout
     assert "profiles/immutable-backup/development.compose.yml" in enabled
     assert "docker image inspect" in enabled
     assert "Run make setup" in enabled
@@ -488,7 +491,8 @@ def test_react_can_use_postgres_without_backups(tmp_path: Path) -> None:
         ".dev-compose-config",
     )
     enabled = _make(*common).stdout
-    disabled = _make(*common, "DATABASE_URL=").stdout
+    env_file.write_text("DATABASE_URL=sqlite:///db.sqlite3\n")
+    disabled = _make(*common).stdout
     assert "-f deploy/docker-compose.dev-postgres.yml" in enabled
     assert "immutable-backup/development.compose.yml" not in enabled
     assert "-f deploy/docker-compose.dev-postgres.yml" not in disabled

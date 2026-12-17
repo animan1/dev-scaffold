@@ -5,7 +5,8 @@ PROD_ENV_FILE ?= deploy/.env.prod
 # Capture the fixture's ingress mode before loading dev and prod settings.
 SAVED_PROD_ENV_FILE := $(PROD_ENV_FILE)
 -include $(EPHEMERAL_ENV_FILE)
-EPHEMERAL_HOST_INGRESS := $(HOST_INGRESS)
+EPHEMERAL_APPLICATION := $(SCAFFOLD_PROFILE)
+EPHEMERAL_BACKUP := $(SCAFFOLD_BACKUP_PROFILE)
 PROD_ENV_FILE := $(SAVED_PROD_ENV_FILE)
 DATABASE_URL :=
 HTTP_PORT :=
@@ -29,28 +30,35 @@ UV_IMAGE ?= ghcr.io/astral-sh/uv:0.8.17-python3.12-bookworm-slim@sha256:c6fad5e0
 SCAFFOLD_BACKUP_PROFILE ?= immutable-backup
 CI_BACKUP_PROFILES ?= immutable-backup
 DEV_ENV_FILE ?= deploy/.env.dev
+COMMON_HOST_INGRESS := $(HOST_INGRESS)
 -include $(DEV_ENV_FILE)
-# Save the dev URL before loading production settings.
-DEV_DATABASE_URL := $(DATABASE_URL)
+# Save the dev settings used for port interpolation before loading production settings.
 APP_HOST_DEV := $(APP_HOST)
 HTTP_PORT_DEV := $(or $(DEV_HTTP_PORT),$(HTTP_PORT))
-DEV_COMPOSE_FILES = -f $(DEV_COMPOSE_FILE)
+HOST_INGRESS := $(COMMON_HOST_INGRESS)
 -include $(PROD_ENV_FILE)
-EPHEMERAL_HOST_INGRESS := $(or $(EPHEMERAL_HOST_INGRESS),$(HOST_INGRESS))
+ifneq ($(filter up-ephemeral down-ephemeral rm-ephemeral ps-ephemeral logs-ephemeral initialize-ephemeral integration-test-ephemeral verify-ephemeral,$(MAKECMDGOALS)),)
+SCAFFOLD_PROFILE := $(or $(EPHEMERAL_APPLICATION),$(SCAFFOLD_PROFILE))
+SCAFFOLD_BACKUP_PROFILE := $(or $(EPHEMERAL_BACKUP),$(SCAFFOLD_BACKUP_PROFILE))
+endif
+COMPOSE_FILE_RESOLVER = python3 "$(SCAFFOLD_ROOT)scripts/compose_files.py" \
+	--common-env-file "$(COMMON_ENV_FILE)"
 DEPLOYMENT_STATE_DIR ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/dev-scaffold
 COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) \
 	$(if $(HOST_INGRESS_PORT),HOST_INGRESS_PORT="$(HOST_INGRESS_PORT)") \
 	PROD_ENV_FILE=$(abspath $(PROD_ENV_FILE)) docker compose --project-directory $(COMPOSE_PROJECT_DIR) \
-	$(PROD_COMPOSE_FILES) $(PROD_COMPOSE_PROFILES) --env-file $(PROD_ENV_FILE)
+	$(or $(shell $(COMPOSE_FILE_RESOLVER) --env-file "$(PROD_ENV_FILE)" --compose-arguments),$(error Unable to resolve production Compose files)) \
+	--env-file $(PROD_ENV_FILE)
 COMPOSE_PROD = $(COMPOSE_PROD_BASE) --env-file $(RELEASE_FILE)
 COMPOSE_MONITOR = MONITOR_SECRETS_DIR="$(abspath deploy/secrets)" $(COMPOSE_PROD) \
 	-f $(if $(MONITORING_COMPOSE_FILE),$(MONITORING_COMPOSE_FILE),deploy/docker-compose.external-monitoring.yml) --profile monitoring
 COMPOSE_EPHEMERAL_BASE = COMPOSE_PROJECT_NAME=$(EPHEMERAL_COMPOSE_PROJECT) \
-	docker compose --project-directory $(COMPOSE_PROJECT_DIR) $(EPHEMERAL_COMPOSE_FILES) \
+	PROD_ENV_FILE="$(abspath $(EPHEMERAL_ENV_FILE))" docker compose --project-directory $(COMPOSE_PROJECT_DIR) \
+	$(or $(shell $(COMPOSE_FILE_RESOLVER) --env-file "$(EPHEMERAL_ENV_FILE)" --compose-arguments),$(error Unable to resolve ephemeral Compose files)) \
 	--env-file "$(EPHEMERAL_ENV_FILE)"
 COMPOSE_EPHEMERAL = $(COMPOSE_EPHEMERAL_BASE) --env-file $(RELEASE_FILE)
-RELEASE_PULL ?= $(COMPOSE) pull $(APPLICATION_SERVICE) $(PROD_WEB_SERVICE)$(if $(BACKUP_BUILD_COMMAND), backup)
-RUN_RELEASE = $(COMPOSE) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) $(APPLICATION_SERVICE)
+RELEASE_PULL ?= compose pull $(APPLICATION_SERVICE) $(PROD_WEB_SERVICE)$(if $(BACKUP_BUILD_COMMAND), backup)
+RUN_RELEASE = compose run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) $(APPLICATION_SERVICE)
 MIGRATE_RELEASE = $(RUN_RELEASE) python -m app.manage migrate
 # Resolve production configuration before a release manifest or its images exist.
 RELEASE_CONFIG_IMAGES = RELEASE_BACKEND_IMAGE=$(RELEASE_BACKEND_TAG) RELEASE_WEB_IMAGE=$(RELEASE_WEB_TAG) \
@@ -78,7 +86,7 @@ HOST_GID ?= $(shell id -g)
 COMPOSE_DEV = COMPOSE_PROJECT_NAME=$(DEV_COMPOSE_PROJECT) APP_HOST=$(APP_HOST_DEV) DEV_HTTP_PORT=$(HTTP_PORT_DEV) \
 	GIT_COMMON_DIR="$(GIT_COMMON_DIR)" HOST_UID=$(HOST_UID) HOST_GID=$(HOST_GID) \
 	docker compose --project-directory $(COMPOSE_PROJECT_DIR) \
-	$(DEV_COMPOSE_FILES)$(if $(DEV_COMPOSE_PROFILES), $(DEV_COMPOSE_PROFILES))$(if $(wildcard $(DEV_ENV_FILE)), --env-file "$(DEV_ENV_FILE)")
+	$(or $(shell $(COMPOSE_FILE_RESOLVER) --dev --env-file "$(DEV_ENV_FILE)" --compose-arguments),$(error Unable to resolve development Compose files))$(if $(DEV_COMPOSE_PROFILES), $(DEV_COMPOSE_PROFILES))$(if $(wildcard $(DEV_ENV_FILE)), --env-file "$(DEV_ENV_FILE)")
 DEV_RUN_BACKEND_MAKE = $(COMPOSE_DEV) run --rm --workdir /workspace/backend --env REPO_DIR=/workspace $(1) \
 	$(APPLICATION_SERVICE) make --no-print-directory -f /workspace/Makefile SCAFFOLD_PROFILE=$(SCAFFOLD_PROFILE)
 DJANGO_DEV_MANAGE = $(COMPOSE_DEV) run --rm$(if $(1), $(1)) --workdir $(CONTAINER_PYTHON_PROJECT_DIR) \
@@ -93,13 +101,14 @@ setup-backend:
 	$(COMPOSE_DEV) build $(APPLICATION_SERVICE)
 
 .PHONY: build
-RELEASE_RUNTIME_FILES = $(sort $(filter-out -f,$(PROD_COMPOSE_FILES) $(EPHEMERAL_COMPOSE_FILES)) $(STANDALONE_COMPOSE_FILE))
+RELEASE_RUNTIME_FILES = $$($(COMPOSE_FILE_RESOLVER) --env-file "$(PROD_ENV_FILE)")
 build: ## Build and record production images and prepare pinned runtime dependencies
 	@set -e -o pipefail; \
 		head="$$(git rev-parse --verify HEAD)"; \
 		changes="$$(git status --porcelain=v1 --untracked-files=all)"; \
 		test -z "$$changes" || { echo 'Commit changes before building a release.' >&2; exit 1; }; \
 		test "$$head" = '$(RELEASE_REVISION)' || { echo 'RELEASE_REVISION must match HEAD.' >&2; exit 1; }; \
+		runtime_files="$$($(COMPOSE_FILE_RESOLVER) --env-file "$(DEV_ENV_FILE)")"; \
 		context="$$(mktemp -d)"; trap 'rm -rf -- "$$context"' EXIT; \
 		git archive "$$head" | tar -xf - -C "$$context"; \
 		docker build -f "$$context/$(RELEASE_BACKEND_DOCKERFILE)" --target prod \
@@ -110,7 +119,7 @@ build: ## Build and record production images and prepare pinned runtime dependen
 			--label org.opencontainers.image.revision="$$head" "$$context"; \
 		$(if $(BACKUP_BUILD_COMMAND),$(call BACKUP_BUILD_COMMAND,"$$context",$$head);) \
 		python3 scripts/pull_runtime_images.py "$$context" \
-			$(if $(RELEASE_PLATFORM),--platform "$(RELEASE_PLATFORM)") $(RELEASE_RUNTIME_FILES); \
+			$(if $(RELEASE_PLATFORM),--platform "$(RELEASE_PLATFORM)") $$runtime_files; \
 		python3 scripts/record_local_release.py --revision "$$head" \
 			--profile $(SCAFFOLD_PROFILE) --prefix $(RELEASE_IMAGE_PREFIX) \
 			--backend $(RELEASE_BACKEND_TAG) --web $(RELEASE_WEB_TAG) \
@@ -121,9 +130,10 @@ build: ## Build and record production images and prepare pinned runtime dependen
 
 .PHONY: download download-latest
 download: ## Obtain the recorded release for the exact revision without changing the checkout
-	@python3 "$(SCAFFOLD_ROOT)scripts/download_release.py" "$(RELEASE_REVISION)" "$(SCAFFOLD_PROFILE)" \
+	@set -e; runtime_files="$(RELEASE_RUNTIME_FILES)"; \
+	python3 "$(SCAFFOLD_ROOT)scripts/download_release.py" "$(RELEASE_REVISION)" "$(SCAFFOLD_PROFILE)" \
 		"$(RELEASE_FILE)" --state "$(DEPLOYMENT_STATE_DIR)" --project "$(PROJECT_NAME)" \
-		--compose-project "$(PROD_COMPOSE_PROJECT)" $(if $(BACKUP_BUILD_COMMAND),--backup) $(RELEASE_RUNTIME_FILES)
+		--compose-project "$(PROD_COMPOSE_PROJECT)" $(if $(BACKUP_BUILD_COMMAND),--backup) $$runtime_files
 
 download-latest: ## Check out the newest successful main release and download its recorded images
 	@python3 "$(SCAFFOLD_ROOT)scripts/download_release.py" --latest "$(MAKE_COMMAND)"
@@ -143,12 +153,12 @@ ci-ephemeral: ## Check source and exercise the recorded release in disposable Co
 	$(MAKE) build
 	$(MAKE) image-check
 	@trap 'status=$$?; $(MAKE) rm-ephemeral || { if [ "$$status" -eq 0 ]; then exit 1; fi; }; exit "$$status"' EXIT; \
-		$(MAKE) prepare-ephemeral EXTRA_ARGS="$(EXTRA_ARGS) --host-ingress 0" && \
+		$(MAKE) prepare-ephemeral EXTRA_ARGS="--profile $(SCAFFOLD_PROFILE) --backup-profile $(SCAFFOLD_BACKUP_PROFILE) --host-ingress 0" && \
 		$(MAKE) up-ephemeral && \
 		$(MAKE) integration-test-ephemeral && \
 		$(MAKE) verify-ephemeral && \
 		$(MAKE) down-ephemeral && \
-		$(MAKE) prepare-ephemeral EXTRA_ARGS="$(EXTRA_ARGS) --host-ingress 1" && \
+		$(MAKE) prepare-ephemeral EXTRA_ARGS="--profile $(SCAFFOLD_PROFILE) --backup-profile $(SCAFFOLD_BACKUP_PROFILE) --host-ingress 1" && \
 		$(MAKE) up-ephemeral && \
 		$(MAKE) verify-ephemeral
 
@@ -202,14 +212,15 @@ clean: ## Remove regenerable tool caches
 .PHONY: initialize-release
 initialize-release: COMPOSE =
 initialize-release: ## Initialize the database and static volume with the recorded backend image
-	$(if $(strip $(COMPOSE)),,@echo 'Set COMPOSE to the intended release Compose command' >&2; exit 1)
+	$(if $(value COMPOSE),,@echo 'Set COMPOSE to the intended release Compose command' >&2; exit 1)
 	@test -f "$(RELEASE_FILE)" || { echo 'Set RELEASE_FILE to a recorded release manifest'; exit 1; }
-	$(COMPOSE) config --quiet
-	$(RELEASE_PULL)
-	$(COMPOSE) up -d --no-build$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) db
-	$(RUN_RELEASE) python -m app.manage check --deploy
-	$(MIGRATE_RELEASE)
-	$(RUN_RELEASE) python -m app.manage collectstatic --noinput --clear
+	set -e; compose() { $(COMPOSE) "$$@"; }; \
+		compose config --quiet; \
+		$(RELEASE_PULL); \
+		compose up -d --no-build$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) db; \
+		$(RUN_RELEASE) python -m app.manage check --deploy; \
+		$(MIGRATE_RELEASE); \
+		$(RUN_RELEASE) python -m app.manage collectstatic --noinput --clear
 
 .PHONY: deploy-release rollback-release
 deploy-release: initialize-release ## Deploy the recorded images through normal production initialization
@@ -238,8 +249,8 @@ migrate-prod: prepare-prod ## Back up production and apply migrations without st
 .PHONY: .migrate-release
 .migrate-release: COMPOSE =
 .migrate-release:
-	$(if $(strip $(COMPOSE)),,@echo 'Set COMPOSE to the intended release Compose command' >&2; exit 1)
-	$(MIGRATE_RELEASE)
+	$(if $(value COMPOSE),,@echo 'Set COMPOSE to the intended release Compose command' >&2; exit 1)
+	compose() { $(COMPOSE) "$$@"; }; $(MIGRATE_RELEASE)
 
 monitor-check-prod: ## Run operational checks once and report their state
 	$(COMPOSE_PROD) run --rm $(APPLICATION_SERVICE) python -m app.manage monitor_operational_integrity
@@ -376,7 +387,7 @@ restart restart-dev restart-prod:
 .PHONY: .check-prod-restart
 .check-prod-restart:
 	@$(CHECK_PROD_TLS)
-	@$(PROD_RELEASE_HISTORY) $(PROD_PROMOTION_FLAGS)
+	@$(call PROD_RELEASE_HISTORY,$(COMPOSE_PROD)) $(PROD_PROMOTION_FLAGS)
 
 .PHONY: up-dev down-dev logs-dev ps-dev up-prod down-prod logs-prod
 up-dev: ## Build and start development services
@@ -446,8 +457,9 @@ integration-test-ephemeral: ## Check database writes and file delivery in the ep
 .check-release-ephemeral:
 	@$(MAKE) check-project ENV="$(ENV)"
 	@test -f "$(EPHEMERAL_ENV_FILE)" || { echo 'Run make prepare-ephemeral first.' >&2; exit 1; }
-	@set -o pipefail; $(call RELEASE_RUNTIME_IMAGES,$(COMPOSE_EPHEMERAL)) >/dev/null
-	@set -o pipefail; $(COMPOSE_EPHEMERAL) config --format json | \
+	@set -e -o pipefail; compose() { $(COMPOSE_EPHEMERAL) "$$@"; }; \
+		$(call RELEASE_RUNTIME_IMAGES,compose) >/dev/null; \
+		compose config --format json | \
 		python3 "$(SCAFFOLD_ROOT)scripts/validate_ingress.py" "$(EPHEMERAL_ENV_FILE)"
 
 initialize-ephemeral: .check-release-ephemeral ## Initialize test data through the recorded-release workflow
@@ -467,21 +479,22 @@ RELEASE_RUNTIME_IMAGES = test -f "$(RELEASE_FILE)" || { \
 	python3 "$(SCAFFOLD_ROOT)scripts/check_release_images.py" --manifest "$(RELEASE_FILE)" \
 	--profile "$(SCAFFOLD_PROFILE)" $(if $(BACKUP_BUILD_COMMAND),--require-backup) \
 	--deployment-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)"
-PROD_RUNTIME_IMAGES = $(call RELEASE_RUNTIME_IMAGES,$(COMPOSE_PROD))
 PROD_INPUT_CHECK = --validate-prod-config "$(HOST_INGRESS)" "$(PREPARE_PUBLIC_HOST)"
 CHECK_PROD_TLS = if [ "$(HOST_INGRESS)" != "1" ]; then \
 	test -f deploy/nginx/certs/server.key && \
 	openssl x509 -in deploy/nginx/certs/server.crt -noout -checkend 0 >/dev/null || \
 	{ echo 'Install valid production TLS inputs, or set LOCAL_TLS=1 in the production env file and run make prepare-prod for the local dummy' >&2; exit 1; }; fi
-PROD_RELEASE_HISTORY = set -e -o pipefail; runtime_images="$$( $(PROD_RUNTIME_IMAGES) $(PROD_INPUT_CHECK) )"; \
+PROD_RELEASE_HISTORY = set -e -o pipefail; runtime_images="$$( $(call RELEASE_RUNTIME_IMAGES,$(1)) $(PROD_INPUT_CHECK) )"; \
 	python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" \
 		"$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --manifest "$(RELEASE_FILE)" \
 		--compose-project "$(PROD_COMPOSE_PROJECT)" --runtime-images "$$runtime_images"
 PROD_PROMOTION_FLAGS = --promotion-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)" $(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),--backup)
 # MAKE_COMMAND avoids marking the history wrapper recursive during --dry-run.
-RUN_PROD_RELEASE = $(PROD_RELEASE_HISTORY) \
+RUN_PROD_RELEASE = compose_command='$(COMPOSE_PROD)'; \
+		compose() { bash -c "$$compose_command \"\$$@\"" _ "$$@"; }; \
+		$(call PROD_RELEASE_HISTORY,compose) \
 		$(2) --deploy "$(MAKE_COMMAND)" $(1) \
-		'COMPOSE=$(COMPOSE_PROD)' RELEASE_PULL=true
+		"COMPOSE=$$compose_command" RELEASE_PULL=true
 
 up-prod: ## Deploy the recorded production release using prepared inputs and local images
 	@$(CHECK_PROD_TLS)
@@ -489,8 +502,9 @@ up-prod: ## Deploy the recorded production release using prepared inputs and loc
 
 .PHONY: up-prod-db
 up-prod-db: ## Start only the prepared production database and wait for readiness
-	@set -o pipefail; $(PROD_RUNTIME_IMAGES) $(PROD_INPUT_CHECK) --only-service db >/dev/null
-	$(COMPOSE_PROD) up -d --wait --no-deps --no-build --pull never db
+	set -e -o pipefail; compose() { $(COMPOSE_PROD) "$$@"; }; \
+		$(call RELEASE_RUNTIME_IMAGES,compose) $(PROD_INPUT_CHECK) --only-service db >/dev/null; \
+		compose up -d --wait --no-deps --no-build --pull never db
 
 .PHONY: history-prod
 history-prod: ## List recorded production deployments
@@ -498,7 +512,7 @@ history-prod: ## List recorded production deployments
 
 .PHONY: prepare-dev prepare-prod prepare-ephemeral
 prepare-dev: ## Prepare and validate private development inputs without starting services
-prepare-dev: EXTRA_ARGS = --dev
+prepare-dev: PREPARE_ENV_ARGS = --dev
 prepare-dev prepare-prod: PREPARE_MODE = interactive
 prepare-prod: ## Prepare and validate private production inputs without starting services
 prepare-prod: EXTRA_ARGS =
@@ -509,7 +523,7 @@ prepare-dev prepare-prod prepare-ephemeral: prepare-%:
 	@$(MAKE) check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --env-file "$(ENV_FILE)" \
 		--mode "$(PREPARE_MODE)" --example-env-file "$(PREPARE_EXAMPLE)" \
-		--common-env-file "$(COMMON_ENV_FILE)" --project-name "$($(ENV)_COMPOSE_PROJECT)" $(EXTRA_ARGS)
+		--common-env-file "$(COMMON_ENV_FILE)" --project-name "$($(ENV)_COMPOSE_PROJECT)" $(PREPARE_ENV_ARGS) $(EXTRA_ARGS)
 
 .PHONY: .dev-compose-config .prod-compose-config
 .dev-compose-config: COMPOSE = $(COMPOSE_DEV)

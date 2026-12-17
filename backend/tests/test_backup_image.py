@@ -4,6 +4,8 @@ import os
 import subprocess
 from pathlib import Path
 
+from compose_test_settings import compose_test_settings
+
 
 def _repository_root() -> Path:
     configured_root = os.getenv("REPO_DIR")
@@ -13,13 +15,14 @@ def _repository_root() -> Path:
 
 
 def _make(*arguments: str) -> str:
-    result = subprocess.run(
-        ["make", "--no-print-directory", "--dry-run", *arguments],
-        cwd=_repository_root(),
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    with compose_test_settings(_repository_root(), *arguments) as configured:
+        result = subprocess.run(
+            ["make", "--no-print-directory", "--dry-run", *configured],
+            cwd=_repository_root(),
+            check=True,
+            capture_output=True,
+            text=True,
+        )
     return result.stdout
 
 

@@ -8,10 +8,12 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
 import pytest
+from compose_test_settings import compose_test_settings
 
 ROOT = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
 
@@ -694,24 +696,20 @@ def test_image_check_uses_only_recorded_local_images(
 
 
 def dry_run(profile: str, target: str, *options: str) -> str:
-    return subprocess.run(
-        [
-            "make",
-            "--no-print-directory",
-            "--dry-run",
-            f"SCAFFOLD_PROFILE={profile}",
-            target,
-            *options,
-        ],
-        cwd=ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
+    with compose_test_settings(ROOT, f"SCAFFOLD_PROFILE={profile}", *options) as configured:
+        return subprocess.run(
+            ["make", "--no-print-directory", "--dry-run", target, *configured],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-def test_release_build_targets_platform_and_labels_exact_revision(profile: str) -> None:
+def test_release_build_targets_platform_and_labels_exact_revision(
+    profile: str, tmp_path: Path
+) -> None:
     revision = "a" * 40
     output = dry_run(
         profile,
@@ -724,13 +722,49 @@ def test_release_build_targets_platform_and_labels_exact_revision(profile: str) 
     assert build_commands.count("--platform linux/arm64") == 2
     runtime_preparation = build_commands.split("python3 scripts/pull_runtime_images.py", 1)[1]
     assert '--platform "linux/arm64"' in runtime_preparation
+    assert "$runtime_files" in runtime_preparation
+    config = tmp_path / "release.env"
+    config.write_text(f"SCAFFOLD_PROFILE={profile}\nSCAFFOLD_BACKUP_PROFILE=none\nHOST_INGRESS=0\n")
+    runtime_files = subprocess.check_output(
+        [
+            sys.executable,
+            str(ROOT / "scripts/compose_files.py"),
+            "--common-env-file",
+            str(ROOT / "deploy/.env.common"),
+            "--env-file",
+            str(config),
+        ],
+        text=True,
+    ).split()
     if profile == "server-rendered-django":
-        assert "profiles/server-rendered-django/release.compose.yml" in runtime_preparation
-        assert "profiles/server-rendered-django/standalone.compose.yml" in runtime_preparation
+        assert "profiles/server-rendered-django/release.compose.yml" in runtime_files
+        assert "profiles/server-rendered-django/standalone.compose.yml" in runtime_files
     else:
-        assert "deploy/docker-compose.prod.yml" in runtime_preparation
+        assert "deploy/docker-compose.prod.yml" in runtime_files
+        assert "deploy/docker-compose.release.yml" in runtime_files
     assert f"test \"$head\" = '{revision}'" in output
     assert output.count('--label org.opencontainers.image.revision="$head"') == 2
+
+
+@pytest.mark.parametrize(
+    ("target", "options", "calls"),
+    [
+        ("help", (), 0),
+        ("initialize-release", ("COMPOSE=$(COMPOSE_PROD)",), 1),
+        ("up-prod", (), 1),
+        ("up-prod-db", (), 1),
+        ("up-prod-backup", (), 1),
+        (".check-release-ephemeral", (), 1),
+    ],
+)
+def test_compose_resolution_only_runs_once_per_recipe(
+    target: str, options: tuple[str, ...], calls: int, tmp_path: Path
+) -> None:
+    log = tmp_path / "resolver.log"
+    resolver = tmp_path / "resolver.sh"
+    resolver.write_text('echo resolve >> "$1"\necho deploy/docker-compose.prod.yml\n')
+    dry_run("react-vite", target, f'COMPOSE_FILE_RESOLVER=bash "{resolver}" "{log}"', *options)
+    assert (len(log.read_text().splitlines()) if log.exists() else 0) == calls
 
 
 @pytest.mark.parametrize("change", ["clean", "tracked", "staged", "untracked", "wrong-revision"])
@@ -747,6 +781,10 @@ def test_build_checks_revision_and_uses_committed_context(
         "backend/Dockerfile",
         "profiles/react-vite/profile.mk",
         "profiles/release-transport.mk",
+        "scripts/compose_files.py",
+        "scripts/lifecycle_config.py",
+        "scripts/profile_metadata.py",
+        "scripts/release_bundle.py",
     )
     for name in files:
         target = checkout / name
@@ -890,6 +928,8 @@ def test_standalone_migration_requires_a_backup(
 def test_prod_lifecycle_validates_before_changing_services(
     target: str, stale: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    dev = tmp_path / "dev.env"
+    dev.write_text("HOST_INGRESS=0\n")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     image = "sha256:" + "a" * 64
     manifest = tmp_path / "release.env"
@@ -930,6 +970,8 @@ def test_prod_lifecycle_validates_before_changing_services(
             "SCAFFOLD_PROFILE=react-vite",
             "SCAFFOLD_BACKUP_PROFILE=none",
             "COMPOSE_PROD=docker",
+            f"DEV_ENV_FILE={dev}",
+            f"PROD_ENV_FILE={tmp_path / 'prod.env'}",
             f"RELEASE_FILE={manifest}",
         ],
         cwd=ROOT,
