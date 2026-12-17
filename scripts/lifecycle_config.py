@@ -123,6 +123,7 @@ def fixture_configuration(path, common, example, *, project, host_ingress, profi
         "COMPOSE_PROJECT_NAME": project,
         "HOST_INGRESS_PORT": require_port(inputs["HTTP_PORT"], "HTTP_PORT"),
         "HTTPS_PORT": require_port(inputs["HTTPS_PORT"], "HTTPS_PORT"),
+        "RELEASE_BIND_ADDRESS": "127.0.0.1",
         "INGRESS_CERTS_PATH": certificates,
         "PROD_ENV_FILE": path,
         "HTTPS_CA": certificates / "server.crt",

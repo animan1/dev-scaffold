@@ -10,7 +10,7 @@ from profile_metadata import APPLICATIONS, BACKUPS
 
 def compose_files(
     profile, backup_profile, *, development=False, postgres=False,
-    development_backup=False, host_ingress=False, loopback=False, monitoring=None,
+    development_backup=False, host_ingress=False, monitoring=None,
 ):
     django = "profiles/server-rendered-django"
     backup = "profiles/immutable-backup"
@@ -28,8 +28,6 @@ def compose_files(
         files = ["deploy/docker-compose.prod.yml", "deploy/docker-compose.release.yml"]
         if host_ingress:
             files.append("deploy/docker-compose.host-ingress.yml")
-        elif loopback:
-            files.append("deploy/docker-compose.ephemeral.yml")
         if monitoring:
             files.append(monitoring)
 
@@ -40,7 +38,7 @@ def compose_files(
     return files
 
 
-def configured_files(common, private, environment):
+def configured_files(common, private, development):
     keys = (
         "SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE", "DATABASE_URL", "DEV_COMPOSE_PROFILES",
         "HOST_INGRESS", "MONITORING",
@@ -51,9 +49,9 @@ def configured_files(common, private, environment):
     if profile not in APPLICATIONS or backup not in BACKUPS:
         raise ValueError("Unknown scaffold application or backup profile")
     postgres = urlsplit(inputs.get("DATABASE_URL", "")).scheme in ("postgres", "postgresql")
-    monitoring = inputs.get("MONITORING") == "1" and profile == "react-vite" and environment != "dev"
+    monitoring = inputs.get("MONITORING") == "1" and profile == "react-vite" and not development
     files = compose_files(
-        profile, backup, development=environment == "dev", loopback=environment == "ephemeral",
+        profile, backup, development=development,
         host_ingress=inputs.get("HOST_INGRESS") == "1", postgres=postgres,
         monitoring="deploy/docker-compose.external-monitoring.yml" if monitoring else None,
         development_backup="backup" in inputs.get("DEV_COMPOSE_PROFILES", "").split(),
@@ -64,12 +62,12 @@ def configured_files(common, private, environment):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--common-env-file", required=True, type=Path)
-    parser.add_argument("--environment", choices=("dev", "prod", "ephemeral"), required=True)
+    parser.add_argument("--dev", action="store_true", help="resolve the development Compose files")
     parser.add_argument("--env-file", required=True)
     parser.add_argument("--compose-arguments", action="store_true")
     options = parser.parse_args()
     try:
-        files, monitoring = configured_files(options.common_env_file, options.env_file, options.environment)
+        files, monitoring = configured_files(options.common_env_file, options.env_file, options.dev)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     if options.compose_arguments:

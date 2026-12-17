@@ -733,8 +733,6 @@ def test_release_build_targets_platform_and_labels_exact_revision(
             str(ROOT / "deploy/.env.common"),
             "--env-file",
             str(config),
-            "--environment",
-            "ephemeral",
         ],
         text=True,
     ).split()
@@ -743,7 +741,7 @@ def test_release_build_targets_platform_and_labels_exact_revision(
         assert "profiles/server-rendered-django/standalone.compose.yml" in runtime_files
     else:
         assert "deploy/docker-compose.prod.yml" in runtime_files
-        assert "deploy/docker-compose.ephemeral.yml" in runtime_files
+        assert "deploy/docker-compose.release.yml" in runtime_files
     assert f"test \"$head\" = '{revision}'" in output
     assert output.count('--label org.opencontainers.image.revision="$head"') == 2
 

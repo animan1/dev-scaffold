@@ -70,7 +70,7 @@ services:
       - "${RELEASE_BIND_ADDRESS:-0.0.0.0}:${HOST_INGRESS_PORT:-18080}:80"
       - "${RELEASE_BIND_ADDRESS:-0.0.0.0}:${HTTPS_PORT:-443}:443"
     volumes:
-      - ./nginx/certs:/etc/nginx/certs:ro
+      - "${INGRESS_CERTS_PATH:-./nginx/certs}:/etc/nginx/certs:ro"
       - ./nginx/default.prod.conf:/etc/nginx/templates/default.conf.template:ro
       - staticfiles:/static:ro
     depends_on:
