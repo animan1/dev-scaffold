@@ -233,7 +233,7 @@ jobs:
           done
 
       - name: Verify optional monitoring profile
-        run: make verify-monitoring-config
+        run: make verify-monitoring-config-ephemeral
 
       - name: Generate backend SPDX SBOM
         uses: anchore/sbom-action@v0
