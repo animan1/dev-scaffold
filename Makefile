@@ -37,7 +37,7 @@ APP_HOST_DEV := $(APP_HOST)
 HTTP_PORT_DEV := $(or $(DEV_HTTP_PORT),$(HTTP_PORT))
 HOST_INGRESS := $(COMMON_HOST_INGRESS)
 -include $(PROD_ENV_FILE)
-ifneq ($(filter up-ephemeral down-ephemeral rm-ephemeral ps-ephemeral logs-ephemeral initialize-ephemeral integration-test-ephemeral verify-ephemeral,$(MAKECMDGOALS)),)
+ifneq ($(filter up-ephemeral down-ephemeral rm-ephemeral ps-ephemeral logs-ephemeral shell-ephemeral initialize-ephemeral integration-test-ephemeral verify-ephemeral,$(MAKECMDGOALS)),)
 SCAFFOLD_PROFILE := $(or $(EPHEMERAL_APPLICATION),$(SCAFFOLD_PROFILE))
 SCAFFOLD_BACKUP_PROFILE := $(or $(EPHEMERAL_BACKUP),$(SCAFFOLD_BACKUP_PROFILE))
 endif
@@ -235,12 +235,12 @@ rollback-prod: ## Restore the previous production release and snapshot; requires
 		$(if $(filter command environment,$(origin RELEASE_REVISION)),--revision "$(RELEASE_REVISION)") \
 		$(if $(filter command environment,$(origin BACKUP_SNAPSHOT)),--snapshot "$(BACKUP_SNAPSHOT)")
 
-.PHONY: shell-dev shell-prod migrate-prod monitor-check-prod monitor-check-external-prod logs-prod-monitor
+.PHONY: shell-dev shell-prod shell-ephemeral migrate-prod monitor-check-prod monitor-check-external-prod logs-prod-monitor
 shell-dev: ## Shell into the development application container
-	$(COMPOSE_DEV) exec $(APPLICATION_SERVICE) bash
-
 shell-prod: ## Shell into the production application container
-	$(COMPOSE_PROD) exec $(APPLICATION_SERVICE) bash
+shell-ephemeral: ## Shell into the ephemeral application container
+shell-dev shell-prod shell-ephemeral: shell-%:
+	$(COMPOSE) exec $(APPLICATION_SERVICE) bash
 
 migrate-prod: prepare-prod ## Back up production and apply migrations without starting the application
 	$(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),,@echo 'migrate-prod requires the production backup profile.' >&2; exit 1)

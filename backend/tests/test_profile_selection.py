@@ -304,12 +304,18 @@ def test_help_lists_commands_when_optional_makefiles_are_loaded() -> None:
     ("profile", "application"), [("react-vite", "backend"), ("server-rendered-django", "app")]
 )
 def test_application_shells_and_production_migrations_are_shared(
-    profile: str, application: str
+    profile: str, application: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for environment in ("dev", "prod"):
         shell = _make(f"SCAFFOLD_PROFILE={profile}", "--dry-run", f"shell-{environment}").stdout
         assert f"-{environment} " in shell
         assert f"exec {application} bash" in shell
+    fixture = tmp_path / "ephemeral.env"
+    fixture.write_text(f"SCAFFOLD_PROFILE={profile}\nHOST_INGRESS=0\n")
+    monkeypatch.delenv("MAKEFLAGS", raising=False)
+    shell = _make("--dry-run", "shell-ephemeral", f"EPHEMERAL_ENV_FILE={fixture}").stdout
+    assert "-ephemeral " in shell
+    assert f"exec {application} bash" in shell
     migration = _make(f"SCAFFOLD_PROFILE={profile}", "--dry-run", "migrate-prod").stdout
     assert "--migration-only --backup" in migration
     command = _make(
