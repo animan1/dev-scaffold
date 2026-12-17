@@ -106,7 +106,7 @@ build: ## Build and record production images and prepare pinned runtime dependen
 		changes="$$(git status --porcelain=v1 --untracked-files=all)"; \
 		test -z "$$changes" || { echo 'Commit changes before building a release.' >&2; exit 1; }; \
 		test "$$head" = '$(RELEASE_REVISION)' || { echo 'RELEASE_REVISION must match HEAD.' >&2; exit 1; }; \
-		runtime_files="$(RELEASE_RUNTIME_FILES)"; \
+		runtime_files="$$($(COMPOSE_FILE_RESOLVER) --env-file "$(DEV_ENV_FILE)")"; \
 		context="$$(mktemp -d)"; trap 'rm -rf -- "$$context"' EXIT; \
 		git archive "$$head" | tar -xf - -C "$$context"; \
 		docker build -f "$$context/$(RELEASE_BACKEND_DOCKERFILE)" --target prod \
@@ -146,17 +146,17 @@ image-check: ## Validate recorded application images and report installed versio
 
 .PHONY: ci-ephemeral
 ci-ephemeral: ## Check source and exercise the recorded release in disposable Compose
+	$(MAKE) setup
+	$(MAKE) check
+	$(MAKE) build
+	$(MAKE) image-check
 	@trap 'status=$$?; $(MAKE) rm-ephemeral || { if [ "$$status" -eq 0 ]; then exit 1; fi; }; exit "$$status"' EXIT; \
-		$(MAKE) prepare-ephemeral EXTRA_ARGS="$(EXTRA_ARGS) --host-ingress 0" && \
-		$(MAKE) setup DEV_ENV_FILE="$(EPHEMERAL_ENV_FILE)" && \
-		$(MAKE) check DEV_ENV_FILE="$(EPHEMERAL_ENV_FILE)" && \
-		$(MAKE) build PROD_ENV_FILE="$(EPHEMERAL_ENV_FILE)" && \
-		$(MAKE) image-check PROD_ENV_FILE="$(EPHEMERAL_ENV_FILE)" && \
+		$(MAKE) prepare-ephemeral EXTRA_ARGS="--profile $(SCAFFOLD_PROFILE) --backup-profile $(SCAFFOLD_BACKUP_PROFILE) --host-ingress 0" && \
 		$(MAKE) up-ephemeral && \
 		$(MAKE) integration-test-ephemeral && \
 		$(MAKE) verify-ephemeral && \
 		$(MAKE) down-ephemeral && \
-		$(MAKE) prepare-ephemeral EXTRA_ARGS="$(EXTRA_ARGS) --host-ingress 1" && \
+		$(MAKE) prepare-ephemeral EXTRA_ARGS="--profile $(SCAFFOLD_PROFILE) --backup-profile $(SCAFFOLD_BACKUP_PROFILE) --host-ingress 1" && \
 		$(MAKE) up-ephemeral && \
 		$(MAKE) verify-ephemeral
 
@@ -510,7 +510,7 @@ history-prod: ## List recorded production deployments
 
 .PHONY: prepare-dev prepare-prod prepare-ephemeral
 prepare-dev: ## Prepare and validate private development inputs without starting services
-prepare-dev: EXTRA_ARGS = --dev
+prepare-dev: PREPARE_ENV_ARGS = --dev
 prepare-dev prepare-prod: PREPARE_MODE = interactive
 prepare-prod: ## Prepare and validate private production inputs without starting services
 prepare-prod: EXTRA_ARGS =
@@ -521,7 +521,7 @@ prepare-dev prepare-prod prepare-ephemeral: prepare-%:
 	@$(MAKE) check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --env-file "$(ENV_FILE)" \
 		--mode "$(PREPARE_MODE)" --example-env-file "$(PREPARE_EXAMPLE)" \
-		--common-env-file "$(COMMON_ENV_FILE)" --project-name "$($(ENV)_COMPOSE_PROJECT)" $(EXTRA_ARGS)
+		--common-env-file "$(COMMON_ENV_FILE)" --project-name "$($(ENV)_COMPOSE_PROJECT)" $(PREPARE_ENV_ARGS) $(EXTRA_ARGS)
 
 .PHONY: .dev-compose-config .prod-compose-config
 .dev-compose-config: COMPOSE = $(COMPOSE_DEV)

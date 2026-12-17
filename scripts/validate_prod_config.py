@@ -20,6 +20,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
 from lifecycle_config import fixture_configuration
+from profile_metadata import APPLICATIONS, BACKUPS
 
 
 class ConfigurationError(Exception):
@@ -281,10 +282,10 @@ def prompt_backup_input(name, secret=True, default=None, config=None, *, path):
     return value
 
 
-def save_prod_input(name, value, *, path):
+def save_prod_input(name, value, *, path, replace=False):
     # Compose double-quoted dotenv values support JSON escapes and $$ for a
     # literal dollar. Keep existing configuration bytes and credentials intact.
-    if name in ("HOST_INGRESS", "LOCAL_TLS", "HOST_INGRESS_PORT"):
+    if name in ("HOST_INGRESS", "LOCAL_TLS", "HOST_INGRESS_PORT", "SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE"):
         encoded = value
     else:
         encoded = json.dumps(value.replace("$", "$$"), ensure_ascii=False)
@@ -293,8 +294,9 @@ def save_prod_input(name, value, *, path):
         with os.fdopen(descriptor, "r+", encoding="utf-8", newline="") as private:
             original = private.read()
             assignment = f"{name}={encoded}"
-            blank = rf"""(?m)^{re.escape(name)}=[ \t]*(?:""|'')?[ \t]*(?=\r?$)"""
-            updated, replacements = re.subn(blank, lambda _: assignment, original, count=1)
+            value_pattern = r"[^\r\n]*" if replace else r"""[ \t]*(?:""|'')?[ \t]*"""
+            pattern = rf"(?m)^{re.escape(name)}={value_pattern}(?=\r?$)"
+            updated, replacements = re.subn(pattern, lambda _: assignment, original, count=1)
             if replacements:
                 private.seek(0)
                 private.write(updated)
@@ -852,6 +854,11 @@ def run_configuration(options):
             if mode == "interactive" and not sys.stdin.isatty():
                 mode = "fix"
         preparation = ConfigurationPreparation(options.env_file, dev=options.dev, mode=mode)
+        for key, value in (
+            ("SCAFFOLD_PROFILE", options.profile), ("SCAFFOLD_BACKUP_PROFILE", options.backup_profile),
+        ):
+            if value is not None:
+                save_prod_input(key, value, path=options.env_file, replace=True)
         config, values = preparation.run()
         generate = values["LOCAL_TLS"] == "1"
         local_tls = values["HOST_INGRESS"] == "0" and (not options.dev or generate)
@@ -875,8 +882,8 @@ def main():
     parser.add_argument("--common-env-file", type=Path)
     parser.add_argument("--host-ingress", choices=("0", "1"))
     parser.add_argument("--project-name")
-    parser.add_argument("--profile")
-    parser.add_argument("--backup-profile")
+    parser.add_argument("--profile", choices=APPLICATIONS)
+    parser.add_argument("--backup-profile", choices=BACKUPS)
     options = parser.parse_args()
     if options.example_env_file and options.mode == "check":
         parser.error("--example-env-file requires a preparation mode")
@@ -885,8 +892,10 @@ def main():
             parser.error("Fixture preparation requires --common-env-file and --example-env-file")
         if not options.project_name:
             parser.error("Fixture preparation requires --project-name")
-    elif options.profile or options.backup_profile or options.host_ingress:
-        parser.error("Fixture overrides require --mode fixture")
+    elif options.host_ingress or (
+        (options.profile or options.backup_profile) and (not options.dev or options.mode == "check")
+    ):
+        parser.error("Profile overrides require development or fixture preparation. Ingress overrides require fixture preparation.")
     try:
         run_configuration(options)
     except ConfigurationError as error:

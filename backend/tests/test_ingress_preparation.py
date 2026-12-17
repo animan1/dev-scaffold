@@ -2,11 +2,34 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="Needs Docker Compose client")
+def test_prepare_dev_persists_the_profile_used_by_bare_setup(tmp_path: Path) -> None:
+    root = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
+    private = tmp_path / "dev.env"
+    command = ["make", "--no-print-directory", f"DEV_ENV_FILE={private}"]
+    for profile, service in (("react-vite", "backend"), ("server-rendered-django", "app")):
+        subprocess.run(
+            [*command, "prepare-dev", f"EXTRA_ARGS=--profile {profile}"],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        assert [
+            line
+            for line in private.read_text().splitlines()
+            if line.startswith("SCAFFOLD_PROFILE=")
+        ] == [f"SCAFFOLD_PROFILE={profile}"]
+        output = subprocess.check_output([*command, "--dry-run", "setup"], cwd=root, text=True)
+        assert f" build {service}\n" in output
 
 
 def test_saved_tls_mode_selects_the_production_verification_url(

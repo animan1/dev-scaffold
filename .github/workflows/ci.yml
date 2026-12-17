@@ -49,7 +49,9 @@ jobs:
       - name: Check source and exercise the ephemeral release
         env:
           DIFF_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD^' }}
-        run: make ci-ephemeral EXTRA_ARGS='--profile server-rendered-django'
+        run: |
+          make prepare-dev EXTRA_ARGS='--profile server-rendered-django'
+          make ci-ephemeral
 
       - name: Save the tested release images
         if: needs.profile-selection.outputs.selected-profile == 'server-rendered-django'
@@ -99,7 +101,9 @@ jobs:
       - name: Check source and exercise the ephemeral release
         env:
           DIFF_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD^' }}
-        run: make ci-ephemeral EXTRA_ARGS='--profile react-vite'
+        run: |
+          make prepare-dev EXTRA_ARGS='--profile react-vite'
+          make ci-ephemeral
 
       - name: Save the tested release images
         if: needs.profile-selection.outputs.selected-profile == 'react-vite'
