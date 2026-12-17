@@ -724,7 +724,7 @@ def test_release_build_targets_platform_and_labels_exact_revision(
     assert '--platform "linux/arm64"' in runtime_preparation
     assert "$runtime_files" in runtime_preparation
     config = tmp_path / "release.env"
-    config.write_text(f"SCAFFOLD_PROFILE={profile}\nSCAFFOLD_BACKUP_PROFILE=none\n")
+    config.write_text(f"SCAFFOLD_PROFILE={profile}\nSCAFFOLD_BACKUP_PROFILE=none\nHOST_INGRESS=0\n")
     runtime_files = subprocess.check_output(
         [
             sys.executable,
@@ -733,11 +733,8 @@ def test_release_build_targets_platform_and_labels_exact_revision(
             str(ROOT / "deploy/.env.common"),
             "--env-file",
             str(config),
-            "--ephemeral-env-file",
-            str(config),
-            "--host-ingress",
-            "--ephemeral-ingress",
-            "0",
+            "--environment",
+            "ephemeral",
         ],
         text=True,
     ).split()

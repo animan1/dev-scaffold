@@ -100,7 +100,7 @@ def fixture_configuration(path, common, example, *, project, host_ingress, profi
         "VERIFY_ROUTE", "DJANGO_SECRET_KEY",
         "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "BACKUP_PASSWORD",
     )
-    inputs = load_inputs(common, example, keys)
+    inputs = load_inputs(common, example, (*keys, "MONITORING"))
     if host_ingress:
         inputs["HOST_INGRESS"] = host_ingress
     for key in keys:

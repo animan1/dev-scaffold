@@ -45,7 +45,7 @@ def test_prepared_ingress_selects_only_the_ephemeral_overlay(
 ) -> None:
     fixture = tmp_path / "ephemeral.env"
     fixture.write_text(
-        f"HOST_INGRESS=0\nPROD_ENV_FILE={fixture}\n"
+        f"HOST_INGRESS=0\nMONITORING=1\nPROD_ENV_FILE={fixture}\n"
         "DATABASE_URL=postgresql://app:app@db/app\nHTTP_PORT=28082\nHOST_INGRESS_PORT=28082\n"
     )
     private = tmp_path / "prod.env"
@@ -63,6 +63,10 @@ def test_prepared_ingress_selects_only_the_ephemeral_overlay(
     ephemeral, dev, prod = output.splitlines()
     assert standalone in ephemeral
     assert standalone not in prod
+    monitoring = "deploy/docker-compose.external-monitoring.yml"
+    assert (monitoring in ephemeral) == (profile == "react-vite")
+    assert ("--profile monitoring" in ephemeral) == (profile == "react-vite")
+    assert monitoring not in prod
     assert str(fixture) not in prod
     assert "docker-compose.dev-postgres.yml" not in dev
     assert "28082" not in dev + prod

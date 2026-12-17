@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 @contextmanager
 def compose_test_settings(root: Path, *arguments: str) -> Iterator[list[str]]:
     """Give Make and the resolver the same profile configuration in a test checkout."""
-    keys = {"SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE"}
+    keys = {"SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE", "HOST_INGRESS", "MONITORING"}
     overrides = dict(
         argument.split("=", 1) for argument in arguments if argument.split("=")[0] in keys
     )
