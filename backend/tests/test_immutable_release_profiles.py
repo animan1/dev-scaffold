@@ -75,11 +75,14 @@ def test_release_file_selection_reads_each_environment(
     assert "28082" not in dev + prod
 
 
-def test_react_release_path_remains_selected_by_the_react_profile() -> None:
+def test_react_release_path_remains_selected_by_the_react_profile(tmp_path: Path) -> None:
+    fixture = tmp_path / "ephemeral.env"
+    fixture.write_text("HOST_INGRESS=0\nSCAFFOLD_PROFILE=react-vite\n")
+    env_file = f"EPHEMERAL_ENV_FILE={fixture}"
     build = _make("react-vite", "--dry-run", "build")
-    verify = _make("react-vite", "--dry-run", "up-ephemeral", "verify-ephemeral", "HOST_INGRESS=0")
-    integration = _make("react-vite", "--dry-run", "integration-test-ephemeral", "HOST_INGRESS=0")
-    logs = _make("react-vite", "--dry-run", "logs-ephemeral", "HOST_INGRESS=0")
+    verify = _make("react-vite", "--dry-run", "up-ephemeral", "verify-ephemeral", env_file)
+    integration = _make("react-vite", "--dry-run", "integration-test-ephemeral", env_file)
+    logs = _make("react-vite", "--dry-run", "logs-ephemeral", env_file)
     initialize = _make("react-vite", "--dry-run", "initialize-release", "COMPOSE=$(COMPOSE_PROD)")
 
     assert 'backend/Dockerfile" --target prod' in build
@@ -569,14 +572,17 @@ def test_integration_restarts_application_after_failed_file_probe(
     assert not manifest.with_suffix(".integration-check.json").exists()
 
 
-def test_server_rendered_release_path_builds_and_tests_its_exact_images() -> None:
+def test_server_rendered_release_path_builds_and_tests_its_exact_images(tmp_path: Path) -> None:
+    fixture = tmp_path / "ephemeral.env"
+    fixture.write_text("HOST_INGRESS=0\nSCAFFOLD_PROFILE=server-rendered-django\n")
+    env_file = f"EPHEMERAL_ENV_FILE={fixture}"
     build = _make("server-rendered-django", "--dry-run", "build")
-    verify = _make("server-rendered-django", "--dry-run", "up-ephemeral", "HOST_INGRESS=0")
+    verify = _make("server-rendered-django", "--dry-run", "up-ephemeral", env_file)
     smoke = _make("server-rendered-django", "--dry-run", "verify-ephemeral", "HOST_INGRESS=0")
     integration = _make(
-        "server-rendered-django", "--dry-run", "integration-test-ephemeral", "HOST_INGRESS=0"
+        "server-rendered-django", "--dry-run", "integration-test-ephemeral", env_file
     )
-    logs = _make("server-rendered-django", "--dry-run", "logs-ephemeral")
+    logs = _make("server-rendered-django", "--dry-run", "logs-ephemeral", env_file)
 
     assert "profiles/server-rendered-django/backend.Dockerfile" in build
     assert "profiles/server-rendered-django/release-nginx.Dockerfile" in build

@@ -2,10 +2,8 @@
 
 import argparse
 from pathlib import Path
-from urllib.parse import urlsplit
 
-from lifecycle_config import load_inputs, read_inputs, require_input
-from profile_metadata import APPLICATIONS, BACKUPS
+from lifecycle_config import load_compose_settings
 
 
 def compose_files(
@@ -39,22 +37,13 @@ def compose_files(
 
 
 def configured_files(common, private, development):
-    keys = (
-        "SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE", "DATABASE_URL", "DEV_COMPOSE_PROFILES",
-        "HOST_INGRESS", "MONITORING",
-    )
-    inputs = load_inputs(common, Path(private), keys) if private else read_inputs(common, keys)
-    profile = require_input(inputs, "SCAFFOLD_PROFILE", common, private)
-    backup = require_input(inputs, "SCAFFOLD_BACKUP_PROFILE", common, private)
-    if profile not in APPLICATIONS or backup not in BACKUPS:
-        raise ValueError("Unknown scaffold application or backup profile")
-    postgres = urlsplit(inputs.get("DATABASE_URL", "")).scheme in ("postgres", "postgresql")
-    monitoring = inputs.get("MONITORING") == "1" and profile == "react-vite" and not development
+    settings = load_compose_settings(common, Path(private) if private else None)
+    monitoring = settings.monitoring and settings.profile == "react-vite" and not development
     files = compose_files(
-        profile, backup, development=development,
-        host_ingress=inputs.get("HOST_INGRESS") == "1", postgres=postgres,
+        settings.profile, settings.backup_profile, development=development,
+        host_ingress=settings.host_ingress, postgres=settings.postgres,
         monitoring="deploy/docker-compose.external-monitoring.yml" if monitoring else None,
-        development_backup="backup" in inputs.get("DEV_COMPOSE_PROFILES", "").split(),
+        development_backup=settings.development_backup,
     )
     return files, monitoring
 

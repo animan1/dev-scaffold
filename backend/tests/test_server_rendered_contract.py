@@ -110,7 +110,7 @@ def test_server_rendered_precommit_is_a_recipe() -> None:
     assert "corepack pnpm" not in output
 
 
-def test_prod_and_ephemeral_use_the_same_recorded_release_workflow() -> None:
+def test_prod_and_ephemeral_use_the_same_recorded_release_workflow(tmp_path: Path) -> None:
     project_name = _repository_root().name
     up_prod = _make("--dry-run", "up-prod").stdout
     assert "--deployment-services" in up_prod
@@ -125,7 +125,9 @@ def test_prod_and_ephemeral_use_the_same_recorded_release_workflow() -> None:
         "RELEASE_PULL=true",
         "RELEASE_START_FLAGS=--pull never",
     ).stdout
-    ephemeral = _make("--dry-run", "up-ephemeral", "HOST_INGRESS=0").stdout
+    fixture = tmp_path / "ephemeral.env"
+    fixture.write_text("HOST_INGRESS=0\nSCAFFOLD_PROFILE=server-rendered-django\n")
+    ephemeral = _make("--dry-run", "up-ephemeral", f"EPHEMERAL_ENV_FILE={fixture}").stdout
     for suffix, output in (("prod", production), ("ephemeral", ephemeral)):
         assert f"COMPOSE_PROJECT_NAME={project_name}-{suffix}" in output
         assert "profiles/server-rendered-django/backend.Dockerfile" not in output

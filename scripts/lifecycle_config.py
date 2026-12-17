@@ -7,7 +7,7 @@ import tempfile
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from profile_metadata import APPLICATIONS, BACKUPS
 from release_bundle import manifest_values
@@ -55,10 +55,38 @@ def require_input(values, key, *paths):
 def load_profile(common, *, manifest=None):
     key = "SCAFFOLD_PROFILE"
     if manifest is not None:
-        from release_bundle import manifest_values
-
         return require_input(manifest_values(manifest), key, manifest)
     return require_input(read_inputs(common, (key,)), key, common)
+
+
+@dataclass(frozen=True)
+class ComposeSettings:
+    profile: str
+    backup_profile: str
+    postgres: bool
+    development_backup: bool
+    host_ingress: bool
+    monitoring: bool
+
+
+def load_compose_settings(common, private):
+    keys = (
+        "SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE", "DATABASE_URL", "DEV_COMPOSE_PROFILES",
+        "HOST_INGRESS", "MONITORING",
+    )
+    values = load_inputs(common, private, keys) if private else read_inputs(common, keys)
+    profile = require_input(values, "SCAFFOLD_PROFILE", common, private)
+    backup = require_input(values, "SCAFFOLD_BACKUP_PROFILE", common, private)
+    if profile not in APPLICATIONS or backup not in BACKUPS:
+        raise ValueError("Unknown scaffold application or backup profile")
+    return ComposeSettings(
+        profile=profile,
+        backup_profile=backup,
+        postgres=urlsplit(values.get("DATABASE_URL", "")).scheme in ("postgres", "postgresql"),
+        development_backup="backup" in values.get("DEV_COMPOSE_PROFILES", "").split(),
+        host_ingress=values.get("HOST_INGRESS") == "1",
+        monitoring=values.get("MONITORING") == "1",
+    )
 
 
 def require_port(value, key):
