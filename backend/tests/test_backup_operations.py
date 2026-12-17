@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from compose_test_settings import compose_test_settings
 
 
 def _repository_root() -> Path:
@@ -26,13 +27,14 @@ def _operation(start: str, end: str) -> str:
 
 
 def _make(*arguments: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["make", "--no-print-directory", "--dry-run", *arguments],
-        cwd=_repository_root(),
-        check=check,
-        capture_output=True,
-        text=True,
-    )
+    with compose_test_settings(_repository_root(), *arguments) as configured:
+        return subprocess.run(
+            ["make", "--no-print-directory", "--dry-run", *configured],
+            cwd=_repository_root(),
+            check=check,
+            capture_output=True,
+            text=True,
+        )
 
 
 def _restore(*, database: str, confirmation: str) -> subprocess.CompletedProcess[str]:

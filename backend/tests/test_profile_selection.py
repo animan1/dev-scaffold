@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from compose_test_settings import compose_test_settings
 
 
 def _repository_root() -> Path:
@@ -18,13 +19,14 @@ def _repository_root() -> Path:
 
 
 def _make(*arguments: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["make", "--no-print-directory", *arguments],
-        cwd=_repository_root(),
-        check=check,
-        capture_output=True,
-        text=True,
-    )
+    with compose_test_settings(_repository_root(), *arguments) as configured:
+        return subprocess.run(
+            ["make", "--no-print-directory", *configured],
+            cwd=_repository_root(),
+            check=check,
+            capture_output=True,
+            text=True,
+        )
 
 
 def _committed_profiles() -> tuple[str, list[str]]:
@@ -188,11 +190,11 @@ def test_ci_cleans_up_release_validation_and_reports_failure(
 
     result = _make(f"MAKE={make}", "ci-ephemeral", check=False)
 
-    expected = ["setup", "check"]
+    expected = ["prepare-ephemeral", "setup", "check"]
     if failure != "check":
         expected += ["build", "image-check"]
     if failure not in ("check", "image-check"):
-        expected.extend(["prepare-ephemeral", "up-ephemeral"])
+        expected.append("up-ephemeral")
         if failure != "up-ephemeral":
             expected.append("integration-test-ephemeral")
             if failure != "integration-test-ephemeral":
@@ -201,7 +203,7 @@ def test_ci_cleans_up_release_validation_and_reports_failure(
                     expected.extend(
                         ["down-ephemeral", "prepare-ephemeral", "up-ephemeral", "verify-ephemeral"]
                     )
-        expected.append("rm-ephemeral")
+    expected.append("rm-ephemeral")
     assert log.read_text().splitlines() == expected
     assert (result.returncode != 0) == bool(failure)
 
@@ -325,10 +327,10 @@ def test_ci_routes_profiles_without_duplicate_pr_push_runs() -> None:
         in workflow
     )
     server_job = workflow.split("  server-rendered-profile:", 1)[1].split("\n  backend:", 1)[0]
-    assert "run: make ci-ephemeral SCAFFOLD_PROFILE=server-rendered-django" in server_job
+    assert "run: make ci-ephemeral EXTRA_ARGS='--profile server-rendered-django'" in server_job
     assert "EXTRA_ARGS='--profile server-rendered-django'" in server_job
     assert "> deploy/.env.common" not in server_job
-    assert "run: make ci-ephemeral SCAFFOLD_PROFILE=react-vite" in workflow
+    assert "run: make ci-ephemeral EXTRA_ARGS='--profile react-vite'" in workflow
     assert "EXTRA_ARGS='--profile react-vite'" in workflow
     assert "run: make up-dev" not in workflow
     assert "SCAFFOLD_PROFILE:" not in server_job

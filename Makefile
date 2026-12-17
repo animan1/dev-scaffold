@@ -6,6 +6,8 @@ PROD_ENV_FILE ?= deploy/.env.prod
 SAVED_PROD_ENV_FILE := $(PROD_ENV_FILE)
 -include $(EPHEMERAL_ENV_FILE)
 EPHEMERAL_HOST_INGRESS := $(HOST_INGRESS)
+EPHEMERAL_APPLICATION := $(SCAFFOLD_PROFILE)
+EPHEMERAL_BACKUP := $(SCAFFOLD_BACKUP_PROFILE)
 PROD_ENV_FILE := $(SAVED_PROD_ENV_FILE)
 DATABASE_URL :=
 HTTP_PORT :=
@@ -34,10 +36,14 @@ DEV_ENV_FILE ?= deploy/.env.dev
 APP_HOST_DEV := $(APP_HOST)
 HTTP_PORT_DEV := $(or $(DEV_HTTP_PORT),$(HTTP_PORT))
 -include $(PROD_ENV_FILE)
+ifneq ($(filter up-ephemeral down-ephemeral rm-ephemeral ps-ephemeral logs-ephemeral initialize-ephemeral integration-test-ephemeral verify-ephemeral,$(MAKECMDGOALS)),)
+SCAFFOLD_PROFILE := $(or $(EPHEMERAL_APPLICATION),$(SCAFFOLD_PROFILE))
+SCAFFOLD_BACKUP_PROFILE := $(or $(EPHEMERAL_BACKUP),$(SCAFFOLD_BACKUP_PROFILE))
+endif
 EPHEMERAL_HOST_INGRESS := $(or $(EPHEMERAL_HOST_INGRESS),$(HOST_INGRESS))
 COMPOSE_FILE_RESOLVER = python3 "$(SCAFFOLD_ROOT)scripts/compose_files.py" \
-	--profile "$(SCAFFOLD_PROFILE)" --backup-profile "$(SCAFFOLD_BACKUP_PROFILE)"
-RELEASE_COMPOSE_RESOLVER = $(COMPOSE_FILE_RESOLVER) $(if $(filter 1,$(HOST_INGRESS)),--host-ingress)
+	--common-env-file "$(COMMON_ENV_FILE)"
+RELEASE_COMPOSE_RESOLVER = $(COMPOSE_FILE_RESOLVER) --env-file "$(PROD_ENV_FILE)" $(if $(filter 1,$(HOST_INGRESS)),--host-ingress)
 PROD_MONITORING_OPTION = $(if $(PROD_COMPOSE_PROFILES),--monitoring "$(MONITORING_COMPOSE_FILE)")
 DEPLOYMENT_STATE_DIR ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/dev-scaffold
 COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) \
@@ -50,7 +56,7 @@ COMPOSE_MONITOR = MONITOR_SECRETS_DIR="$(abspath deploy/secrets)" $(COMPOSE_PROD
 	-f $(if $(MONITORING_COMPOSE_FILE),$(MONITORING_COMPOSE_FILE),deploy/docker-compose.external-monitoring.yml) --profile monitoring
 COMPOSE_EPHEMERAL_BASE = COMPOSE_PROJECT_NAME=$(EPHEMERAL_COMPOSE_PROJECT) \
 	docker compose --project-directory $(COMPOSE_PROJECT_DIR) \
-	$(addprefix -f ,$(or $(shell $(COMPOSE_FILE_RESOLVER) --loopback $(if $(filter 1,$(EPHEMERAL_HOST_INGRESS)),--host-ingress)),$(error Unable to resolve ephemeral Compose files))) \
+	$(addprefix -f ,$(or $(shell $(COMPOSE_FILE_RESOLVER) --env-file "$(EPHEMERAL_ENV_FILE)" --loopback $(if $(filter 1,$(EPHEMERAL_HOST_INGRESS)),--host-ingress)),$(error Unable to resolve ephemeral Compose files))) \
 	--env-file "$(EPHEMERAL_ENV_FILE)"
 COMPOSE_EPHEMERAL = $(COMPOSE_EPHEMERAL_BASE) --env-file $(RELEASE_FILE)
 RELEASE_PULL ?= compose pull $(APPLICATION_SERVICE) $(PROD_WEB_SERVICE)$(if $(BACKUP_BUILD_COMMAND), backup)
@@ -97,7 +103,7 @@ setup-backend:
 	$(COMPOSE_DEV) build $(APPLICATION_SERVICE)
 
 .PHONY: build
-RELEASE_RUNTIME_FILES = $$($(RELEASE_COMPOSE_RESOLVER) --ephemeral-ingress "$(EPHEMERAL_HOST_INGRESS)" $(PROD_MONITORING_OPTION))
+RELEASE_RUNTIME_FILES = $$($(RELEASE_COMPOSE_RESOLVER) --ephemeral-env-file "$(EPHEMERAL_ENV_FILE)" --ephemeral-ingress "$(EPHEMERAL_HOST_INGRESS)" $(PROD_MONITORING_OPTION))
 build: ## Build and record production images and prepare pinned runtime dependencies
 	@set -e -o pipefail; \
 		head="$$(git rev-parse --verify HEAD)"; \
@@ -144,12 +150,12 @@ image-check: ## Validate recorded application images and report installed versio
 
 .PHONY: ci-ephemeral
 ci-ephemeral: ## Check source and exercise the recorded release in disposable Compose
-	$(MAKE) setup
-	$(MAKE) check
-	$(MAKE) build
-	$(MAKE) image-check
 	@trap 'status=$$?; $(MAKE) rm-ephemeral || { if [ "$$status" -eq 0 ]; then exit 1; fi; }; exit "$$status"' EXIT; \
 		$(MAKE) prepare-ephemeral EXTRA_ARGS="$(EXTRA_ARGS) --host-ingress 0" && \
+		$(MAKE) setup DEV_ENV_FILE="$(EPHEMERAL_ENV_FILE)" && \
+		$(MAKE) check DEV_ENV_FILE="$(EPHEMERAL_ENV_FILE)" && \
+		$(MAKE) build PROD_ENV_FILE="$(EPHEMERAL_ENV_FILE)" && \
+		$(MAKE) image-check PROD_ENV_FILE="$(EPHEMERAL_ENV_FILE)" && \
 		$(MAKE) up-ephemeral && \
 		$(MAKE) integration-test-ephemeral && \
 		$(MAKE) verify-ephemeral && \

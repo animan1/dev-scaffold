@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from compose_test_settings import compose_test_settings
 
 
 def _repository_root() -> Path:
@@ -15,13 +16,16 @@ def _repository_root() -> Path:
 
 
 def _make(*arguments: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["make", "SCAFFOLD_PROFILE=react-vite", "PY_DIR=backend", *arguments],
-        cwd=_repository_root(),
-        check=check,
-        capture_output=True,
-        text=True,
-    )
+    with compose_test_settings(
+        _repository_root(), "SCAFFOLD_PROFILE=react-vite", *arguments
+    ) as configured:
+        return subprocess.run(
+            ["make", "SCAFFOLD_PROFILE=react-vite", "PY_DIR=backend", *configured],
+            cwd=_repository_root(),
+            check=check,
+            capture_output=True,
+            text=True,
+        )
 
 
 @pytest.mark.parametrize("target", ["up-ephemeral", "down-ephemeral", "rm-ephemeral"])

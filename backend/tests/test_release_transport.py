@@ -13,6 +13,7 @@ import tarfile
 from pathlib import Path
 
 import pytest
+from compose_test_settings import compose_test_settings
 
 ROOT = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
 
@@ -695,24 +696,20 @@ def test_image_check_uses_only_recorded_local_images(
 
 
 def dry_run(profile: str, target: str, *options: str) -> str:
-    return subprocess.run(
-        [
-            "make",
-            "--no-print-directory",
-            "--dry-run",
-            f"SCAFFOLD_PROFILE={profile}",
-            target,
-            *options,
-        ],
-        cwd=ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
+    with compose_test_settings(ROOT, f"SCAFFOLD_PROFILE={profile}", *options) as configured:
+        return subprocess.run(
+            ["make", "--no-print-directory", "--dry-run", target, *configured],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-def test_release_build_targets_platform_and_labels_exact_revision(profile: str) -> None:
+def test_release_build_targets_platform_and_labels_exact_revision(
+    profile: str, tmp_path: Path
+) -> None:
     revision = "a" * 40
     output = dry_run(
         profile,
@@ -726,14 +723,18 @@ def test_release_build_targets_platform_and_labels_exact_revision(profile: str) 
     runtime_preparation = build_commands.split("python3 scripts/pull_runtime_images.py", 1)[1]
     assert '--platform "linux/arm64"' in runtime_preparation
     assert "$runtime_files" in runtime_preparation
+    config = tmp_path / "release.env"
+    config.write_text(f"SCAFFOLD_PROFILE={profile}\nSCAFFOLD_BACKUP_PROFILE=none\n")
     runtime_files = subprocess.check_output(
         [
             sys.executable,
             str(ROOT / "scripts/compose_files.py"),
-            "--profile",
-            profile,
-            "--backup-profile",
-            "none",
+            "--common-env-file",
+            str(ROOT / "deploy/.env.common"),
+            "--env-file",
+            str(config),
+            "--ephemeral-env-file",
+            str(config),
             "--host-ingress",
             "--ephemeral-ingress",
             "0",

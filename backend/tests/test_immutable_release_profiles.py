@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from compose_test_settings import compose_test_settings
 
 
 def _repository_root() -> Path:
@@ -19,13 +20,16 @@ def _repository_root() -> Path:
 
 
 def _make(profile: str, *arguments: str) -> str:
-    result = subprocess.run(
-        ["make", "--no-print-directory", f"SCAFFOLD_PROFILE={profile}", *arguments],
-        cwd=_repository_root(),
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    with compose_test_settings(
+        _repository_root(), f"SCAFFOLD_PROFILE={profile}", *arguments
+    ) as configured:
+        result = subprocess.run(
+            ["make", "--no-print-directory", f"SCAFFOLD_PROFILE={profile}", *configured],
+            cwd=_repository_root(),
+            check=True,
+            capture_output=True,
+            text=True,
+        )
     return result.stdout
 
 
