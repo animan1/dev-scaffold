@@ -40,6 +40,7 @@ def _committed_profiles() -> tuple[str, list[str]]:
 
 def test_committed_profile_selects_its_make_and_ci_contracts(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     monkeypatch.delenv("SCAFFOLD_PROFILE", raising=False)
     monkeypatch.delenv("MAKEFLAGS", raising=False)
@@ -50,11 +51,15 @@ def test_committed_profile_selects_its_make_and_ci_contracts(
     }
 
     assert selected_profile in ci_profiles
-    metadata = json.loads(_make("profiles").stdout)
+    inputs = (
+        f"DEV_ENV_FILE={tmp_path / 'dev.env'}",
+        f"PROD_ENV_FILE={tmp_path / 'prod.env'}",
+    )
+    metadata = json.loads(_make(*inputs, "profiles").stdout)
     assert metadata["selected"]["application"] == selected_profile
     assert metadata["selected"]["backup"] == "immutable-backup"
     assert metadata["validation"]["application"] == ci_profiles
-    assert expected_compose[selected_profile] in _make("--dry-run", "up-dev").stdout
+    assert expected_compose[selected_profile] in _make(*inputs, "--dry-run", "up-dev").stdout
 
 
 def test_unknown_profile_requires_its_own_implementation() -> None:

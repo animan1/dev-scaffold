@@ -928,6 +928,8 @@ def test_standalone_migration_requires_a_backup(
 def test_prod_lifecycle_validates_before_changing_services(
     target: str, stale: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    dev = tmp_path / "dev.env"
+    dev.write_text("HOST_INGRESS=0\n")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     image = "sha256:" + "a" * 64
     manifest = tmp_path / "release.env"
@@ -968,6 +970,8 @@ def test_prod_lifecycle_validates_before_changing_services(
             "SCAFFOLD_PROFILE=react-vite",
             "SCAFFOLD_BACKUP_PROFILE=none",
             "COMPOSE_PROD=docker",
+            f"DEV_ENV_FILE={dev}",
+            f"PROD_ENV_FILE={tmp_path / 'prod.env'}",
             f"RELEASE_FILE={manifest}",
         ],
         cwd=ROOT,
