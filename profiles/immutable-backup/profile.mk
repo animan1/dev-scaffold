@@ -1,4 +1,3 @@
-PROJECT_NAME ?= $(notdir $(CURDIR))
 BACKUP_POSTGRES_SOURCE ?= postgres:16.10-bookworm
 BACKUP_RESTIC_SOURCE ?= restic/restic:0.19.1
 BACKUP_RCLONE_SOURCE ?= rclone/rclone:1.74.4
