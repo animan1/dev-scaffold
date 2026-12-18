@@ -5,7 +5,7 @@ import { loadConfigFromFile } from "vite";
 afterEach(() => vi.unstubAllEnvs());
 
 it("uses the app-facing development port and configured hostname", async () => {
-  vi.stubEnv("DEV_HTTP_PORT", "18123");
+  vi.stubEnv("HTTP_PORT", "18123");
   vi.stubEnv("APP_HOST", "dev.example");
   const loaded = await loadConfigFromFile(
     { command: "serve", mode: "development" },

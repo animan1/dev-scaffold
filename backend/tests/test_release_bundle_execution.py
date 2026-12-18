@@ -44,12 +44,12 @@ def test_environment_preserves_docker_and_tenant_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("DOCKER_HOST", "unix:///tmp/docker.sock")
-    monkeypatch.setenv("PRODUCTION_HTTP_PORT", "18080")
+    monkeypatch.setenv("HTTP_PORT", "18080")
 
     env = bundle.environment()
 
     assert env["DOCKER_HOST"] == "unix:///tmp/docker.sock"
-    assert env["PRODUCTION_HTTP_PORT"] == "18080"
+    assert env["HTTP_PORT"] == "18080"
 
 
 def test_make_passes_values_as_arguments_and_captures_only_when_requested(
@@ -92,13 +92,13 @@ def test_options_bind_existing_project_and_release_metadata(tmp_path: Path) -> N
         {
             "project": "tenant-prod",
             "env_file": "/private/tenant.env",
-            "variables": {"PRODUCTION_HTTP_PORT": "18080"},
+            "variables": {"HTTP_PORT": "18080"},
         },
         tmp_path / "release.env",
     )
 
     assert values == {
-        "PRODUCTION_HTTP_PORT": "18080",
+        "HTTP_PORT": "18080",
         "SCAFFOLD_PROFILE": "server",
         "RELEASE_REVISION": "a" * 40,
         "RELEASE_PLATFORM": "linux/arm64",

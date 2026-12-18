@@ -159,7 +159,7 @@ def test_server_rendered_ephemeral_uses_local_tls_ingress() -> None:
     web = (root / "profiles/server-rendered-django/release-nginx.conf").read_text()
     smoke = _make("--dry-run", "verify-ephemeral", "HOST_INGRESS=0").stdout
 
-    assert "return 308 https://$host:${INGRESS_HTTPS_PORT}$request_uri" in ingress
+    assert "return 308 https://$host:${HTTPS_PORT}$request_uri" in ingress
     assert "proxy_pass http://web:8080" in ingress
     assert "proxy_set_header Host $http_host" in ingress
     assert "proxy_set_header Host $http_host" in web
@@ -255,21 +255,25 @@ def test_server_rendered_django_migration_commands_use_docker() -> None:
     ],
 )
 def test_development_startup_uses_selected_port_without_migrations(
-    profile: str, service: str
+    profile: str, service: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     if not shutil.which("docker"):
         pytest.skip("Needs the Docker Compose client")
     root = _repository_root()
+    private = tmp_path / "dev.env"
+    private.write_text(f"SCAFFOLD_PROFILE={profile}\nHTTP_PORT=18123\nAPP_HOST=dev.example\n")
+    production = tmp_path / "prod.env"
+    production.write_text("HTTP_PORT=19080\n")
+    monkeypatch.delenv("HTTP_PORT", raising=False)
     wrapper = subprocess.check_output(
         [
             "make",
             "--no-print-directory",
             "--dry-run",
             "ps-dev",
-            f"SCAFFOLD_PROFILE={profile}",
             "PROJECT_NAME=tenant",
-            "DEV_HTTP_PORT=18123",
-            "APP_HOST=dev.example",
+            f"DEV_ENV_FILE={private}",
+            f"PROD_ENV_FILE={production}",
         ],
         cwd=root,
         text=True,
@@ -305,7 +309,7 @@ def test_development_startup_uses_selected_port_without_migrations(
         assert "dev.example" in services[service]["environment"]["DJANGO_ALLOWED_HOSTS"]
         assert "dev.example" in " ".join(services[service]["healthcheck"]["test"])
     else:
-        assert services["frontend"]["environment"]["DEV_HTTP_PORT"] == "18123"
+        assert services["frontend"]["environment"]["HTTP_PORT"] == "18123"
         assert services["frontend"]["environment"]["APP_HOST"] == "dev.example"
     assert "runserver" in " ".join(command)
     assert "migrate" not in " ".join(command)

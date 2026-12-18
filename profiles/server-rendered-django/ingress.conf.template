@@ -2,7 +2,7 @@ server {
   listen 80;
 
   location / {
-    return 308 https://$host:${INGRESS_HTTPS_PORT}$request_uri;
+    return 308 https://$host:${HTTPS_PORT}$request_uri;
   }
 }
 

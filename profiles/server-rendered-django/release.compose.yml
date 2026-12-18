@@ -48,7 +48,7 @@ services:
         condition: service_healthy
         restart: true
     ports:
-      - "127.0.0.1:${HOST_INGRESS_PORT:-18080}:8080"
+      - "127.0.0.1:${HTTP_PORT:-18080}:8080"
     restart: unless-stopped
     volumes:
       - type: volume

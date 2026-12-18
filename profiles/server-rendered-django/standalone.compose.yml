@@ -9,10 +9,10 @@ services:
         condition: service_started
         restart: true
     environment:
-      INGRESS_HTTPS_PORT: "${HTTPS_PORT:-18443}"
-      NGINX_ENVSUBST_FILTER: "^INGRESS_HTTPS_PORT$"
+      HTTPS_PORT: "${HTTPS_PORT:-18443}"
+      NGINX_ENVSUBST_FILTER: "^HTTPS_PORT$"
     ports:
-      - "127.0.0.1:${HOST_INGRESS_PORT:-18080}:80"
+      - "127.0.0.1:${HTTP_PORT:-18080}:80"
       - "127.0.0.1:${HTTPS_PORT:-18443}:443"
     volumes:
       - ./profiles/server-rendered-django/ingress.conf.template:/etc/nginx/templates/default.conf.template:ro

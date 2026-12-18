@@ -36,7 +36,7 @@ The production Compose definition contains a two-image application set:
 - `-web` is a non-root, application-owned Nginx image. It proxies all dynamic
   routes to Gunicorn and mounts `staticfiles` and `media` read-only.
 
-The web origin binds only to loopback. Set its port with `HOST_INGRESS_PORT`
+The web origin binds only to loopback. Set its port with `HTTP_PORT`
 in `deploy/.env.prod` (default `18080`). A separately
 owned host reverse proxy routes the public hostname to that origin and owns
 TLS. It does not join the application network, receive application credentials,
@@ -139,10 +139,10 @@ Set a unique project name and unused port when the directory defaults are not
 suitable:
 
 ```bash
-make up-dev PROJECT_NAME=example-site DEV_HTTP_PORT=18123
-make migrate PROJECT_NAME=example-site DEV_HTTP_PORT=18123
-make verify-dev PROJECT_NAME=example-site DEV_HTTP_PORT=18123
-make down-dev PROJECT_NAME=example-site DEV_HTTP_PORT=18123
+make up-dev PROJECT_NAME=example-site HTTP_PORT=18123
+make migrate PROJECT_NAME=example-site HTTP_PORT=18123
+make verify-dev PROJECT_NAME=example-site HTTP_PORT=18123
+make down-dev PROJECT_NAME=example-site HTTP_PORT=18123
 ```
 
 ## Downstream boundary

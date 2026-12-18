@@ -79,7 +79,7 @@ def _prompted_prepare(
     output = b""
     responses = {b"BACKUP_PASSWORD: ": value}
     responses[b"HOST_INGRESS (0 or 1) [1]: "] = "1"
-    responses[b"Host ingress origin port (HOST_INGRESS_PORT) [18080]: "] = "19080"
+    responses[b"HTTP port (HTTP_PORT) [18080]: "] = "19080"
     responses[b"BACKUP_PUBLICATION_PATH"] = (
         publication_path if publication_path is not None else str(directory / "publication")
     )
@@ -136,7 +136,7 @@ def test_host_ingress_origin_is_loopback_http_only() -> None:
     compose = (_repo_root() / "deploy/docker-compose.host-ingress.yml").read_text()
     nginx = (_repo_root() / "deploy/nginx/default.host-ingress.conf").read_text()
 
-    assert '"127.0.0.1:${HOST_INGRESS_PORT:-18080}:80"' in compose
+    assert '"127.0.0.1:${HTTP_PORT:-18080}:80"' in compose
     assert "/etc/nginx/certs" not in compose
     assert "listen 80;" in nginx
     assert "listen 443" not in nginx
@@ -223,7 +223,7 @@ def test_local_tls_preparation_requires_opt_in_and_covers_browser_hosts(
     rejected = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
     assert rejected.returncode != 0
     assert not (tmp_path / "deploy/nginx/certs/server.key").exists()
-    saved = existing + "\nHOST_INGRESS=0\n\nLOCAL_TLS=0\n"
+    saved = existing + "\nHOST_INGRESS=0\n\nLOCAL_TLS=0\n\nHTTP_PORT=18080\n"
     assert private_env.read_text() == saved
     saved = saved.replace("LOCAL_TLS=0", "LOCAL_TLS=1")
     private_env.write_text(saved)
@@ -379,7 +379,7 @@ def test_preparation_prompts_for_missing_backup_key_and_preserves_it_on_repeat(
     assert "environment-supplied-key" not in supplied.stdout + supplied.stderr
     empty_status, empty_output = _prompted_prepare(command, tmp_path, "")
     assert empty_status == 0, empty_output
-    assert "HOST_INGRESS_PORT=19080" in private_env.read_text()
+    assert "HTTP_PORT=19080" in private_env.read_text()
     generated = private_env.read_text().split("BACKUP_PASSWORD=", 1)[1].strip().strip('"')
     assert len(generated) >= 64
     assert generated not in empty_output
