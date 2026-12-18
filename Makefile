@@ -347,14 +347,14 @@ down-prod: COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
 down-ephemeral: COMPOSE = $(RELEASE_CONFIG_IMAGES) $(COMPOSE_EPHEMERAL_BASE)
 logs-ephemeral ps-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
 
-.PHONY: down logs ps restart restart-dev restart-prod ps-prod ps-ephemeral wait-dev wait-prod
-down down-dev down-prod down-ephemeral:
+.PHONY: down-dev down-prod down-ephemeral logs-dev logs-prod logs-ephemeral ps-dev ps-prod ps-ephemeral restart-dev restart-prod wait-dev wait-prod
+down-dev down-prod down-ephemeral: down-%:
 	$(COMPOSE) down --remove-orphans
 
-logs logs-dev logs-prod logs-ephemeral:
+logs-dev logs-prod logs-ephemeral: logs-%:
 	$(COMPOSE) logs -f --tail=200
 
-ps ps-dev ps-prod ps-ephemeral:
+ps-dev ps-prod ps-ephemeral: ps-%:
 	$(COMPOSE) ps
 
 wait-dev: ## Wait for development health
@@ -379,13 +379,11 @@ verify-ephemeral: ## Verify the running ephemeral release in its selected ingres
 %-prod: ENV = PROD
 %-ephemeral: ENV = EPHEMERAL
 
-restart-dev: ENV := dev
-restart-prod: ENV := prod
 restart-dev: ## Restart development services
 restart-prod: .check-prod-restart ## Restart production services
-restart restart-dev restart-prod:
-	$(MAKE) down-$(ENV)
-	$(MAKE) up-$(ENV)
+restart-dev restart-prod: restart-%:
+	$(MAKE) down-$*
+	$(MAKE) up-$*
 
 .PHONY: .check-prod-restart
 .check-prod-restart:
