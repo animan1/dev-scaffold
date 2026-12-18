@@ -106,6 +106,13 @@ def test_react_profile_exposes_django_development_helpers() -> None:
     assert "exec backend python -m app.manage shell" in console
 
 
+@pytest.mark.parametrize("command", ["down", "logs", "ps", "restart"])
+def test_runtime_commands_require_an_environment(command: str) -> None:
+    result = _make("--dry-run", command, check=False)
+    assert result.returncode != 0
+    assert "No rule to make target" in result.stderr
+
+
 def test_down_preserves_development_volumes() -> None:
     output = _make("--dry-run", "down-dev", "DEV_ENV_FILE=", "DATABASE_URL=").stdout
     assert (
