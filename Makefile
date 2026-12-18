@@ -35,7 +35,7 @@ DEV_ENV_FILE ?= deploy/.env.dev
 APP_HOST_DEV := $(APP_HOST)
 HTTP_PORT_DEV := $(or $(DEV_HTTP_PORT),$(HTTP_PORT))
 -include $(PROD_ENV_FILE)
-ifneq ($(filter up-ephemeral down-ephemeral rm-ephemeral ps-ephemeral logs-ephemeral shell-ephemeral initialize-ephemeral integration-test-ephemeral verify-ephemeral,$(MAKECMDGOALS)),)
+ifneq ($(filter up-ephemeral down-ephemeral rm-ephemeral ps-ephemeral logs-ephemeral shell-ephemeral console-ephemeral initialize-ephemeral integration-test-ephemeral verify-ephemeral,$(MAKECMDGOALS)),)
 SCAFFOLD_PROFILE := $(or $(EPHEMERAL_APPLICATION),$(SCAFFOLD_PROFILE))
 SCAFFOLD_BACKUP_PROFILE := $(or $(EPHEMERAL_BACKUP),$(SCAFFOLD_BACKUP_PROFILE))
 endif
@@ -237,6 +237,13 @@ shell-prod: ## Shell into the production application container
 shell-ephemeral: ## Shell into the ephemeral application container
 shell-dev shell-prod shell-ephemeral: shell-%:
 	$(COMPOSE) exec $(APPLICATION_SERVICE) bash
+
+.PHONY: console-dev console-prod console-ephemeral
+console-dev: ## Open the development Django console
+console-prod: ## Open the production Django console
+console-ephemeral: ## Open the ephemeral Django console
+console-dev console-prod console-ephemeral: console-%:
+	$(COMPOSE) exec $(APPLICATION_SERVICE) python -m app.manage shell
 
 migrate-prod: prepare-prod ## Back up production and apply migrations without starting the application
 	$(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),,@echo 'migrate-prod requires the production backup profile.' >&2; exit 1)
@@ -520,7 +527,7 @@ prepare-dev prepare-prod prepare-ephemeral: prepare-%:
 .dev-compose-config .prod-compose-config:
 	@$(COMPOSE) config --format json
 
-.PHONY: migrations migrations-check migrate superuser shell
+.PHONY: migrations migrations-check migrate superuser
 migrations: ## Create migrations for intentional model changes
 	$(DJANGO_DEV_MANAGE) makemigrations
 
@@ -532,9 +539,6 @@ migrate: ## Apply development database migrations
 
 superuser: migrate ## Migrate, then create an interactive Django superuser (development only)
 	$(DJANGO_DEV_MANAGE) createsuperuser
-
-shell: ## Open the Django shell (development only)
-	$(DJANGO_DEV_MANAGE) shell
 
 ifneq ($(SCAFFOLD_BACKUP_PROFILE),none)
 include $(SCAFFOLD_ROOT)profiles/$(SCAFFOLD_BACKUP_PROFILE)/profile.mk
