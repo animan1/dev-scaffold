@@ -19,7 +19,7 @@ from ipaddress import IPv6Address, ip_address
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
-from lifecycle_config import fixture_configuration, read_inputs
+from lifecycle_config import fixture_configuration, load_inputs, read_inputs
 from profile_metadata import APPLICATIONS, BACKUPS
 
 
@@ -589,6 +589,13 @@ def validate_backup_inputs(config, *, interactive=True, path):
     return changed
 
 
+def validate_runtime(config, settings, application):
+    return validate(
+        config, application, interactive=False, dev=settings.application_source == "checkout",
+        host_ingress=settings.host_ingress, public_host=settings.public_host,
+    )
+
+
 def prepare_backup_paths(config, *, fix=True, interactive=False):
     services = config["services"]
     if "backup" not in services:
@@ -668,31 +675,39 @@ def prepare_backup_paths(config, *, fix=True, interactive=False):
 
 
 def deployment_state_path(directory, project, environment="prod"):
-    base = Path(directory)
-    if not base.is_absolute() or base.resolve().is_relative_to(Path.cwd().resolve()):
-        raise ConfigurationError(
-            "DEPLOYMENT_STATE_DIR must be absolute and outside the checkout"
-        )
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project):
         raise ConfigurationError("Deployment state needs a valid Compose project name")
-    project_dir = base.resolve() / project
-    if environment not in ("prod", "ephemeral"):
+    if environment not in ("dev", "prod", "ephemeral"):
         raise ConfigurationError("Invalid deployment state environment")
-    state = project_dir / environment
-    if project_dir.is_symlink() or state.is_symlink():
+    return validate_state_path(Path(directory) / project / environment)
+
+
+def validate_state_path(state):
+    if state is None:
+        raise ConfigurationError("Missing DEPLOYMENT_STATE_PATH. Run make prepare-<env> first.")
+    state = Path(state)
+    base = state.parent.parent
+    if not state.is_absolute() or base.resolve().is_relative_to(Path.cwd().resolve()):
+        raise ConfigurationError("DEPLOYMENT_STATE_DIR must be absolute and outside the checkout")
+    if not all(re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name) for name in (state.parent.name, state.name)):
+        raise ConfigurationError("Invalid deployment state path")
+    if state.parent.is_symlink() or state.is_symlink():
         raise ConfigurationError("Deployment state project and environment must be directories")
-    return state
+    return base.resolve() / state.parent.name / state.name
 
 
 def prepare_deployment_state(directory, project, environment="prod"):
     state = deployment_state_path(directory, project, environment)
+    ensure_deployment_state(state)
+
+
+def ensure_deployment_state(state):
     try:
         state.mkdir(mode=0o700, parents=True, exist_ok=True)
     except OSError:
         raise ConfigurationError("Unable to prepare the deployment state directory") from None
     verify_deployment_state(state)
-    label = "Production" if environment == "prod" else "Ephemeral"
-    print(f"{label} deployment state directory ready: {state}")
+    print(f"Deployment state directory ready: {state}")
 
 
 def verify_deployment_state(state):
@@ -700,7 +715,7 @@ def verify_deployment_state(state):
         info = state.stat()
     except FileNotFoundError:
         raise ConfigurationError(
-            "Deployment state is missing. Run make prepare-prod first."
+            "Deployment state is missing. Run make prepare-<env> first."
         ) from None
     if (
         not stat.S_ISDIR(info.st_mode)
@@ -820,19 +835,6 @@ class ConfigurationPreparation:
         if self.fix:
             prepare_backup_paths(config, fix=False)
 
-    def prepare_state(self, config, values):
-        if self.dev:
-            return
-        directory = values.get("DEPLOYMENT_STATE_DIR") or str(
-            Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state")
-            / "dev-scaffold"
-        )
-        project = config["name"].removesuffix("-prod")
-        if self.fix:
-            prepare_deployment_state(directory, project)
-        else:
-            verify_deployment_state(deployment_state_path(directory, project))
-
     def run(self):
         values = read_prod_inputs(self.path)
         backup = self.backup_enabled(values)
@@ -847,6 +849,22 @@ class ConfigurationPreparation:
 def prepare_fixture(settings):
     settings.publication.mkdir(parents=True, exist_ok=True)
     settings.publication.chmod(0o2770)
+
+
+def prepare_state(common, private, environment, *, fix):
+    keys = ("PROJECT_NAME", "DEPLOYMENT_STATE_DIR")
+    inputs = load_inputs(common, Path(private), keys) if common else read_inputs(Path(private), keys)
+    directory = inputs.get("DEPLOYMENT_STATE_DIR") or Path(
+        os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state"
+    ) / "dev-scaffold"
+    project = inputs.get("PROJECT_NAME") or Path.cwd().name
+    state = deployment_state_path(directory, project, environment)
+    if fix:
+        ensure_deployment_state(state)
+        if read_inputs(Path(private), ("DEPLOYMENT_STATE_PATH",)).get("DEPLOYMENT_STATE_PATH") != str(state):
+            save_prod_input("DEPLOYMENT_STATE_PATH", str(state), path=private, replace=True)
+    else:
+        verify_deployment_state(state)
 
 
 def run_configuration(options):
@@ -888,7 +906,7 @@ def run_configuration(options):
     if local_tls:
         prepare_local_tls(**tls)
     if preparation is not None:
-        preparation.prepare_state(config, values)
+        prepare_state(options.common_env_file, options.env_file, preparation.target, fix=preparation.fix)
         if preparation.fix:
             identity = {
                 "COMPOSE_PROJECT_NAME": config["name"],
@@ -898,6 +916,8 @@ def run_configuration(options):
             for key, value in identity.items():
                 if saved.get(key) != value:
                     save_prod_input(key, value, path=options.env_file, replace=True)
+    else:
+        prepare_state(options.common_env_file, options.env_file, "ephemeral", fix=True)
 
 
 def main():

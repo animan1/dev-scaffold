@@ -25,8 +25,8 @@ make prepare-<env>
 
 Preparation creates `deploy/.env.<env>` from its template when missing and
 preserves existing values. Development backups stay off unless enabled in
-the dev env file. Preparation records `COMPOSE_PROJECT_NAME` and
-`APPLICATION_SOURCE` in the environment file.
+the dev env file. Preparation records `COMPOSE_PROJECT_NAME`,
+`APPLICATION_SOURCE`, and `DEPLOYMENT_STATE_PATH` in the environment file.
 
 After upgrading an existing production checkout, run `make prepare-prod` before
 other release commands to update the private env file for the shared Make and
@@ -36,8 +36,8 @@ This command uses scaffold templates and tenant extensions for private inputs:
 project identity, ports/ingress, application/database secrets, and backup
 storage/keys when enabled. Supply required external credentials and ingress
 inputs, then rerun preparation to validate them. Production also needs durable
-`DEPLOYMENT_STATE_DIR` storage. Set this host path in the environment or on the
-Make command line to override the default (`$XDG_STATE_HOME/dev-scaffold` or
+`DEPLOYMENT_STATE_DIR` storage. Set this host path in the private env file to
+override the default (`$XDG_STATE_HOME/dev-scaffold` or
 `~/.local/state/dev-scaffold`). Recovery uses the original identity and secrets.
 
 Continue with workflow 1 for development, workflow 2 for a local production
@@ -199,7 +199,8 @@ Use `deploy/.env.dev.example` as the starting template, then run `make prepare-d
 and `make setup` before `make up-dev`. React/Vite can use the Compose PostgreSQL
 service independently by setting `DATABASE_URL` to its PostgreSQL URL.
 Backup preparation sets `DATABASE_URL` only when missing. Django reads the
-same setting. Run `make migrate` before backing up a fresh database. Any
+same setting. Run `make migrate-dev` to apply migrations. When backups are
+enabled, migration takes a snapshot first. Any
 existing SQLite file is preserved. Set `BACKUP_PUBLICATION_PATH` in
 `deploy/.env.dev` to a directory separate from production. Both environments
 copy snapshots from their working repositories to their configured host paths.

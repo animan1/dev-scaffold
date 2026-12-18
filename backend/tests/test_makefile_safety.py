@@ -87,11 +87,10 @@ def test_react_profile_dependency_lock_selects_both_package_managers() -> None:
 
 def test_react_profile_exposes_django_migration_commands() -> None:
     migrations = _make("--dry-run", "migrations").stdout
-    migrate = _make("--dry-run", "migrate").stdout
+    migrate = _make("--dry-run", "migrate-dev").stdout
 
     assert "python -m app.manage makemigrations" in migrations
-    assert "python -m app.manage migrate" in migrate
-    assert "run --rm --workdir /app backend uv run --project /app" in migrate
+    assert "scripts/migrate.py" in migrate
     assert "cd backend/src" not in migrate
 
 
@@ -99,7 +98,7 @@ def test_react_profile_exposes_django_development_helpers() -> None:
     superuser = _make("--dry-run", "superuser").stdout
     console = _make("--dry-run", "console-dev").stdout
 
-    assert superuser.index("python -m app.manage migrate") < superuser.index(
+    assert superuser.index("scripts/migrate.py") < superuser.index(
         "python -m app.manage createsuperuser"
     )
     assert "python -m app.manage createsuperuser" in superuser

@@ -228,7 +228,7 @@ rollback-prod: ## Restore the previous production release and snapshot; requires
 		$(if $(filter command environment,$(origin RELEASE_REVISION)),--revision "$(RELEASE_REVISION)") \
 		$(if $(filter command environment,$(origin BACKUP_SNAPSHOT)),--snapshot "$(BACKUP_SNAPSHOT)")
 
-.PHONY: shell-dev shell-prod shell-ephemeral migrate-prod monitor-check-prod monitor-check-external-prod logs-prod-monitor
+.PHONY: shell-dev shell-prod shell-ephemeral monitor-check-prod monitor-check-external-prod logs-prod-monitor
 shell-dev: ## Shell into the development application container
 shell-prod: ## Shell into the production application container
 shell-ephemeral: ## Shell into the ephemeral application container
@@ -242,9 +242,16 @@ console-ephemeral: ## Open the ephemeral Django console
 console-dev console-prod console-ephemeral: console-%:
 	$(COMPOSE) exec $(APPLICATION_SERVICE) python -m app.manage shell
 
-migrate-prod: prepare-prod ## Back up production and apply migrations without starting the application
-	$(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),,@echo 'migrate-prod requires the production backup profile.' >&2; exit 1)
-	@$(call RUN_PROD_RELEASE,.migrate-release,--migration-only --backup)
+.PHONY: migrate-dev migrate-prod migrate-ephemeral
+migrate-dev: ## Apply development database migrations
+migrate-prod: ## Apply production database migrations
+migrate-ephemeral: ## Apply ephemeral database migrations
+migrate-dev: MIGRATION_MANIFEST =
+migrate-prod migrate-ephemeral: MIGRATION_MANIFEST = $(RELEASE_FILE)
+migrate-dev migrate-prod migrate-ephemeral: migrate-%:
+	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
+	@python3 "$(SCAFFOLD_ROOT)scripts/migrate.py" --common-env-file "$(COMMON_ENV_FILE)" \
+		--env-file "$(ENV_FILE)" $(if $(MIGRATION_MANIFEST),--manifest "$(MIGRATION_MANIFEST)")
 
 .PHONY: backup-dev backup-prod backup-ephemeral
 backup-dev: ## Back up the development database
@@ -256,12 +263,6 @@ backup-dev backup-prod backup-ephemeral: backup-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/backup.py" --common-env-file "$(COMMON_ENV_FILE)" \
 		--env-file "$(ENV_FILE)" $(if $(BACKUP_MANIFEST),--manifest "$(BACKUP_MANIFEST)")
-
-.PHONY: .migrate-release
-.migrate-release: COMPOSE =
-.migrate-release:
-	$(if $(value COMPOSE),,@echo 'Set COMPOSE to the intended release Compose command' >&2; exit 1)
-	compose() { $(COMPOSE) "$$@"; }; $(MIGRATE_RELEASE)
 
 monitor-check-prod: ## Run operational checks once and report their state
 	$(COMPOSE_PROD) run --rm $(APPLICATION_SERVICE) python -m app.manage monitor_operational_integrity
@@ -418,13 +419,15 @@ rm-dev: ## Remove selected development resources listed in CONFIRM
 	@$(if $(and $(strip $(CONFIRM)),$(if $(filter-out $(RM_DEV_ITEMS),$(CONFIRM)),,yes)),true,echo 'Run make rm-dev CONFIRM="$(RM_DEV_ITEMS)" or list only the items to remove.' >&2; exit 1)
 	@$(if $(and $(filter volumes,$(CONFIRM)),$(if $(filter containers,$(CONFIRM)),,yes)),echo 'Include containers in CONFIRM when removing volumes.' >&2; exit 1,true)
 	@$(MAKE) check-project ENV="$(ENV)"
-	@$(if $(filter containers,$(CONFIRM)),$(COMPOSE_DEV) --profile '*' down $(if $(filter volumes,$(CONFIRM)),-v )--remove-orphans)
+	@$(if $(filter containers,$(CONFIRM)),$(if $(filter volumes,$(CONFIRM)),$(RM_STATE_WRAPPER) )$(COMPOSE_DEV) --profile '*' down $(if $(filter volumes,$(CONFIRM)),-v )--remove-orphans)
 	@$(if $(filter caches,$(CONFIRM)),$(RM_DEPENDENCY_CACHE))
 	@$(if $(filter sqlite,$(CONFIRM)),rm -f -- backend/src/app/db.sqlite3 backend/src/app/db.sqlite3-journal backend/src/app/db.sqlite3-wal backend/src/app/db.sqlite3-shm)
 	@$(if $(filter legacy-backups,$(CONFIRM)),if [ ! -L .local ]; then rm -rf -- .local/backups-dev .local/backups-dev.password .local/recovery-dev.env; fi)
 	@$(if $(and $(filter env,$(CONFIRM)),$(filter $(abspath deploy/.env.dev),$(abspath $(DEV_ENV_FILE)))),rm -f -- deploy/.env.dev)
 
-rm-prod rm-ephemeral: RM_STATE_WRAPPER = python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --environment "$(@:rm-%=%)" --remove env
+rm-dev rm-ephemeral: RM_RELEASE_RECORDS = 0
+rm-prod: RM_RELEASE_RECORDS = 1
+rm-dev rm-prod rm-ephemeral: RM_STATE_WRAPPER = python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)/$(PROJECT_NAME)/$(@:rm-%=%)" --common-env-file "$(COMMON_ENV_FILE)" --env-file "$(ENV_FILE)" $(if $(filter 1,$(RM_RELEASE_RECORDS)),--remove-release-records) --remove env
 rm-prod: COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
 rm-prod: RM_PRECHECK = test "$(CONFIRM)" = rm-prod || { echo 'Run make rm-prod CONFIRM=rm-prod to remove production containers, volumes, and local release records.' >&2; exit 1; };
 rm-prod: ## Remove production volumes and local release records; requires CONFIRM=rm-prod
@@ -489,7 +492,7 @@ RELEASE_RUNTIME_IMAGES = test -f "$(RELEASE_FILE)" || { \
 PROD_INPUT_CHECK = --validate-config "$(COMMON_ENV_FILE)" "$(PROD_ENV_FILE)"
 PROD_RELEASE_HISTORY = set -e -o pipefail; runtime_images="$$( $(call RELEASE_RUNTIME_IMAGES,$(1)) $(PROD_INPUT_CHECK) )"; \
 	python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" \
-		"$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --manifest "$(RELEASE_FILE)" \
+		--manifest "$(RELEASE_FILE)" \
 		--common-env-file "$(COMMON_ENV_FILE)" --env-file "$(PROD_ENV_FILE)" \
 		--compose-project "$(PROD_COMPOSE_PROJECT)" --runtime-images "$$runtime_images"
 PROD_PROMOTION_FLAGS = --promotion-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)" $(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),--backup)
@@ -509,9 +512,12 @@ up-prod-db: ## Start only the prepared production database and wait for readines
 		$(call RELEASE_RUNTIME_IMAGES,compose) $(PROD_INPUT_CHECK) --only-service db >/dev/null; \
 		compose up -d --wait --no-deps --no-build --pull never db
 
-.PHONY: history-prod
+.PHONY: history-dev history-prod history-ephemeral
+history-dev: ## List recorded development deployment and migration attempts
 history-prod: ## List recorded production deployments
-	@python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)"
+history-ephemeral: ## List recorded ephemeral deployment and migration attempts
+history-dev history-prod history-ephemeral: history-%:
+	@python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" --common-env-file "$(COMMON_ENV_FILE)" --env-file "$(ENV_FILE)"
 
 .PHONY: prepare-dev prepare-prod prepare-ephemeral
 prepare-dev: ## Prepare and validate private development inputs without starting services
@@ -534,17 +540,14 @@ prepare-dev prepare-prod prepare-ephemeral: prepare-%:
 .dev-compose-config .prod-compose-config:
 	@$(COMPOSE) config --format json
 
-.PHONY: migrations migrations-check migrate superuser
+.PHONY: migrations migrations-check superuser
 migrations: ## Create migrations for intentional model changes
 	$(DJANGO_DEV_MANAGE) makemigrations
 
 migrations-check: ## Reject model changes without migrations
 	$(call DJANGO_DEV_MANAGE,$(SOURCE_CHECK_ARGS)) makemigrations --check --dry-run
 
-migrate: ## Apply development database migrations
-	$(DJANGO_DEV_MANAGE) migrate
-
-superuser: migrate ## Migrate, then create an interactive Django superuser (development only)
+superuser: migrate-dev ## Migrate, then create an interactive Django superuser (development only)
 	$(DJANGO_DEV_MANAGE) createsuperuser
 
 ifneq ($(SCAFFOLD_BACKUP_PROFILE),none)
