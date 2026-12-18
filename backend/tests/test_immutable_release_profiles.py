@@ -634,12 +634,12 @@ def test_server_rendered_release_preserves_manifest_deploy_and_rollback_contract
     (
         (
             "up-ephemeral",
-            ("EPHEMERAL_ENV_FILE={ci_env_file}", "RELEASE_FILE={release_file}", "HOST_INGRESS=0"),
+            ("EPHEMERAL_ENV_FILE={ci_env_file}", "RELEASE_FILE={release_file}"),
             False,
         ),
         (
             "up-ephemeral",
-            ("EPHEMERAL_ENV_FILE={ci_env_file}", "RELEASE_FILE={release_file}", "HOST_INGRESS=0"),
+            ("EPHEMERAL_ENV_FILE={ci_env_file}", "RELEASE_FILE={release_file}"),
             True,
         ),
         ("deploy-release", ("RELEASE_FILE={release_file}", "COMPOSE=$(COMPOSE_PROD)"), False),
@@ -679,9 +679,14 @@ def test_failed_migration_never_starts_a_persistent_application(
         "RELEASE_IMAGE_PREFIX=local/app\n"
     )
     prod_file = tmp_path / "production.env"
-    prod_file.write_text("POSTGRES_USER=app\nPOSTGRES_PASSWORD=test-only\nPOSTGRES_DB=app\n")
+    prod_file.write_text(
+        "POSTGRES_USER=app\nPOSTGRES_PASSWORD=test-only\nPOSTGRES_DB=app\n"
+        "HOST_INGRESS=1\nSCAFFOLD_PROFILE=server-rendered-django\nSCAFFOLD_BACKUP_PROFILE=none\n"
+    )
     ci_env_file = tmp_path / "release-ci.env"
-    ci_env_file.write_text("HOST_INGRESS=0\n")
+    ci_env_file.write_text(
+        "HOST_INGRESS=1\nSCAFFOLD_PROFILE=server-rendered-django\nSCAFFOLD_BACKUP_PROFILE=none\n"
+    )
     arguments = tuple(
         argument.format(release_file=release_file, ci_env_file=ci_env_file)
         for argument in extra_arguments
@@ -694,9 +699,24 @@ def test_failed_migration_never_starts_a_persistent_application(
     environment["COMPOSE_JSON"] = json.dumps(
         {
             "services": {
-                "app": {"image": image, "environment": {"RELEASE_REVISION": revision}},
-                "web": {"image": image},
-                "db": {"image": "postgres@" + image},
+                "app": {
+                    "image": image,
+                    "environment": {
+                        "RELEASE_REVISION": revision,
+                        "DJANGO_SECRET_KEY": "test",
+                        "DJANGO_ALLOWED_HOSTS": "127.0.0.1",
+                        "DATABASE_URL": "postgresql://app:app@db/app",
+                    },
+                },
+                "web": {"image": image, "ports": [{"host_ip": "127.0.0.1", "published": "18080"}]},
+                "db": {
+                    "image": "postgres@" + image,
+                    "environment": {
+                        "POSTGRES_USER": "app",
+                        "POSTGRES_PASSWORD": "app",
+                        "POSTGRES_DB": "app",
+                    },
+                },
             }
         }
     )

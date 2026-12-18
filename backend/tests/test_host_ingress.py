@@ -665,16 +665,12 @@ def test_production_input_validation_checks_resolved_credentials_without_leaking
 
 @pytest.mark.parametrize(("address", "valid"), [("127.0.0.1", True), ("0.0.0.0", False)])
 @pytest.mark.parametrize(
-    ("profile", "application", "origin"),
-    [("react-vite", "backend", "nginx"), ("server-rendered-django", "app", "web")],
+    ("application", "origin"),
+    [("backend", "nginx"), ("app", "web")],
 )
 def test_host_ingress_only_validation_checks_all_origin_bindings(
-    tmp_path: Path, address: str, valid: bool, profile: str, application: str, origin: str
+    address: str, valid: bool, application: str, origin: str
 ) -> None:
-    env_file = tmp_path / "ephemeral.env"
-    env_file.write_text(
-        f"HOST_INGRESS=1\nHOST_INGRESS_HOST=127.0.0.1\nSCAFFOLD_PROFILE={profile}\n"
-    )
     config = {
         "services": {
             application: {"environment": {"DJANGO_ALLOWED_HOSTS": "127.0.0.1"}},
@@ -689,9 +685,12 @@ def test_host_ingress_only_validation_checks_all_origin_bindings(
     result = subprocess.run(
         [
             sys.executable,
-            str(_repo_root() / "scripts/validate_ingress.py"),
-            str(env_file),
+            "-c",
+            "import json,runpy,sys; config=json.load(sys.stdin); runpy.run_path(sys.argv[1])['validate_ingress'](config,config['services'][sys.argv[2]]['environment'],public_host='127.0.0.1')",
+            str(_repo_root() / "scripts/validate_prod_config.py"),
+            application,
         ],
+        cwd=_repo_root() / "scripts",
         input=json.dumps(config),
         capture_output=True,
         text=True,
@@ -701,25 +700,92 @@ def test_host_ingress_only_validation_checks_all_origin_bindings(
         assert "Host-ingress origin requires loopback TCP port bindings" in result.stderr
 
 
-def test_standalone_ingress_consumes_the_compose_model(tmp_path: Path) -> None:
-    env_file = tmp_path / "ephemeral.env"
-    env_file.write_text("HOST_INGRESS=0\n")
-    model = tmp_path / "compose.json"
-    model.write_text(json.dumps({"services": {}, "x-padding": " " * (1024 * 1024)}))
+@pytest.mark.parametrize(("host_ingress", "valid_tls"), [("0", False), ("0", True), ("1", False)])
+def test_tls_preflight_reads_release_ingress_setting(
+    tmp_path: Path, host_ingress: str, valid_tls: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repo_root()
+    private = tmp_path / "prod.env"
+    private.write_text(f"HOST_INGRESS={host_ingress}\n")
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    image = "sha256:" + "a" * 64
+    manifest = tmp_path / "release.env"
+    manifest.write_text(
+        f"SCAFFOLD_PROFILE=react-vite\nRELEASE_REVISION={revision}\n"
+        f"RELEASE_BACKEND_IMAGE={image}\nRELEASE_WEB_IMAGE={image}\n"
+    )
+    docker = tmp_path / "docker"
+    docker.write_text(f"#!/bin/sh\necho linux/arm64 {image}\n")
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("DOCKER_DEFAULT_PLATFORM", "linux/arm64")
+    certificates = tmp_path / "certs"
+    if valid_tls:
+        certificates.mkdir()
+        subprocess.run(
+            [
+                "openssl",
+                "req",
+                "-x509",
+                "-nodes",
+                "-newkey",
+                "rsa:2048",
+                "-keyout",
+                str(certificates / "server.key"),
+                "-out",
+                str(certificates / "server.crt"),
+                "-days",
+                "1",
+                "-subj",
+                "/CN=localhost",
+            ],
+            check=True,
+            capture_output=True,
+        )
+    services: dict[str, dict[str, object]] = {
+        "backend": {
+            "image": image,
+            "environment": {
+                "RELEASE_REVISION": revision,
+                "DJANGO_SECRET_KEY": "test",
+                "DJANGO_ALLOWED_HOSTS": "127.0.0.1",
+                "DATABASE_URL": "postgresql://app:app@db/app",
+            },
+        },
+        "db": {
+            "image": image,
+            "environment": {
+                "POSTGRES_USER": "app",
+                "POSTGRES_PASSWORD": "app",
+                "POSTGRES_DB": "app",
+            },
+        },
+        "nginx": {"image": image, "ports": [{"host_ip": "127.0.0.1", "published": "18080"}]},
+    }
+    if host_ingress == "0":
+        services["nginx"]["volumes"] = [
+            {"type": "bind", "source": str(certificates), "target": "/etc/nginx/certs"}
+        ]
     result = subprocess.run(
         [
-            "bash",
-            "-o",
-            "pipefail",
-            "-c",
-            'cat "$1" | "$2" "$3" "$4"',
-            "validate-ingress",
-            str(model),
             sys.executable,
-            str(_repo_root() / "scripts/validate_ingress.py"),
-            str(env_file),
+            str(root / "scripts/check_release_images.py"),
+            "--manifest",
+            str(manifest),
+            "--profile",
+            "react-vite",
+            "--deployment-services",
+            "backend",
+            "nginx",
+            "--validate-config",
+            str(root / "deploy/.env.common"),
+            str(private),
         ],
+        cwd=root,
+        input=json.dumps({"services": services, "x-padding": " " * (1024 * 1024)}),
         capture_output=True,
         text=True,
     )
-    assert result.returncode == 0, result.stderr
+    assert (result.returncode == 0) == (host_ingress == "1" or valid_tls)
+    if host_ingress == "0" and not valid_tls:
+        assert f"Invalid TLS inputs in {certificates}" in result.stderr
