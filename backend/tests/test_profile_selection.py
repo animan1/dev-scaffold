@@ -310,12 +310,18 @@ def test_application_shells_and_production_migrations_are_shared(
         shell = _make(f"SCAFFOLD_PROFILE={profile}", "--dry-run", f"shell-{environment}").stdout
         assert f"-{environment} " in shell
         assert f"exec {application} bash" in shell
+        console = _make(f"SCAFFOLD_PROFILE={profile}", "--dry-run", f"console-{environment}").stdout
+        assert f"-{environment} " in console
+        assert f"exec {application} python -m app.manage shell" in console
     fixture = tmp_path / "ephemeral.env"
     fixture.write_text(f"SCAFFOLD_PROFILE={profile}\nHOST_INGRESS=0\n")
     monkeypatch.delenv("MAKEFLAGS", raising=False)
     shell = _make("--dry-run", "shell-ephemeral", f"EPHEMERAL_ENV_FILE={fixture}").stdout
     assert "-ephemeral " in shell
     assert f"exec {application} bash" in shell
+    console = _make("--dry-run", "console-ephemeral", f"EPHEMERAL_ENV_FILE={fixture}").stdout
+    assert "-ephemeral " in console
+    assert f"exec {application} python -m app.manage shell" in console
     migration = _make(f"SCAFFOLD_PROFILE={profile}", "--dry-run", "migrate-prod").stdout
     assert "--migration-only --backup" in migration
     command = _make(

@@ -97,13 +97,13 @@ def test_react_profile_exposes_django_migration_commands() -> None:
 
 def test_react_profile_exposes_django_development_helpers() -> None:
     superuser = _make("--dry-run", "superuser").stdout
-    shell = _make("--dry-run", "shell").stdout
+    console = _make("--dry-run", "console-dev").stdout
 
     assert superuser.index("python -m app.manage migrate") < superuser.index(
         "python -m app.manage createsuperuser"
     )
     assert "python -m app.manage createsuperuser" in superuser
-    assert "python -m app.manage shell" in shell
+    assert "exec backend python -m app.manage shell" in console
 
 
 def test_down_preserves_development_volumes() -> None:
