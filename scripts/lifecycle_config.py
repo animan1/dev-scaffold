@@ -141,7 +141,7 @@ def fixture_configuration(path, common, example, *, project, host_ingress, profi
         "SCAFFOLD_PROFILE": profile,
         "SCAFFOLD_BACKUP_PROFILE": backup,
         "COMPOSE_PROJECT_NAME": project,
-        "HOST_INGRESS_PORT": require_port(inputs["HTTP_PORT"], "HTTP_PORT"),
+        "HTTP_PORT": require_port(inputs["HTTP_PORT"], "HTTP_PORT"),
         "HTTPS_PORT": require_port(inputs["HTTPS_PORT"], "HTTPS_PORT"),
         "RELEASE_BIND_ADDRESS": "127.0.0.1",
         "INGRESS_CERTS_PATH": certificates,

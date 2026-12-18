@@ -38,7 +38,7 @@ def test_saved_tls_mode_selects_the_production_verification_url(
     root = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
     private = tmp_path / "prod.env"
     private.write_text(
-        'VERIFY_ROUTE=https\nHTTPS_PORT=18443\nHTTPS_CA=deploy/nginx/certs/server.crt\nHOST_INGRESS="0"\nLOCAL_TLS="1"\nHOST_INGRESS_PORT="18080"\n'
+        'VERIFY_ROUTE=https\nHTTPS_PORT=18443\nHTTPS_CA=deploy/nginx/certs/server.crt\nHOST_INGRESS="0"\nLOCAL_TLS="1"\nHTTP_PORT="18080"\n'
         'RELEASE_REVISION=local\nRELEASE_IMAGE_PREFIX=local/app\nOTHER_SETTING="keep this"\n'
     )
     subprocess.run(
@@ -53,7 +53,7 @@ def test_saved_tls_mode_selects_the_production_verification_url(
         check=True,
     )
     assert private.read_text() == (
-        'VERIFY_ROUTE=https\nHTTPS_PORT=18443\nHTTPS_CA=deploy/nginx/certs/server.crt\nHOST_INGRESS=0\nLOCAL_TLS=1\nHOST_INGRESS_PORT=18080\nOTHER_SETTING="keep this"\n'
+        'VERIFY_ROUTE=https\nHTTPS_PORT=18443\nHTTPS_CA=deploy/nginx/certs/server.crt\nHOST_INGRESS=0\nLOCAL_TLS=1\nHTTP_PORT=18080\nOTHER_SETTING="keep this"\n'
     )
     curl = tmp_path / "curl"
     curl.write_text("#!/bin/sh\nprintf '<main id=\"root\">dev-scaffold</main>\\n'\n")
@@ -77,16 +77,16 @@ def test_saved_tls_mode_selects_the_production_verification_url(
         ("", "19080", "19080"),
         ("", "", "18080"),
         ("19082", None, "19082"),
-        ("", None, ""),
+        ("", None, "18080"),
         ("", "65536", ""),
     ],
 )
-def test_prepare_ingress_port_saves_only_missing_configuration(
+def test_prepare_http_port_saves_only_missing_configuration(
     tmp_path: Path, existing: str, answer: str | None, port: str
 ) -> None:
     root = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
     private = tmp_path / "prod.env"
-    initial = f"HOST_INGRESS_PORT={existing}\n" if existing else "OTHER_SETTING=keep\n"
+    initial = f"HTTP_PORT={existing}\n" if existing else "OTHER_SETTING=keep\n"
     private.write_text(initial)
     result = subprocess.run(
         [
@@ -94,7 +94,7 @@ def test_prepare_ingress_port_saves_only_missing_configuration(
             "-c",
             "import runpy,sys; tools=runpy.run_path(sys.argv[1]); "
             "saved=tools['normalize_prod_make_inputs'](sys.argv[2]); "
-            "tools['prepare_ingress_port'](path=sys.argv[2],port=saved.get('HOST_INGRESS_PORT',''),"
+            "tools['prepare_http_port'](path=sys.argv[2],port=saved.get('HTTP_PORT',''),"
             "interactive=sys.argv[3]=='1')",
             str(root / "scripts/validate_prod_config.py"),
             str(private),
@@ -107,7 +107,7 @@ def test_prepare_ingress_port_saves_only_missing_configuration(
     )
     assert (result.returncode == 0) == (answer != "65536"), result.stderr
     assert ("[18080]" in result.stdout) == (answer is not None)
-    addition = f"\nHOST_INGRESS_PORT={port}\n" if port and not existing else ""
+    addition = f"\nHTTP_PORT={port}\n" if port and not existing else ""
     assert private.read_text() == initial + addition
 
 
@@ -212,7 +212,6 @@ def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(
     assert inputs["HTTP_PORT"] == "28082"
     assert inputs["HTTPS_PORT"] == "28445"
     assert inputs["COMPOSE_PROJECT_NAME"] == "tenant-ephemeral"
-    assert inputs["HOST_INGRESS_PORT"] == "28082"
     assert inputs["DJANGO_CSRF_TRUSTED_ORIGINS"] == "https://tenant.example"
     assert Path(inputs["BACKUP_PUBLICATION_PATH"]).stat().st_mode & 0o7777 == 0o2770
 

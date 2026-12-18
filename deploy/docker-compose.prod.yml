@@ -67,7 +67,7 @@ services:
       HTTPS_PORT: "${HTTPS_PORT:-443}"
       NGINX_ENVSUBST_FILTER: "^HTTPS_PORT$"
     ports:
-      - "${RELEASE_BIND_ADDRESS:-0.0.0.0}:${HOST_INGRESS_PORT:-18080}:80"
+      - "${RELEASE_BIND_ADDRESS:-0.0.0.0}:${HTTP_PORT:-18080}:80"
       - "${RELEASE_BIND_ADDRESS:-0.0.0.0}:${HTTPS_PORT:-443}:443"
     volumes:
       - "${INGRESS_CERTS_PATH:-./nginx/certs}:/etc/nginx/certs:ro"

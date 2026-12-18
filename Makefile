@@ -9,9 +9,6 @@ EPHEMERAL_APPLICATION := $(SCAFFOLD_PROFILE)
 EPHEMERAL_BACKUP := $(SCAFFOLD_BACKUP_PROFILE)
 PROD_ENV_FILE := $(SAVED_PROD_ENV_FILE)
 DATABASE_URL :=
-HTTP_PORT :=
-HTTPS_PORT :=
-HOST_INGRESS_PORT :=
 include $(COMMON_ENV_FILE)
 SHELL := /bin/bash
 PROJECT_NAME ?= $(notdir $(CURDIR))
@@ -31,9 +28,8 @@ SCAFFOLD_BACKUP_PROFILE ?= immutable-backup
 CI_BACKUP_PROFILES ?= immutable-backup
 DEV_ENV_FILE ?= deploy/.env.dev
 -include $(DEV_ENV_FILE)
-# Save the dev settings used for port interpolation before loading production settings.
+# Save the dev host before loading production settings.
 APP_HOST_DEV := $(APP_HOST)
-HTTP_PORT_DEV := $(or $(DEV_HTTP_PORT),$(HTTP_PORT))
 -include $(PROD_ENV_FILE)
 ifneq ($(filter up-ephemeral down-ephemeral rm-ephemeral ps-ephemeral logs-ephemeral shell-ephemeral console-ephemeral initialize-ephemeral integration-test-ephemeral verify-ephemeral,$(MAKECMDGOALS)),)
 SCAFFOLD_PROFILE := $(or $(EPHEMERAL_APPLICATION),$(SCAFFOLD_PROFILE))
@@ -43,7 +39,6 @@ COMPOSE_FILE_RESOLVER = python3 "$(SCAFFOLD_ROOT)scripts/compose_files.py" \
 	--common-env-file "$(COMMON_ENV_FILE)"
 DEPLOYMENT_STATE_DIR ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/dev-scaffold
 COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) \
-	$(if $(HOST_INGRESS_PORT),HOST_INGRESS_PORT="$(HOST_INGRESS_PORT)") \
 	PROD_ENV_FILE=$(abspath $(PROD_ENV_FILE)) docker compose --project-directory $(COMPOSE_PROJECT_DIR) \
 	$(or $(shell $(COMPOSE_FILE_RESOLVER) --env-file "$(PROD_ENV_FILE)" --compose-arguments),$(error Unable to resolve production Compose files)) \
 	--env-file $(PROD_ENV_FILE)
@@ -64,9 +59,6 @@ RELEASE_CONFIG_IMAGES = RELEASE_BACKEND_IMAGE=$(RELEASE_BACKEND_TAG) RELEASE_WEB
 	$(if $(RELEASE_BACKUP_IMAGE),RELEASE_BACKUP_IMAGE="$(RELEASE_BACKUP_IMAGE)")
 COMPOSE_PROD_WITHOUT_MANIFEST = $(RELEASE_CONFIG_IMAGES) $(COMPOSE_PROD_BASE)
 LOCAL_TLS ?= 0
-ifdef RELEASE_HTTP_PORT
-HOST_INGRESS_PORT := $(or $(HOST_INGRESS_PORT),$(RELEASE_HTTP_PORT))
-endif
 
 .PHONY: profiles
 profiles:
@@ -79,7 +71,7 @@ PRECOMMIT_CONFIG := .pre-commit-config.yaml
 GIT_COMMON_DIR ?= $(shell git rev-parse --path-format=absolute --git-common-dir)
 HOST_UID ?= $(shell id -u)
 HOST_GID ?= $(shell id -g)
-COMPOSE_DEV = COMPOSE_PROJECT_NAME=$(DEV_COMPOSE_PROJECT) APP_HOST=$(APP_HOST_DEV) DEV_HTTP_PORT=$(HTTP_PORT_DEV) \
+COMPOSE_DEV = COMPOSE_PROJECT_NAME=$(DEV_COMPOSE_PROJECT) APP_HOST=$(APP_HOST_DEV) \
 	GIT_COMMON_DIR="$(GIT_COMMON_DIR)" HOST_UID=$(HOST_UID) HOST_GID=$(HOST_GID) \
 	docker compose --project-directory $(COMPOSE_PROJECT_DIR) \
 	$(or $(shell $(COMPOSE_FILE_RESOLVER) --dev --env-file "$(DEV_ENV_FILE)" --compose-arguments),$(error Unable to resolve development Compose files))$(if $(DEV_COMPOSE_PROFILES), $(DEV_COMPOSE_PROFILES))$(if $(wildcard $(DEV_ENV_FILE)), --env-file "$(DEV_ENV_FILE)")

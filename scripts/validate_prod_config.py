@@ -285,7 +285,7 @@ def prompt_backup_input(name, secret=True, default=None, config=None, *, path):
 def save_prod_input(name, value, *, path, replace=False):
     # Compose double-quoted dotenv values support JSON escapes and $$ for a
     # literal dollar. Keep existing configuration bytes and credentials intact.
-    if name in ("HOST_INGRESS", "LOCAL_TLS", "HOST_INGRESS_PORT", "SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE"):
+    if name in ("HOST_INGRESS", "LOCAL_TLS", "HTTP_PORT", "SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE"):
         encoded = value
     else:
         encoded = json.dumps(value.replace("$", "$$"), ensure_ascii=False)
@@ -367,7 +367,7 @@ def normalize_prod_make_inputs(path):
         key = key.strip()
         if separator and key in ("RELEASE_REVISION", "RELEASE_IMAGE_PREFIX"):
             continue
-        if separator and key in ("HOST_INGRESS", "LOCAL_TLS", "HOST_INGRESS_PORT"):
+        if separator and key in ("HOST_INGRESS", "LOCAL_TLS", "HTTP_PORT"):
             match = re.fullmatch(r"""\s*(['"]?)([0-9]+)\1(\s*(?:\#[^\r\n]*)?\s*)""", value)
             if match:
                 saved[key] = match[2]
@@ -375,7 +375,7 @@ def normalize_prod_make_inputs(path):
                 if comment:
                     normalized.append(f"{comment}\n")
                 line = f"{key}={match[2]}\n"
-            elif key != "HOST_INGRESS_PORT":
+            elif key != "HTTP_PORT":
                 raise ConfigurationError(f"{key} must be 0 or 1")
             else:
                 saved[key] = value.strip()
@@ -426,16 +426,18 @@ def prepare_tls_mode(default_ingress, default_local, *, path, interactive=False)
     return saved | dict(missing)
 
 
-def prepare_ingress_port(*, path, port="", fix=True, interactive=False):
-    name = "HOST_INGRESS_PORT"
+def prepare_http_port(*, path, port="", fix=True, interactive=False):
+    name = "HTTP_PORT"
     configured = port
     if fix and not port and interactive:
         try:
-            port = input("Host ingress origin port (HOST_INGRESS_PORT) [18080]: ").strip() or "18080"
+            port = input("HTTP port (HTTP_PORT) [18080]: ").strip() or "18080"
         except (EOFError, OSError, KeyboardInterrupt):
-            raise ConfigurationError("Unable to read HOST_INGRESS_PORT from the terminal") from None
+            raise ConfigurationError("Unable to read HTTP_PORT from the terminal") from None
+    if fix and not port:
+        port = "18080"
     if port and (not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535):
-        raise ConfigurationError("HOST_INGRESS_PORT must be a TCP port from 1 to 65535")
+        raise ConfigurationError("HTTP_PORT must be a TCP port from 1 to 65535")
     if fix and port and not configured:
         save_prod_input(name, port, path=path)
 
@@ -747,7 +749,7 @@ class ConfigurationPreparation:
     def validate_ingress_inputs(self, values):
         ingress = values.get("HOST_INGRESS", "0" if self.dev else "1")
         local_tls = values.get("LOCAL_TLS", "0")
-        port = values.get("HOST_INGRESS_PORT", "")
+        port = values.get("HTTP_PORT", "")
         if ingress not in ("0", "1") or local_tls not in ("0", "1"):
             raise ConfigurationError("HOST_INGRESS and LOCAL_TLS must be 0 or 1")
         if self.fix:
@@ -755,9 +757,9 @@ class ConfigurationPreparation:
                 ingress, local_tls, path=self.path, interactive=self.interactive
             )
             values.update(saved)
-            port = saved.get("HOST_INGRESS_PORT", "")
-        if values.get("HOST_INGRESS", ingress) == "1":
-            prepare_ingress_port(
+            port = saved.get("HTTP_PORT", "")
+        if not self.dev or port:
+            prepare_http_port(
                 path=self.path,
                 port=port,
                 fix=self.fix,

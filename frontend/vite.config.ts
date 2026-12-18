@@ -20,7 +20,7 @@ export default defineConfig(({ mode }) => {
       allowedHosts: [process.env.APP_HOST || env.APP_HOST || "127.0.0.1"],
       hmr: {
         protocol: "ws",
-        clientPort: Number(process.env.DEV_HTTP_PORT || env.DEV_HTTP_PORT || 8080),
+        clientPort: Number(process.env.HTTP_PORT || env.HTTP_PORT || 8080),
       },
       ...(proxyTarget
         ? {

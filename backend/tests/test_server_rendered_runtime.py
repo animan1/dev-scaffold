@@ -17,7 +17,7 @@ def test_server_rendered_compose_is_isolated_and_postgres_only() -> None:
 
     assert "postgres:16.10-bookworm" in compose
     assert 'name: "${COMPOSE_PROJECT_NAME:?' in compose
-    assert '"127.0.0.1:${DEV_HTTP_PORT:-8080}:8000"' in compose
+    assert '"127.0.0.1:${HTTP_PORT:-8080}:8000"' in compose
     assert "postgres_data:" in compose
     assert "frontend:" not in compose
     assert "node:" not in compose
@@ -52,7 +52,7 @@ def test_server_rendered_web_owns_static_and_media_delivery_only() -> None:
     nginx = (profile / "release-nginx.conf").read_text()
     dockerfile = (profile / "release-nginx.Dockerfile").read_text()
 
-    assert '"127.0.0.1:${HOST_INGRESS_PORT:-18080}:8080"' in compose
+    assert '"127.0.0.1:${HTTP_PORT:-18080}:8080"' in compose
     assert "- media:/media" in compose
     assert "/var/run/docker.sock" not in compose
     web = compose.split("  web:", 1)[1].split("\n  monitor:", 1)[0]

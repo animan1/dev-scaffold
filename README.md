@@ -168,8 +168,8 @@ dummy, use the actual production workflow without a second Compose project:
 ```bash
 make prepare-prod HOST_INGRESS=0 LOCAL_TLS=1 PROD_COMPOSE_PROJECT=dev-scaffold
 make build RELEASE_PLATFORM=linux/arm64
-make release-bundle-config HOST_INGRESS=0 PROD_COMPOSE_PROJECT=dev-scaffold RELEASE_BIND_ADDRESS=127.0.0.1 RELEASE_HTTP_PORT=18080 HTTPS_PORT=18443 RELEASE_CONFIG_FILE=.tmp/private-release-compose.json
-make deploy-release COMPOSE='$(COMPOSE_PROD)' HOST_INGRESS=0 PROD_COMPOSE_PROJECT=dev-scaffold RELEASE_BIND_ADDRESS=127.0.0.1 RELEASE_HTTP_PORT=18080 HTTPS_PORT=18443 RELEASE_PULL=true
+make release-bundle-config HOST_INGRESS=0 PROD_COMPOSE_PROJECT=dev-scaffold RELEASE_BIND_ADDRESS=127.0.0.1 HTTP_PORT=18080 HTTPS_PORT=18443 RELEASE_CONFIG_FILE=.tmp/private-release-compose.json
+make deploy-release COMPOSE='$(COMPOSE_PROD)' HOST_INGRESS=0 PROD_COMPOSE_PROJECT=dev-scaffold RELEASE_BIND_ADDRESS=127.0.0.1 HTTP_PORT=18080 HTTPS_PORT=18443 RELEASE_PULL=true
 make verify-prod HOST_INGRESS=0 PROD_COMPOSE_PROJECT=dev-scaffold
 ```
 
@@ -251,8 +251,11 @@ application secrets, volume access, or Docker-socket access; static and media
 delivery remain inside the application's Compose boundary.
 
 `make prepare-prod` prompts for the loopback origin port assigned by infra
-when `HOST_INGRESS_PORT` is unset and saves it in `deploy/.env.prod`. For
-unattended setup, supply `HOST_INGRESS_PORT` or use the default of `18080`.
+when `HTTP_PORT` is unset and saves it in `deploy/.env.prod`. For
+unattended setup, supply `HTTP_PORT` or use the default of `18080`.
+In existing production env files, rename `HOST_INGRESS_PORT` to `HTTP_PORT`
+and keep the existing port number.
+Use `HTTP_PORT` for the former `DEV_HTTP_PORT` and `RELEASE_HTTP_PORT` inputs as well.
 
 ```bash
 make up-prod
@@ -267,7 +270,7 @@ endpoint or port.
 Digest-pinned deployments use the same opt-in flag:
 
 ```bash
-make deploy-release COMPOSE='$(COMPOSE_PROD)' HOST_INGRESS=1 HOST_INGRESS_PORT=18080 \
+make deploy-release COMPOSE='$(COMPOSE_PROD)' HOST_INGRESS=1 HTTP_PORT=18080 \
   RELEASE_FILE=/path/to/release-<sha>.env
 ```
 

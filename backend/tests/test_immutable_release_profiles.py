@@ -46,7 +46,7 @@ def test_release_file_selection_reads_each_environment(
     fixture = tmp_path / "ephemeral.env"
     fixture.write_text(
         f"HOST_INGRESS=0\nMONITORING=1\nPROD_ENV_FILE={fixture}\n"
-        "DATABASE_URL=postgresql://app:app@db/app\nHTTP_PORT=28082\nHOST_INGRESS_PORT=28082\n"
+        "DATABASE_URL=postgresql://app:app@db/app\nHTTP_PORT=28082\n"
     )
     private = tmp_path / "prod.env"
     private.write_text("HOST_INGRESS=1\n")
@@ -193,10 +193,13 @@ def test_release_configuration_resolves_production_project_and_volumes(
     monkeypatch.setenv("DOCKER_HOST", "unix:///nonexistent")
     private = tmp_path / "production.env"
     private.write_text(
-        "POSTGRES_USER=app\nPOSTGRES_PASSWORD=test-only\nPOSTGRES_DB=app\nHOST_INGRESS_PORT=19080\n"
+        "POSTGRES_USER=app\nPOSTGRES_PASSWORD=test-only\nPOSTGRES_DB=app\n"
+        f"HTTP_PORT=19080\nHTTPS_PORT=28043\nHOST_INGRESS={host_ingress}\n"
     )
-    monkeypatch.delenv("HOST_INGRESS_PORT", raising=False)
-    monkeypatch.delenv("RELEASE_HTTP_PORT", raising=False)
+    dev = tmp_path / "dev.env"
+    dev.write_text("HTTP_PORT=18123\n")
+    monkeypatch.delenv("HTTP_PORT", raising=False)
+    monkeypatch.delenv("HTTPS_PORT", raising=False)
     manifest = tmp_path / "release.env"
     manifest.write_text(
         "RELEASE_BACKEND_IMAGE=local/backend:test\nRELEASE_WEB_IMAGE=local/web:test\n"
@@ -211,8 +214,7 @@ def test_release_configuration_resolves_production_project_and_volumes(
                 "PROJECT_NAME=tenant",
                 f"PROD_COMPOSE_PROJECT={project}",
                 "SCAFFOLD_BACKUP_PROFILE=none",
-                f"HOST_INGRESS={host_ingress}",
-                "HTTPS_PORT=28043",
+                f"DEV_ENV_FILE={dev}",
                 f"PROD_ENV_FILE={os.path.relpath(private, _repository_root())}",
                 f"RELEASE_FILE={manifest}",
             )
@@ -233,7 +235,7 @@ def test_release_configuration_resolves_production_project_and_volumes(
                 ("127.0.0.1", "19080", 80),
                 ("127.0.0.1", "28043", 443),
             ]
-            assert ingress["environment"]["INGRESS_HTTPS_PORT"] == "28043"
+            assert ingress["environment"]["HTTPS_PORT"] == "28043"
             assert all(mount["read_only"] for mount in ingress["volumes"])
         else:
             assert "ingress" not in config["services"]
@@ -298,7 +300,7 @@ def test_release_configuration_resolves_production_project_and_volumes(
     if profile == "server-rendered-django":
         assert not ephemeral["services"]["web"].get("ports")
         ingress = ephemeral["services"]["ingress"]
-        assert ingress["environment"]["INGRESS_HTTPS_PORT"] == "28044"
+        assert ingress["environment"]["HTTPS_PORT"] == "28044"
     else:
         ingress = ephemeral["services"]["nginx"]
         assert ingress["environment"]["HTTPS_PORT"] == "28044"
