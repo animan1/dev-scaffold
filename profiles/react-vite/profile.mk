@@ -12,7 +12,6 @@ PROD_WEB_SERVICE := nginx
 
 # ---- Paths ----
 PYTHON_PROJECT_DIR := backend
-SMOKE_HOME_PATTERN := dev-scaffold\|id="root"
 
 # ---- Frontend (Vite/React/TS) ----
 FRONTEND_WRITE_ENV = --user "$(HOST_UID):$(HOST_GID)" --env HOME=/tmp --env COREPACK_HOME=/tmp/corepack

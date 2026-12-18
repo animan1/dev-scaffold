@@ -1,5 +1,4 @@
 PYTHON_PROJECT_DIR := profiles/server-rendered-django
-SMOKE_HOME_PATTERN := <main
 DEV_COMPOSE_FILE := profiles/server-rendered-django/compose.yml
 COMPOSE_PROJECT_DIR := .
 CONTAINER_PYTHON_PROJECT_DIR := /workspace/profiles/server-rendered-django
