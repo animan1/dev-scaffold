@@ -4,12 +4,13 @@ import argparse
 import subprocess
 from pathlib import Path
 
-from lifecycle_config import load_compose_project
+from lifecycle_config import load_compose_settings
 
 
-def down(common, private):
-    project = load_compose_project(common, private)
-    subprocess.run(["docker", "compose", "--project-name", project, "down", "--remove-orphans"], check=True)
+def down(settings):
+    if not settings.compose_project:
+        raise ValueError("Missing prepared Compose project name. Run make prepare-<env> first.")
+    subprocess.run(["docker", "compose", "--project-name", settings.compose_project, "down", "--remove-orphans"], check=True)
 
 
 def main():
@@ -18,7 +19,7 @@ def main():
     parser.add_argument("--env-file", type=Path, required=True)
     options = parser.parse_args()
     try:
-        down(options.common_env_file, options.env_file)
+        down(load_compose_settings(options.common_env_file, options.env_file))
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Teardown failed: {error}\n")
 

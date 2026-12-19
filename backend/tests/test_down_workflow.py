@@ -77,5 +77,8 @@ def test_down_rejects_missing_or_shared_prepared_project(
     )
 
     assert result.returncode != 0
-    assert "COMPOSE_PROJECT_NAME" in result.stderr or "must be distinct" in result.stderr
+    assert (
+        "Missing prepared Compose project name" in result.stderr
+        or "must be distinct" in result.stderr
+    )
     assert not log.exists()
