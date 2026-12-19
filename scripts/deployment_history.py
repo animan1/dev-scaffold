@@ -12,7 +12,8 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
-from backup import snapshot_id
+from backup import backup
+from lifecycle_config import load_compose_settings
 from release_bundle import Rejected, image_id, manifest_values, revision, write_json_atomic
 from validate_prod_config import (
     ConfigurationError,
@@ -139,22 +140,11 @@ def remove_environment(directory, command):
             shutil.rmtree(path)
 
 
-def take_snapshot(make, tag="", previous_tag=""):
-    result = subprocess.run(
-        [
-            make,
-            "backup-prod",
-            f"BACKUP_ROLLBACK_TAG={tag}",
-            f"BACKUP_PREVIOUS_ROLLBACK_TAG={previous_tag}",
-        ],
-        stdout=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
-    print(result.stdout, end="", flush=True)
-    if result.returncode:
-        raise Rejected("pre-migration backup failed")
-    return snapshot_id(result.stdout)
+def take_snapshot(settings, tag="", previous_tag=""):
+    snapshot = backup(settings, rollback_tag=tag, previous_tag=previous_tag)
+    if snapshot is None:
+        raise Rejected("pre-migration backup did not report a snapshot ID")
+    return snapshot
 
 
 def retain_release(directory, attempt, previous, manifest):
@@ -213,14 +203,17 @@ def retain_release(directory, attempt, previous, manifest):
 
 def deploy(
     directory,
-    manifest,
+    settings,
     compose_project,
     command,
-    backup,
+    with_backup,
     runtime_images,
     migration_only,
     services,
 ):
+    manifest = settings.manifest
+    if with_backup and settings.compose_project != compose_project:
+        raise Rejected("Prepared COMPOSE_PROJECT_NAME does not match the deployment project. Run make prepare-<env>.")
     values = manifest_values(manifest)
     now = time.time_ns()
     entry = {
@@ -236,7 +229,7 @@ def deploy(
         "outcome": "pending",
         "recorded_at": datetime.fromtimestamp(now / 1_000_000_000).astimezone().isoformat(),
     }
-    if backup:
+    if with_backup:
         entry["images"]["backup"] = values["RELEASE_BACKUP_IMAGE"]
     if migration_only:
         entry["operation"] = "migrate"
@@ -250,7 +243,7 @@ def deploy(
     if not command:
         return 0
     entries.mkdir(mode=0o700, exist_ok=True)
-    previous = previous_deployment(entries, compose_project) if backup else None
+    previous = previous_deployment(entries, compose_project) if with_backup else None
     attempt = uuid4().hex
     destination = entries / f"{now}-{attempt}.json"
     write_json_atomic(destination, entry)
@@ -266,21 +259,21 @@ def deploy(
                 flush=True,
             )
             entry["resumed_after"] = previous["revision"]
-            entry["snapshot"] = take_snapshot(command[0])
+            entry["snapshot"] = take_snapshot(settings)
         elif previous and previous["revision"] != entry["revision"]:
             entry["previous"] = {"revision": previous["revision"], "images": previous["images"]}
             entry["previous"]["artifacts"] = retain_release(directory, attempt, previous, manifest)
             tag = f"rollback:{attempt}"
             entry["snapshot"] = take_snapshot(
-                command[0], tag, previous_rollback_tag(entries, compose_project)
+                settings, tag, previous_rollback_tag(entries, compose_project)
             )
             entry["rollback_tag"] = tag
         elif migration_only:
-            entry["snapshot"] = take_snapshot(command[0])
+            entry["snapshot"] = take_snapshot(settings)
         entry["deployment_started"] = True
         write_json_atomic(destination, entry)
         result = subprocess.run(command, check=False)
-    except (OSError, Rejected, subprocess.CalledProcessError):
+    except (ConfigurationError, KeyError, ValueError, OSError, Rejected, subprocess.CalledProcessError):
         entry["outcome"] = "failed"
         write_json_atomic(destination, entry)
         raise
@@ -294,6 +287,8 @@ def main():
     parser.add_argument("state")
     parser.add_argument("project")
     parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--common-env-file", type=Path)
+    parser.add_argument("--env-file", type=Path)
     parser.add_argument("--compose-project")
     parser.add_argument("--runtime-images", type=json.loads)
     parser.add_argument("--backup", action="store_true")
@@ -313,14 +308,14 @@ def main():
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 remove_environment(directory, options.remove)
         elif options.deploy or options.promotion_services:
-            if not (options.manifest and options.compose_project):
-                parser.error("production preflight requires --manifest and --compose-project")
+            if not (options.manifest and options.compose_project and options.common_env_file and options.env_file):
+                parser.error("production preflight requires the manifest, Compose project and prepared configuration")
             verify_deployment_state(directory)
             with (directory / "deployment.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 return deploy(
                     directory,
-                    options.manifest,
+                    load_compose_settings(options.common_env_file, options.env_file, options.manifest),
                     options.compose_project,
                     options.deploy,
                     options.backup,
@@ -334,6 +329,7 @@ def main():
     except (
         ConfigurationError,
         KeyError,
+        ValueError,
         OSError,
         Rejected,
         subprocess.CalledProcessError,

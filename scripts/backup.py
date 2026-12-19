@@ -41,16 +41,13 @@ def snapshot_id(output):
     return snapshots[0]
 
 
-def backup(common, private, manifest=None, *, rollback_tag="", previous_tag=""):
-    if not private.is_file():
-        raise ConfigurationError(f"Missing environment settings: {private}. Run make prepare-<env> first.")
-    settings = load_compose_settings(common, private)
-    compose = compose_command(common, private, manifest, settings)
+def backup(settings, *, rollback_tag="", previous_tag=""):
+    compose = compose_command(settings)
     config = json.loads(subprocess.check_output([*compose, "config", "--format", "json"], text=True))
     if "backup" not in config["services"]:
         print("Backups are disabled.")
         return None
-    validate_backup_inputs(config, interactive=False, path=private)
+    validate_backup_inputs(config, interactive=False, path=settings.private)
     prepare_backup_paths(config, fix=False)
     tags = release_tags(compose, PROFILES[settings.profile].application, settings.application_source)
     if not tags:
@@ -72,12 +69,9 @@ def main():
     parser.add_argument("--common-env-file", type=Path, required=True)
     parser.add_argument("--env-file", type=Path, required=True)
     parser.add_argument("--manifest", type=Path)
-    parser.add_argument("--rollback-tag", default="")
-    parser.add_argument("--previous-rollback-tag", default="")
     options = parser.parse_args()
     try:
-        backup(options.common_env_file, options.env_file, options.manifest,
-               rollback_tag=options.rollback_tag, previous_tag=options.previous_rollback_tag)
+        backup(load_compose_settings(options.common_env_file, options.env_file, options.manifest))
     except (ConfigurationError, ValueError, KeyError, OSError, Rejected, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Backup failed: {error}\n")
 

@@ -61,6 +61,9 @@ def load_profile(common, *, manifest=None):
 
 @dataclass(frozen=True)
 class ComposeSettings:
+    common: Path
+    private: Path | None
+    manifest: Path | None
     profile: str
     backup_profile: str
     application_source: str
@@ -72,7 +75,7 @@ class ComposeSettings:
     monitoring: bool
 
 
-def load_compose_settings(common, private):
+def load_compose_settings(common, private, manifest=None):
     keys = (
         "SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE", "DATABASE_URL", "DEV_COMPOSE_PROFILES",
         "HOST_INGRESS", "HOST_INGRESS_HOST", "MONITORING",
@@ -84,6 +87,9 @@ def load_compose_settings(common, private):
     if profile not in APPLICATIONS or backup not in BACKUPS:
         raise ValueError("Unknown scaffold application or backup profile")
     return ComposeSettings(
+        common=common,
+        private=private,
+        manifest=manifest,
         profile=profile,
         backup_profile=backup,
         application_source=values.get("APPLICATION_SOURCE", ""),

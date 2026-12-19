@@ -255,9 +255,7 @@ backup-prod backup-ephemeral: BACKUP_MANIFEST = $(RELEASE_FILE)
 backup-dev backup-prod backup-ephemeral: backup-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/backup.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(ENV_FILE)" $(if $(BACKUP_MANIFEST),--manifest "$(BACKUP_MANIFEST)") \
-		$(if $(BACKUP_ROLLBACK_TAG),--rollback-tag "$(BACKUP_ROLLBACK_TAG)") \
-		$(if $(BACKUP_PREVIOUS_ROLLBACK_TAG),--previous-rollback-tag "$(BACKUP_PREVIOUS_ROLLBACK_TAG)")
+		--env-file "$(ENV_FILE)" $(if $(BACKUP_MANIFEST),--manifest "$(BACKUP_MANIFEST)")
 
 .PHONY: .migrate-release
 .migrate-release: COMPOSE =
@@ -492,6 +490,7 @@ PROD_INPUT_CHECK = --validate-config "$(COMMON_ENV_FILE)" "$(PROD_ENV_FILE)"
 PROD_RELEASE_HISTORY = set -e -o pipefail; runtime_images="$$( $(call RELEASE_RUNTIME_IMAGES,$(1)) $(PROD_INPUT_CHECK) )"; \
 	python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" \
 		"$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --manifest "$(RELEASE_FILE)" \
+		--common-env-file "$(COMMON_ENV_FILE)" --env-file "$(PROD_ENV_FILE)" \
 		--compose-project "$(PROD_COMPOSE_PROJECT)" --runtime-images "$$runtime_images"
 PROD_PROMOTION_FLAGS = --promotion-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)" $(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),--backup)
 # MAKE_COMMAND avoids marking the history wrapper recursive during --dry-run.

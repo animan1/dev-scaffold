@@ -50,18 +50,20 @@ def configured_files(settings, development):
     return files, monitoring
 
 
-def compose_command(common, private, manifest, settings):
+def compose_command(settings):
+    if settings.private is None or not settings.private.is_file():
+        raise ValueError(f"Missing environment settings: {settings.private}. Run make prepare-<env> first.")
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", settings.compose_project):
         raise ValueError("Missing or invalid COMPOSE_PROJECT_NAME. Run make prepare-<env>.")
     if settings.application_source not in ("checkout", "release"):
         raise ValueError("Missing or invalid APPLICATION_SOURCE. Run make prepare-<env>.")
     development = settings.application_source == "checkout"
-    if development and manifest is not None:
+    if development and settings.manifest is not None:
         raise ValueError("APPLICATION_SOURCE=checkout does not accept a release manifest.")
-    if not development and manifest is None:
+    if not development and settings.manifest is None:
         raise ValueError("APPLICATION_SOURCE=release requires a release manifest.")
-    if manifest is not None and not manifest.is_file():
-        raise ValueError(f"Missing release manifest {manifest}. Run make build or make download first.")
+    if settings.manifest is not None and not settings.manifest.is_file():
+        raise ValueError(f"Missing release manifest {settings.manifest}. Run make build or make download first.")
     files, monitoring = configured_files(settings, development)
     command = ["env", f"COMPOSE_PROJECT_NAME={settings.compose_project}"]
     if development:
@@ -70,7 +72,7 @@ def compose_command(common, private, manifest, settings):
         ).strip()
         command.extend((f"GIT_COMMON_DIR={git_dir}", f"HOST_UID={os.getuid()}", f"HOST_GID={os.getgid()}"))
     else:
-        command.append(f"PROD_ENV_FILE={private.resolve()}")
+        command.append(f"PROD_ENV_FILE={settings.private.resolve()}")
     directory = "." if settings.profile == "server-rendered-django" else "deploy"
     command.extend(("docker", "compose", "--project-directory", directory))
     for path in files:
@@ -79,9 +81,9 @@ def compose_command(common, private, manifest, settings):
         command.extend(("--profile", "monitoring"))
     if development:
         command.extend(settings.development_profiles)
-    command.extend(("--env-file", str(common), "--env-file", str(private)))
-    if manifest is not None:
-        command.extend(("--env-file", str(manifest)))
+    command.extend(("--env-file", str(settings.common), "--env-file", str(settings.private)))
+    if settings.manifest is not None:
+        command.extend(("--env-file", str(settings.manifest)))
     return command
 
 
