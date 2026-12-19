@@ -210,11 +210,17 @@ make backup-<env>
 make snapshots-<env>
 ```
 
+`backup-<env>` uses prepared configuration and local images. It skips capture
+when backups are disabled. Run `make prepare-<env>` before capturing backups.
+
 Development uses a Compose-managed working repository under its own project.
 `make backup-dev` records the checkout's `HEAD` at capture time because the running
 development app reloads source changes after `make up-dev`. The checkout can
 have uncommitted changes, so the recorded commit may describe only part of the
 source the app was running.
+Recorded-image backups use the running application's revision and image ID.
+If no running release identity is available, the backup is captured without
+release tags.
 `make rm-dev CONFIRM="containers volumes env sqlite legacy-backups caches"`
 removes the entire development stack and its checkout-local state. List only
 the items you want to remove. `volumes` requires `containers` and includes

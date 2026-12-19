@@ -446,6 +446,7 @@ def prepared_prod_config(services: dict[str, dict[str, object]], revision: str) 
     }
     services["nginx"]["ports"] = [{"host_ip": "127.0.0.1", "published": "18080"}]
     if "backup" in services:
+        services["backup"]["user"] = "10001:20"
         services["backup"]["environment"] = {
             **database,
             "RESTIC_REPOSITORY": "/backups",
@@ -475,7 +476,7 @@ def test_uncertain_deployment_takes_backup_before_retry(tmp_path: Path, mode: st
     make = tmp_path / "make"
     make.write_text(
         "#!/bin/sh\n"
-        'if [ "$1" = "-o" ]; then\n'
+        'if [ "$1" = "backup-prod" ]; then\n'
         f"  [ '{mode}' != backup-fails ] || exit 1\n"
         '  printf "BACKUP_SNAPSHOT_ID=%064d\\n" 1\n'
         '  touch "$0.backed-up"\n'
@@ -860,6 +861,10 @@ def test_standalone_migration_requires_a_backup(
         f"RELEASE_BACKEND_IMAGE={image}\nRELEASE_WEB_IMAGE={image}\nRELEASE_BACKUP_IMAGE={image}\n"
     )
     state = tmp_path / "state"
+    private = tmp_path / "prod.env"
+    private.write_text(
+        "PROJECT_NAME=migration-test\nSCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=immutable-backup\nHOST_INGRESS=1\n"
+    )
     (state / "migration-test" / "prod").mkdir(parents=True, mode=0o700)
     log = tmp_path / "docker.log"
     docker = tmp_path / "docker"
@@ -897,6 +902,7 @@ def test_standalone_migration_requires_a_backup(
             "SCAFFOLD_PROFILE=react-vite",
             "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
             "PROJECT_NAME=migration-test",
+            f"PROD_ENV_FILE={private}",
             f"DEPLOYMENT_STATE_DIR={state}",
             f"RELEASE_FILE={manifest}",
         ],
@@ -1123,6 +1129,11 @@ def test_up_prod_checks_local_images_before_starting_services(
         ),
     )
     project = "recorded-tenant"
+    private = tmp_path / "prod.env"
+    private.write_text(
+        f"PROJECT_NAME={project}\nSCAFFOLD_PROFILE=react-vite\n"
+        f"SCAFFOLD_BACKUP_PROFILE={'immutable-backup' if with_backup else 'none'}\nHOST_INGRESS=1\n"
+    )
     state = tmp_path / "state"
     if failure != "state":
         (state / project / "prod").mkdir(
@@ -1172,6 +1183,7 @@ def test_up_prod_checks_local_images_before_starting_services(
         "SCAFFOLD_PROFILE=react-vite",
         f"SCAFFOLD_BACKUP_PROFILE={'immutable-backup' if with_backup else 'none'}",
         f"RELEASE_FILE={manifest}",
+        f"PROD_ENV_FILE={private}",
         *state_args,
     ]
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
@@ -1220,9 +1232,9 @@ def test_up_prod_checks_local_images_before_starting_services(
         assert entry["compose_project"] == f"{project}-prod"
         assert entry["outcome"] == ("failed" if expected_failure else "succeeded")
         if failure == "backup":
-            backup = (
-                "--pull never -e BACKUP_ROLLBACK_TAG -e BACKUP_PREVIOUS_ROLLBACK_TAG backup once"
-            )
+            backup = "backup once"
+            assert "-e BACKUP_ROLLBACK_TAG=rollback:" in calls
+            assert "-e BACKUP_PREVIOUS_ROLLBACK_TAG=" in calls
             assert calls.index(backup) < calls.index("app.manage migrate")
             artifact_path = entries.parent / entry["previous"]["artifacts"]
             assert entry["previous"]["revision"] == previous_revision

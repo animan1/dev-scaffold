@@ -320,11 +320,12 @@ def test_active_make_targets_dispatch_through_selected_backup_container() -> Non
         verification = _make(*common, "backup-test-prod").stdout
         snapshots = _make(*common, "snapshots-prod").stdout
 
-        for output in (backup, verification, snapshots):
+        for output in (verification, snapshots):
             assert primary_compose in output
             assert "profiles/immutable-backup/compose.yml" in output
             assert "run --rm --no-deps backup" in output
-        assert "backup once" in backup
+        assert "scripts/backup.py" in backup
+        assert "--manifest" in backup
         assert "build-backup-image" not in backup
         assert "docker build" not in backup
         assert "backup verify" in verification
@@ -352,10 +353,87 @@ def test_development_backup_uses_shared_worker_and_separate_store(
     assert "profiles/immutable-backup/publication.compose.yml" in result
     assert ".build-backup-image-dev" in result
     assert "backup-storage-ready-dev" in result
-    assert "backup-database-ready-dev" in result
-    assert "backup once" in result
+    assert "scripts/backup.py" in result
     assert "backup snapshots" in result
     assert "COMPOSE_PROJECT_NAME=dev-scaffold-prod" not in result
+
+
+@pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
+@pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
+@pytest.mark.parametrize("enabled", [False, True])
+def test_backup_uses_prepared_runtime(
+    environment: str, profile: str, enabled: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repository_root()
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    running = "b" * 40
+    image = "sha256:" + "a" * 64
+    application = "backend" if profile == "react-vite" else "app"
+    private = tmp_path / "runtime.env"
+    private.write_text(
+        f"PROJECT_NAME=backup-test\nSCAFFOLD_PROFILE={profile}\n"
+        f"COMPOSE_PROJECT_NAME=backup-test-{environment}\n"
+        f"SCAFFOLD_BACKUP_PROFILE={'immutable-backup' if enabled or environment == 'dev' else 'none'}\n"
+        f"DEV_COMPOSE_PROFILES={'--profile backup' if enabled else ''}\n"
+        "DATABASE_URL=postgresql://app:fake@db:5432/app\n"
+    )
+    manifest = tmp_path / "release.env"
+    manifest.write_text(f"RELEASE_REVISION={head}\nRELEASE_BACKUP_IMAGE={image}\n")
+    docker = tmp_path / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        'echo "$COMPOSE_PROJECT_NAME $*" >> "$DOCKER_LOG"\n'
+        'case "$*" in\n'
+        '  *"config --format json") printf "%s\\n" "$COMPOSE_JSON" ;;\n'
+        f'  *"ps -q {application}") echo running-app ;;\n'
+        f'  *"{{{{.Image}}}}"*) echo {image} ;;\n'
+        f'  *"{{{{json .Config.Env}}}}"*) echo \'["RELEASE_REVISION={running}"]\' ;;\n'
+        '  *"backup once") printf "BACKUP_SNAPSHOT_ID=%064d\\n" 1 ;;\n'
+        "esac\n"
+    )
+    docker.chmod(0o755)
+    log = tmp_path / "docker.log"
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("DOCKER_LOG", str(log))
+    services: dict[str, dict[str, object]] = {"db": {}, application: {}}
+    if enabled:
+        services.update(
+            backup={
+                "user": "10001:20",
+                "environment": {
+                    "POSTGRES_USER": "app",
+                    "POSTGRES_DB": "app",
+                    "POSTGRES_PASSWORD": "fake",
+                    "RESTIC_REPOSITORY": "/backups",
+                    "RESTIC_PASSWORD": "fake",
+                },
+            }
+        )
+    monkeypatch.setenv("COMPOSE_JSON", json.dumps({"services": services}))
+    result = subprocess.run(
+        [
+            "make",
+            f"backup-{environment}",
+            f"{environment.upper()}_ENV_FILE={private}",
+            f"RELEASE_FILE={manifest}",
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    calls = log.read_text()
+    assert f"backup-test-{environment} compose " in calls
+    if enabled:
+        assert calls.index("backup-init") < calls.index("up -d --wait") < calls.index("backup once")
+        assert f"BACKUP_RELEASE_REVISION={head if environment == 'dev' else running}" in calls
+        assert f"BACKUP_BACKEND_IMAGE={image}" in calls
+        assert "--pull never" in calls
+        assert "BACKUP_SNAPSHOT_ID=" in result.stdout
+    else:
+        assert "Backups are disabled" in result.stdout
+        assert "backup-init" not in calls
+        assert "backup once" not in calls
 
 
 def test_setup_builds_and_up_dev_checks_the_configured_backup_image(tmp_path: Path) -> None:

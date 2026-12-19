@@ -64,7 +64,7 @@ class ComposeSettings:
     profile: str
     backup_profile: str
     postgres: bool
-    development_backup: bool
+    development_profiles: tuple[str, ...]
     host_ingress: bool
     public_host: str
     monitoring: bool
@@ -84,7 +84,7 @@ def load_compose_settings(common, private):
         profile=profile,
         backup_profile=backup,
         postgres=urlsplit(values.get("DATABASE_URL", "")).scheme in ("postgres", "postgresql"),
-        development_backup="backup" in values.get("DEV_COMPOSE_PROFILES", "").split(),
+        development_profiles=tuple(values.get("DEV_COMPOSE_PROFILES", "").split()),
         host_ingress=values.get("HOST_INGRESS") == "1",
         public_host=values.get("HOST_INGRESS_HOST", ""),
         monitoring=values.get("MONITORING") == "1",

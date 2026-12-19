@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
+from backup import snapshot_id
 from release_bundle import Rejected, image_id, manifest_values, revision, write_json_atomic
 from validate_prod_config import (
     ConfigurationError,
@@ -142,10 +143,7 @@ def take_snapshot(make, tag="", previous_tag=""):
     result = subprocess.run(
         [
             make,
-            "-o",
-            "prepare-prod",
             "backup-prod",
-            "RELEASE_START_FLAGS=--pull never",
             f"BACKUP_ROLLBACK_TAG={tag}",
             f"BACKUP_PREVIOUS_ROLLBACK_TAG={previous_tag}",
         ],
@@ -156,10 +154,7 @@ def take_snapshot(make, tag="", previous_tag=""):
     print(result.stdout, end="", flush=True)
     if result.returncode:
         raise Rejected("pre-migration backup failed")
-    snapshots = re.findall(r"^BACKUP_SNAPSHOT_ID=([0-9a-f]{64})$", result.stdout, re.MULTILINE)
-    if len(snapshots) != 1:
-        raise Rejected("pre-migration backup did not report one snapshot ID")
-    return snapshots[0]
+    return snapshot_id(result.stdout)
 
 
 def retain_release(directory, attempt, previous, manifest):

@@ -16,8 +16,8 @@ BACKUP_EXERCISE_PROJECT ?= $(PROJECT_NAME)-backup-exercise
 BACKUP_COMPOSE_CONTRACT_PROJECT ?= $(PROJECT_NAME)-backup-contract
 BACKUP_COMPOSE_CONTRACT_ENV_FILE ?= $(CURDIR)/.tmp/immutable-backup-compose.env
 BACKUP_DATABASE_SERVICE ?= db
-export BACKUP_DATABASE_BACKEND ?= postgresql
-export BACKUP_PUBLICATION_REPOSITORY ?= /publication
+export BACKUP_DATABASE_BACKEND
+export BACKUP_PUBLICATION_REPOSITORY
 BACKUP_SERVICE ?= backup
 BACKUP_SNAPSHOT ?= latest
 BACKUP_RESTORE_CONFIRM_VALUE := restore-production-database
@@ -47,9 +47,7 @@ BACKUP_COMPOSE_CONTRACT = COMPOSE_PROJECT_NAME=$(BACKUP_COMPOSE_CONTRACT_PROJECT
 	$(BACKUP_COMPOSE_CONTRACT_FILES) --env-file $(BACKUP_COMPOSE_CONTRACT_ENV_FILE) \
 	--profile monitoring
 
-BACKUP_RUN = run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) \
-	$(BACKUP_RELEASE_TAGS) \
-	$(if $(BACKUP_ROLLBACK_TAG),-e BACKUP_ROLLBACK_TAG -e BACKUP_PREVIOUS_ROLLBACK_TAG )$(BACKUP_SERVICE)
+BACKUP_RUN = run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) $(BACKUP_SERVICE)
 BACKUP_EXERCISE_COMPOSE = COMPOSE_PROJECT_NAME=$(BACKUP_EXERCISE_PROJECT) \
 	RELEASE_BACKUP_IMAGE=$(RELEASE_BACKUP_IMAGE) BACKUP_LOCAL_PATH=$(BACKUP_EXERCISE_ROOT)/repository \
 	BACKUP_PUBLICATION_PATH=$(BACKUP_EXERCISE_ROOT)/publication \
@@ -157,7 +155,7 @@ backup-image-versions: build-backup-image ## Print the exact tools installed in 
 	docker run --rm --entrypoint sh $(RELEASE_BACKUP_IMAGE) -c \
 		'pg_dump --version; restic version; rclone version'
 
-backup-database-ready-prod backup-storage-ready-prod backup-prod snapshots-prod backup-test-prod inspect-backup-prod: BACKUP_COMPOSE = $(COMPOSE_PROD)
+backup-database-ready-prod backup-storage-ready-prod snapshots-prod backup-test-prod inspect-backup-prod: BACKUP_COMPOSE = $(COMPOSE_PROD)
 
 ifneq ($(filter backup,$(DEV_COMPOSE_PROFILES)),)
 setup: .build-backup-image-dev
@@ -168,10 +166,8 @@ endif
 .PHONY: .build-backup-image-dev
 .build-backup-image-dev: RELEASE_BACKUP_IMAGE = local/$(DEV_COMPOSE_PROJECT)-backup:dev
 .build-backup-image-dev: build-backup-image
-backup-database-ready-dev backup-storage-ready-dev backup-dev snapshots-dev: BACKUP_COMPOSE = $(COMPOSE_DEV)
+backup-database-ready-dev backup-storage-ready-dev snapshots-dev: BACKUP_COMPOSE = $(COMPOSE_DEV)
 snapshots-dev: BACKUP_BUILD = $(MAKE) .build-backup-image-dev
-backup-dev: BACKUP_RELEASE_TAGS = -e BACKUP_RELEASE_REVISION="$(shell git rev-parse HEAD)" -e BACKUP_BACKEND_IMAGE="$$image"
-backup-dev: ## Back up the running development database
 snapshots-dev: ## List snapshots in the development backup repository
 
 .PHONY: .check-dev-backups
@@ -188,16 +184,6 @@ backup-database-ready-%: .force-backup-ready
 
 backup-storage-ready-%: prepare-% .force-backup-ready
 	$(BACKUP_COMPOSE) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) backup-init
-
-backup-prod: ## Create, retain, prune, and integrity-check an encrypted database backup
-backup-%: prepare-% .force-backup-ready
-	$(MAKE) -o prepare-$* backup-storage-ready-$*
-	$(MAKE) backup-database-ready-$*
-	@set -e; \
-		compose() { $(BACKUP_COMPOSE) "$$@"; }; \
-		$(if $(BACKUP_RELEASE_TAGS),container="$$( compose ps -q $(APPLICATION_SERVICE) )"; \
-		image="$$(docker container inspect --format '{{.Image}}' "$$container")";) \
-		compose $(BACKUP_RUN) once
 
 backup-test-prod: ## Restore the latest backup into an isolated temporary database
 backup-test-%: .force-backup-ready

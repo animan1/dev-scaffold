@@ -240,6 +240,18 @@ migrate-prod: prepare-prod ## Back up production and apply migrations without st
 	$(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),,@echo 'migrate-prod requires the production backup profile.' >&2; exit 1)
 	@$(call RUN_PROD_RELEASE,.migrate-release,--migration-only --backup)
 
+.PHONY: backup-dev backup-prod backup-ephemeral
+backup-dev: ## Back up the development database
+backup-prod: ## Back up the production database
+backup-ephemeral: ## Back up the ephemeral database
+backup-dev: BACKUP_MANIFEST =
+backup-prod backup-ephemeral: BACKUP_MANIFEST = $(RELEASE_FILE)
+backup-dev backup-prod backup-ephemeral: backup-%:
+	@python3 "$(SCAFFOLD_ROOT)scripts/backup.py" --common-env-file "$(COMMON_ENV_FILE)" \
+		--env-file "$(ENV_FILE)" $(if $(BACKUP_MANIFEST),--manifest "$(BACKUP_MANIFEST)") \
+		$(if $(BACKUP_ROLLBACK_TAG),--rollback-tag "$(BACKUP_ROLLBACK_TAG)") \
+		$(if $(BACKUP_PREVIOUS_ROLLBACK_TAG),--previous-rollback-tag "$(BACKUP_PREVIOUS_ROLLBACK_TAG)")
+
 .PHONY: .migrate-release
 .migrate-release: COMPOSE =
 .migrate-release:
