@@ -674,7 +674,7 @@ def prepare_backup_paths(config, *, fix=True, interactive=False):
         ) from None
 
 
-def deployment_state_path(directory, project, environment="prod"):
+def deployment_state_path(directory, project, environment):
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project):
         raise ConfigurationError("Deployment state needs a valid Compose project name")
     if environment not in ("dev", "prod", "ephemeral"):
@@ -694,11 +694,6 @@ def validate_state_path(state):
     if state.parent.is_symlink() or state.is_symlink():
         raise ConfigurationError("Deployment state project and environment must be directories")
     return base.resolve() / state.parent.name / state.name
-
-
-def prepare_deployment_state(directory, project, environment="prod"):
-    state = deployment_state_path(directory, project, environment)
-    ensure_deployment_state(state)
 
 
 def ensure_deployment_state(state):

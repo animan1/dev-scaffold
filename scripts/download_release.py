@@ -199,7 +199,7 @@ def load_retained_images(retained, stage, platform, references):
 
 def stage_retained_release(work, options, platform):
     stage = work / "retained"
-    directory = deployment_state_path(options.state, options.project)
+    directory = deployment_state_path(options.state, options.project, "prod")
     if not directory.exists():
         return None
     verify_deployment_state(directory)

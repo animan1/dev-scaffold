@@ -58,7 +58,7 @@ def rollback(options):
         not subprocess.check_output(["git", "status", "--porcelain=v1"], text=True).strip(),
         "commit changes before rollback",
     )
-    directory = deployment_state_path(options.state, options.project)
+    directory = deployment_state_path(options.state, options.project, "prod")
     verify_deployment_state(directory)
     entries = directory / "deployments"
     record = recovery_point(entries, options)
