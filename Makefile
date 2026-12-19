@@ -337,7 +337,7 @@ logs-ephemeral ps-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
 down-dev down-prod down-ephemeral: down-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/down.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(ENV_FILE)" --other-env-files $(foreach environment,$(OTHER_ENVIRONMENTS),"$($(environment)_ENV_FILE)")
+		--env-file "$(ENV_FILE)"
 
 logs-dev logs-prod logs-ephemeral: logs-%:
 	$(COMPOSE) logs -f --tail=200

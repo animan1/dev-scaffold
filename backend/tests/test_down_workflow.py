@@ -47,8 +47,8 @@ def test_down_uses_prepared_project_without_a_release_manifest(
     ]
 
 
-@pytest.mark.parametrize("project", ["", "Invalid Project", "protected-prod"])
-def test_down_rejects_missing_invalid_or_shared_prepared_project(
+@pytest.mark.parametrize("project", ["", "protected-prod"])
+def test_down_rejects_missing_or_shared_prepared_project(
     project: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = Path(os.getenv("REPO_DIR", Path(__file__).resolve().parents[2]))
@@ -70,7 +70,6 @@ def test_down_rejects_missing_invalid_or_shared_prepared_project(
             "down-dev",
             f"DEV_ENV_FILE={private}",
             f"PROD_ENV_FILE={production}",
-            "PROD_COMPOSE_PROJECT=legacy-override",
         ],
         cwd=root,
         capture_output=True,

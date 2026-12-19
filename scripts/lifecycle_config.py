@@ -59,6 +59,11 @@ def load_profile(common, *, manifest=None):
     return require_input(read_inputs(common, (key,)), key, common)
 
 
+def load_compose_project(common, private):
+    key = "COMPOSE_PROJECT_NAME"
+    return require_input(load_inputs(common, private, (key,)), key, common, private)
+
+
 @dataclass(frozen=True)
 class ComposeSettings:
     common: Path
