@@ -64,6 +64,7 @@ class ComposeSettings:
     common: Path
     private: Path | None
     manifest: Path | None
+    state_path: Path | None
     profile: str
     backup_profile: str
     application_source: str
@@ -79,7 +80,7 @@ def load_compose_settings(common, private, manifest=None):
     keys = (
         "SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE", "DATABASE_URL", "DEV_COMPOSE_PROFILES",
         "HOST_INGRESS", "HOST_INGRESS_HOST", "MONITORING",
-        "APPLICATION_SOURCE", "COMPOSE_PROJECT_NAME",
+        "APPLICATION_SOURCE", "COMPOSE_PROJECT_NAME", "DEPLOYMENT_STATE_PATH",
     )
     values = load_inputs(common, private, keys) if private else read_inputs(common, keys)
     profile = require_input(values, "SCAFFOLD_PROFILE", common, private)
@@ -90,6 +91,7 @@ def load_compose_settings(common, private, manifest=None):
         common=common,
         private=private,
         manifest=manifest,
+        state_path=Path(values["DEPLOYMENT_STATE_PATH"]) if values.get("DEPLOYMENT_STATE_PATH") else None,
         profile=profile,
         backup_profile=backup,
         application_source=values.get("APPLICATION_SOURCE", ""),

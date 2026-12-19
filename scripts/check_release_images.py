@@ -13,7 +13,7 @@ from lifecycle_config import load_compose_settings
 from record_local_release import inspect_image
 from release_bundle import Rejected, manifest_values, write_json_atomic
 from release_bundle import image_id as validate_image_id
-from validate_prod_config import ConfigurationError, validate, validate_release_tls
+from validate_prod_config import ConfigurationError, validate_runtime, validate_release_tls
 
 PINNED_IMAGE = re.compile(r"(?:[a-zA-Z0-9_./:-]+@)?sha256:[0-9a-f]{64}")
 
@@ -137,32 +137,27 @@ def check(options):
     print(f"Verified recorded application images for {revision} on {platform}")
 
 
-def check_deployment(options):
-    revision, images = recorded_images(options)
-    config = json.load(sys.stdin)
+def check_deployment(config, manifest, profile, deployment_services, require_backup, settings=None, only_service=None):
+    revision, images = release_references(manifest_values(manifest), profile, require_backup)
     services = config["services"]
-    backend, web = options.deployment_services
+    backend, web = deployment_services
     release_services = [("backend", backend), ("web", web)]
-    if options.require_backup:
+    if require_backup:
         release_services.extend([("backup", "backup"), ("backup", "backup-init")])
     for role, service in release_services:
         if services.get(service, {}).get("image") != images[role]:
             raise ValueError(f"{service} must use its recorded release image")
     if services[backend].get("environment", {}).get("RELEASE_REVISION") != revision:
         raise ValueError(f"{backend} must report the recorded release revision")
-    if options.validate_config:
-        settings = load_compose_settings(*options.validate_config)
-        validate(
-            config, backend, interactive=False,
-            host_ingress=settings.host_ingress, public_host=settings.public_host,
-        )
+    if settings is not None:
+        validate_runtime(config, settings, backend)
         if not settings.host_ingress:
             validate_release_tls(config)
-    if options.only_service:
-        if options.only_service not in services:
-            raise ValueError(f"release does not configure service {options.only_service}")
-        services = {options.only_service: services[options.only_service]}
-    print(json.dumps(runtime_inventory(services), sort_keys=True))
+    if only_service:
+        if only_service not in services:
+            raise ValueError(f"release does not configure service {only_service}")
+        services = {only_service: services[only_service]}
+    return runtime_inventory(services)
 
 
 def runtime_inventory(services):
@@ -210,7 +205,12 @@ def main():
     options = parser.parse_args()
     try:
         if options.deployment_services:
-            check_deployment(options)
+            settings = load_compose_settings(*options.validate_config) if options.validate_config else None
+            inventory = check_deployment(
+                json.load(sys.stdin), options.manifest, options.profile, options.deployment_services,
+                options.require_backup, settings, options.only_service,
+            )
+            print(json.dumps(inventory, sort_keys=True))
         else:
             check(options)
     except (

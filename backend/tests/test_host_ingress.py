@@ -241,8 +241,9 @@ def test_local_tls_preparation_requires_opt_in_and_covers_browser_hosts(
     private_env.write_text(saved)
     command.remove("HOST_INGRESS=0")
     subprocess.run(command, cwd=tmp_path, capture_output=True, check=True)
-    saved += f"\nCOMPOSE_PROJECT_NAME={tmp_path.name}-prod\n\nAPPLICATION_SOURCE=release\n"
     state = Path(os.environ["XDG_STATE_HOME"]) / "dev-scaffold" / tmp_path.name / "prod"
+    saved += f'\nDEPLOYMENT_STATE_PATH="{state.resolve()}"\n'
+    saved += f"\nCOMPOSE_PROJECT_NAME={tmp_path.name}-prod\n\nAPPLICATION_SOURCE=release\n"
     assert state.is_dir()
     assert state.stat().st_mode & 0o777 == 0o700
     (state / "existing-record").write_text("preserve")
@@ -269,8 +270,10 @@ def test_local_tls_preparation_requires_opt_in_and_covers_browser_hosts(
     subprocess.run(command, cwd=tmp_path, capture_output=True, check=True)
     assert (state / "existing-record").read_text() == "preserve"
     invalid_state = tmp_path / "state"
+    saved += f"\nDEPLOYMENT_STATE_DIR={invalid_state}\n"
+    private_env.write_text(saved)
     rejected = subprocess.run(
-        [*command, f"DEPLOYMENT_STATE_DIR={invalid_state}"],
+        command,
         cwd=tmp_path,
         capture_output=True,
         text=True,
