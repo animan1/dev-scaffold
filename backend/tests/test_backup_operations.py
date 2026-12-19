@@ -373,6 +373,7 @@ def test_backup_uses_prepared_runtime(
     private.write_text(
         f"PROJECT_NAME=backup-test\nSCAFFOLD_PROFILE={profile}\n"
         f"COMPOSE_PROJECT_NAME=backup-test-{environment}\n"
+        f"APPLICATION_SOURCE={'checkout' if environment == 'dev' else 'release'}\n"
         f"SCAFFOLD_BACKUP_PROFILE={'immutable-backup' if enabled or environment == 'dev' else 'none'}\n"
         f"DEV_COMPOSE_PROFILES={'--profile backup' if enabled else ''}\n"
         "DATABASE_URL=postgresql://app:fake@db:5432/app\n"
@@ -434,6 +435,48 @@ def test_backup_uses_prepared_runtime(
         assert "Backups are disabled" in result.stdout
         assert "backup-init" not in calls
         assert "backup once" not in calls
+
+
+@pytest.mark.parametrize(
+    ("target", "source", "project", "diagnostic"),
+    [
+        ("dev", "release", "tenant-dev", "requires a release manifest"),
+        ("prod", "checkout", "tenant-prod", "does not accept a release manifest"),
+        ("prod", "", "tenant-prod", "Missing or invalid APPLICATION_SOURCE"),
+        ("prod", "release", "", "Missing or invalid COMPOSE_PROJECT_NAME"),
+    ],
+)
+def test_backup_rejects_inconsistent_prepared_runtime(
+    target: str,
+    source: str,
+    project: str,
+    diagnostic: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    private = tmp_path / "runtime.env"
+    private.write_text(f"APPLICATION_SOURCE={source}\nCOMPOSE_PROJECT_NAME={project}\n")
+    manifest = tmp_path / "release.env"
+    manifest.touch()
+    docker = tmp_path / "docker"
+    log = tmp_path / "docker.log"
+    docker.write_text(f"#!/bin/sh\ntouch '{log}'\nexit 1\n")
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    result = subprocess.run(
+        [
+            "make",
+            f"backup-{target}",
+            f"{target.upper()}_ENV_FILE={private}",
+            f"RELEASE_FILE={manifest}",
+        ],
+        cwd=_repository_root(),
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert diagnostic in result.stderr
+    assert not log.exists()
 
 
 def test_setup_builds_and_up_dev_checks_the_configured_backup_image(tmp_path: Path) -> None:
@@ -513,6 +556,8 @@ def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
     assert run.returncode == 0, run.stderr
     prepared = env_file.read_text()
     assert "DEV_COMPOSE_PROFILES=\n" in prepared
+    assert "COMPOSE_PROJECT_NAME=dev-scaffold-dev\n" in prepared
+    assert "APPLICATION_SOURCE=checkout\n" in prepared
     assert prepared.count("BACKUP_PUBLICATION_PATH=") == 1
     assert 'dev-scaffold-dev/backups-publication"' in prepared
     assert env_file.stat().st_mode & 0o777 == 0o600
@@ -524,7 +569,10 @@ def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
     env_file.write_text(existing)
     repeat = subprocess.run(command, cwd=_repository_root(), capture_output=True, text=True)
     assert repeat.returncode == 0, repeat.stderr
-    assert env_file.read_text() == existing
+    assert (
+        env_file.read_text()
+        == existing + "\nCOMPOSE_PROJECT_NAME=dev-scaffold-dev\n\nAPPLICATION_SOURCE=checkout\n"
+    )
     assert "preserve-me" not in repeat.stdout
 
 

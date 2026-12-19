@@ -2,10 +2,11 @@
 
 import argparse
 import os
+import re
 import subprocess
 from pathlib import Path
 
-from lifecycle_config import load_compose_settings, load_inputs
+from lifecycle_config import load_compose_settings
 
 
 def compose_files(
@@ -50,24 +51,19 @@ def configured_files(settings, development):
 
 
 def compose_command(common, private, manifest, settings):
-    development = manifest is None
-    keys = (
-        "PROJECT_NAME", "COMPOSE_PROJECT_NAME", "DEV_COMPOSE_PROJECT",
-        "PROD_COMPOSE_PROJECT", "EPHEMERAL_COMPOSE_PROJECT",
-    )
-    values = load_inputs(common, private, keys)
-    project = values.get("PROJECT_NAME") or Path.cwd().name
-    prepared_project = values.get("COMPOSE_PROJECT_NAME")
-    environment = "dev" if development else "prod"
-    if not development and prepared_project and prepared_project.endswith("-ephemeral"):
-        environment = "ephemeral"
-    compose_project = (
-        prepared_project or values.get(f"{environment.upper()}_COMPOSE_PROJECT") or f"{project}-{environment}"
-    )
-    if not compose_project.endswith(f"-{environment}"):
-        raise ValueError("Prepared Compose project does not match the selected runtime")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", settings.compose_project):
+        raise ValueError("Missing or invalid COMPOSE_PROJECT_NAME. Run make prepare-<env>.")
+    if settings.application_source not in ("checkout", "release"):
+        raise ValueError("Missing or invalid APPLICATION_SOURCE. Run make prepare-<env>.")
+    development = settings.application_source == "checkout"
+    if development and manifest is not None:
+        raise ValueError("APPLICATION_SOURCE=checkout does not accept a release manifest.")
+    if not development and manifest is None:
+        raise ValueError("APPLICATION_SOURCE=release requires a release manifest.")
+    if manifest is not None and not manifest.is_file():
+        raise ValueError(f"Missing release manifest {manifest}. Run make build or make download first.")
     files, monitoring = configured_files(settings, development)
-    command = ["env", f"COMPOSE_PROJECT_NAME={compose_project}"]
+    command = ["env", f"COMPOSE_PROJECT_NAME={settings.compose_project}"]
     if development:
         git_dir = subprocess.check_output(
             ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], text=True

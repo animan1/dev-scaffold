@@ -376,7 +376,7 @@ def test_remove_environment_clears_only_owned_release_state(
     assert all(path.exists() for path in kept)
 
 
-def test_rm_prod_requires_confirmation_and_uses_production_compose() -> None:
+def test_rm_prod_requires_confirmation_and_uses_production_compose(tmp_path: Path) -> None:
     rejected = subprocess.run(
         ["make", "rm-prod", "CONFIRM="], cwd=ROOT, capture_output=True, text=True
     )
@@ -387,6 +387,7 @@ def test_rm_prod_requires_confirmation_and_uses_production_compose() -> None:
         "rm-prod",
         "CONFIRM=rm-prod",
         "PROJECT_NAME=tenant",
+        f"PROD_ENV_FILE={tmp_path / 'prod.env'}",
         "RELEASE_FILE=/nonexistent/release.env",
     )
     assert "COMPOSE_PROJECT_NAME=tenant-prod" in output
@@ -863,7 +864,8 @@ def test_standalone_migration_requires_a_backup(
     state = tmp_path / "state"
     private = tmp_path / "prod.env"
     private.write_text(
-        "PROJECT_NAME=migration-test\nSCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=immutable-backup\nHOST_INGRESS=1\n"
+        "PROJECT_NAME=migration-test\nCOMPOSE_PROJECT_NAME=migration-test-prod\nAPPLICATION_SOURCE=release\n"
+        "SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=immutable-backup\nHOST_INGRESS=1\n"
     )
     (state / "migration-test" / "prod").mkdir(parents=True, mode=0o700)
     log = tmp_path / "docker.log"
@@ -1131,7 +1133,8 @@ def test_up_prod_checks_local_images_before_starting_services(
     project = "recorded-tenant"
     private = tmp_path / "prod.env"
     private.write_text(
-        f"PROJECT_NAME={project}\nSCAFFOLD_PROFILE=react-vite\n"
+        f"PROJECT_NAME={project}\nCOMPOSE_PROJECT_NAME={project}-prod\nAPPLICATION_SOURCE=release\n"
+        "SCAFFOLD_PROFILE=react-vite\n"
         f"SCAFFOLD_BACKUP_PROFILE={'immutable-backup' if with_backup else 'none'}\nHOST_INGRESS=1\n"
     )
     state = tmp_path / "state"

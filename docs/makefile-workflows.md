@@ -25,7 +25,8 @@ make prepare-<env>
 
 Preparation creates `deploy/.env.<env>` from its template when missing and
 preserves existing values. Development backups stay off unless enabled in
-the dev env file.
+the dev env file. Preparation records `COMPOSE_PROJECT_NAME` and
+`APPLICATION_SOURCE` in the environment file.
 
 After upgrading an existing production checkout, run `make prepare-prod` before
 other release commands to update the private env file for the shared Make and

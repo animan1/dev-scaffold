@@ -19,7 +19,7 @@ from ipaddress import IPv6Address, ip_address
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
-from lifecycle_config import fixture_configuration
+from lifecycle_config import fixture_configuration, read_inputs
 from profile_metadata import APPLICATIONS, BACKUPS
 
 
@@ -285,7 +285,8 @@ def prompt_backup_input(name, secret=True, default=None, config=None, *, path):
 def save_prod_input(name, value, *, path, replace=False):
     # Compose double-quoted dotenv values support JSON escapes and $$ for a
     # literal dollar. Keep existing configuration bytes and credentials intact.
-    if name in ("HOST_INGRESS", "LOCAL_TLS", "HTTP_PORT", "SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE"):
+    if name in ("HOST_INGRESS", "LOCAL_TLS", "HTTP_PORT", "SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE",
+                "COMPOSE_PROJECT_NAME", "APPLICATION_SOURCE"):
         encoded = value
     else:
         encoded = json.dumps(value.replace("$", "$$"), ensure_ascii=False)
@@ -888,6 +889,15 @@ def run_configuration(options):
         prepare_local_tls(**tls)
     if preparation is not None:
         preparation.prepare_state(config, values)
+        if preparation.fix:
+            identity = {
+                "COMPOSE_PROJECT_NAME": config["name"],
+                "APPLICATION_SOURCE": "checkout" if options.dev else "release",
+            }
+            saved = read_inputs(Path(options.env_file), identity)
+            for key, value in identity.items():
+                if saved.get(key) != value:
+                    save_prod_input(key, value, path=options.env_file, replace=True)
 
 
 def main():

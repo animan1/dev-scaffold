@@ -13,7 +13,7 @@ from release_bundle import Rejected, image_id, revision
 from validate_prod_config import ConfigurationError, prepare_backup_paths, validate_backup_inputs
 
 
-def release_tags(compose, application, manifest):
+def release_tags(compose, application, source):
     container = subprocess.check_output([*compose, "ps", "-q", application], text=True).strip()
     if not container:
         # A database can still be backed up after a failed deployment. No release is known.
@@ -21,7 +21,7 @@ def release_tags(compose, application, manifest):
     image = image_id(subprocess.check_output(
         ["docker", "container", "inspect", "--format", "{{.Image}}", container], text=True
     ).strip())
-    if manifest is None:
+    if source == "checkout":
         commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     else:
         inputs = json.loads(subprocess.check_output(
@@ -44,8 +44,6 @@ def snapshot_id(output):
 def backup(common, private, manifest=None, *, rollback_tag="", previous_tag=""):
     if not private.is_file():
         raise ConfigurationError(f"Missing environment settings: {private}. Run make prepare-<env> first.")
-    if manifest is not None and not manifest.is_file():
-        raise ConfigurationError(f"Missing release manifest {manifest}. Run make build or make download first.")
     settings = load_compose_settings(common, private)
     compose = compose_command(common, private, manifest, settings)
     config = json.loads(subprocess.check_output([*compose, "config", "--format", "json"], text=True))
@@ -54,7 +52,7 @@ def backup(common, private, manifest=None, *, rollback_tag="", previous_tag=""):
         return None
     validate_backup_inputs(config, interactive=False, path=private)
     prepare_backup_paths(config, fix=False)
-    tags = release_tags(compose, PROFILES[settings.profile].application, manifest)
+    tags = release_tags(compose, PROFILES[settings.profile].application, settings.application_source)
     if not tags:
         print("Running release identity unavailable; capturing an untagged backup.")
     if rollback_tag:

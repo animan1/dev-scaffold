@@ -112,7 +112,12 @@ def test_server_rendered_precommit_is_a_recipe() -> None:
 
 def test_prod_and_ephemeral_use_the_same_recorded_release_workflow(tmp_path: Path) -> None:
     project_name = _repository_root().name
-    up_prod = _make("--dry-run", "up-prod").stdout
+    private = tmp_path / "prod.env"
+    private.write_text(
+        f"COMPOSE_PROJECT_NAME={project_name}-prod\nAPPLICATION_SOURCE=release\nHOST_INGRESS=1\n"
+    )
+    prod_config = f"PROD_ENV_FILE={private}"
+    up_prod = _make("--dry-run", "up-prod", prod_config).stdout
     assert "--deployment-services" in up_prod
     assert "deploy-release" in up_prod
     assert f"compose_command='COMPOSE_PROJECT_NAME={project_name}-prod" in up_prod
@@ -121,6 +126,7 @@ def test_prod_and_ephemeral_use_the_same_recorded_release_workflow(tmp_path: Pat
         "--dry-run",
         "deploy-release",
         "HOST_INGRESS=1",
+        prod_config,
         "COMPOSE=$(COMPOSE_PROD)",
         "RELEASE_PULL=true",
         "RELEASE_START_FLAGS=--pull never",
@@ -147,7 +153,7 @@ def test_prod_and_ephemeral_use_the_same_recorded_release_workflow(tmp_path: Pat
     assert "pull app web" not in ephemeral
     assert "deploy/.env.prod" not in ephemeral
 
-    down = _make("--dry-run", "down-prod").stdout
+    down = _make("--dry-run", "down-prod", prod_config).stdout
     assert f"COMPOSE_PROJECT_NAME={project_name}-prod" in down
     assert "down --remove-orphans" in down
     assert "down -v" not in down
