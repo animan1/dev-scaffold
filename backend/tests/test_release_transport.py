@@ -98,7 +98,7 @@ def test_rollback_validates_pair_before_database_restore(
             "switch",
             "download",
             "image-check",
-            ".check-prod-restart",
+            ".check-up-prod",
             "restore-prod",
             "up-prod",
         ],
@@ -474,9 +474,10 @@ def test_uncertain_deployment_takes_backup_before_retry(
         json.dumps({"revision": previous, "compose_project": "tenant-prod", "outcome": "failed"})
     )
     manifest = tmp_path / "release.env"
-    target = "b" * 40
+    target = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    image = "sha256:" + "c" * 64
     manifest.write_text(
-        f"RELEASE_REVISION={target}\n"
+        f"RELEASE_REVISION={target}\nSCAFFOLD_PROFILE=react-vite\n"
         + "".join(
             f"RELEASE_{role}_IMAGE=sha256:{'c' * 64}\n" for role in ("BACKEND", "WEB", "BACKUP")
         )
@@ -484,6 +485,8 @@ def test_uncertain_deployment_takes_backup_before_retry(
     private = tmp_path / "prod.env"
     private.write_text(
         f"COMPOSE_PROJECT_NAME=tenant-prod\nAPPLICATION_SOURCE=release\nDEPLOYMENT_STATE_PATH={state}\n"
+        "SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=immutable-backup\n"
+        "HOST_INGRESS=1\nREQUIRE_RELEASE_VALIDATION=1\n"
     )
     backed_up = tmp_path / "backed-up"
     deployed = tmp_path / "deployed"
@@ -492,36 +495,41 @@ def test_uncertain_deployment_takes_backup_before_retry(
         "#!/bin/sh\n"
         'case "$*" in\n'
         '  *"config --format json") printf "%s\\n" "$COMPOSE_JSON" ;;\n'
+        "  version*) echo linux/arm64 ;;\n"
+        f"  image*) echo linux/arm64 {image} ;;\n"
         '  *"backup once")\n'
         f"    [ '{mode}' != backup-fails ] || exit 1\n"
         f"    touch '{backed_up}'\n"
         '    printf "BACKUP_SNAPSHOT_ID=%064d\\n" 1 ;;\n'
+        f'  *"app.manage migrate") test -f "{backed_up}" && touch "{deployed}" ;;\n'
         "esac\n"
     )
     docker.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     monkeypatch.setenv(
         "COMPOSE_JSON",
-        prepared_prod_config({name: {} for name in ("backend", "nginx", "db", "backup")}, target),
+        prepared_prod_config(
+            {
+                name: {"image": image}
+                for name in ("backend", "nginx", "db", "backup", "backup-init")
+            },
+            target,
+        ),
     )
-    deploy = tmp_path / "deploy"
-    deploy.write_text(f"#!/bin/sh\ntest -f '{backed_up}' && touch '{deployed}'\n")
-    deploy.chmod(0o755)
+    monkeypatch.setenv("DOCKER_DEFAULT_PLATFORM", "linux/arm64")
+    write_promotion_evidence(
+        manifest, target, {role: image for role in ("backend", "web", "backup")}, ""
+    )
     result = subprocess.run(
         [
             "python3",
-            str(ROOT / "scripts/deployment_history.py"),
+            str(ROOT / "scripts/up.py"),
             "--manifest",
             str(manifest),
             "--common-env-file",
             str(ROOT / "deploy/.env.common"),
             "--env-file",
             str(private),
-            "--compose-project",
-            "tenant-prod",
-            "--backup",
-            "--deploy",
-            str(deploy),
         ],
         capture_output=True,
         text=True,
@@ -545,14 +553,16 @@ def test_up_prod_recommends_build_before_calling_docker(
     docker.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     manifest = tmp_path / "missing.env"
+    private = tmp_path / "prod.env"
+    private.write_text("COMPOSE_PROJECT_NAME=tenant-prod\nAPPLICATION_SOURCE=release\n")
     result = subprocess.run(
-        ["make", "up-prod", "HOST_INGRESS=1", f"RELEASE_FILE={manifest}"],
+        ["make", "up-prod", f"PROD_ENV_FILE={private}", f"RELEASE_FILE={manifest}"],
         cwd=ROOT,
         capture_output=True,
         text=True,
     )
     assert result.returncode != 0
-    assert f"Release manifest missing: {manifest}" in result.stderr
+    assert f"Missing release manifest {manifest}" in result.stderr
     assert "Run make build" in result.stderr
     assert "unexpected Docker call" not in result.stderr
 
@@ -775,11 +785,10 @@ def test_release_build_targets_platform_and_labels_exact_revision(
     ("target", "options", "calls"),
     [
         ("help", (), 0),
-        ("initialize-release", ("COMPOSE=$(COMPOSE_PROD)",), 1),
-        ("up-prod", (), 1),
+        ("up-prod", (), 0),
         ("up-prod-db", (), 1),
         ("up-prod-backup", (), 1),
-        (".check-release-ephemeral", (), 1),
+        ("up-ephemeral", (), 0),
     ],
 )
 def test_compose_resolution_only_runs_once_per_recipe(
@@ -866,11 +875,8 @@ def test_build_checks_revision_and_uses_committed_context(
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-def test_normal_release_keeps_native_build_and_pull_behavior(profile: str) -> None:
+def test_normal_release_keeps_native_build_behavior(profile: str) -> None:
     assert "--platform" not in dry_run(profile, "build", "RELEASE_PLATFORM=")
-    output = dry_run(profile, "deploy-release", "COMPOSE=$(COMPOSE_PROD)")
-    assert "pull " in output
-    assert output.index("pull ") < output.index("up -d")
 
 
 @pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
@@ -1004,10 +1010,10 @@ def test_prod_lifecycle_validates_before_changing_services(
     docker.write_text(
         "#!/bin/sh\n"
         'echo "$*" >> "$DOCKER_LOG"\n'
-        'case "$1" in\n'
-        "  version) echo linux/arm64 ;;\n"
-        f"  image) echo linux/arm64 {image} ;;\n"
-        '  config) printf "%s\\n" "$COMPOSE_JSON" ;;\n'
+        'case "$*" in\n'
+        "  version*) echo linux/arm64 ;;\n"
+        f"  image*) echo linux/arm64 {image} ;;\n"
+        '  *"config --format json") printf "%s\\n" "$COMPOSE_JSON" ;;\n'
         "esac\n"
     )
     docker.chmod(0o755)
@@ -1026,6 +1032,13 @@ def test_prod_lifecycle_validates_before_changing_services(
             revision,
         ),
     )
+    private = tmp_path / "prod.env"
+    state = tmp_path / "state"
+    state.mkdir(mode=0o700)
+    private.write_text(
+        f"COMPOSE_PROJECT_NAME=tenant-prod\nAPPLICATION_SOURCE=release\nDEPLOYMENT_STATE_PATH={state}\n"
+        "SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=none\nHOST_INGRESS=1\nREQUIRE_RELEASE_VALIDATION=1\n"
+    )
     result = subprocess.run(
         [
             "make",
@@ -1034,7 +1047,7 @@ def test_prod_lifecycle_validates_before_changing_services(
             "SCAFFOLD_BACKUP_PROFILE=none",
             "COMPOSE_PROD=docker",
             f"DEV_ENV_FILE={dev}",
-            f"PROD_ENV_FILE={tmp_path / 'prod.env'}",
+            f"PROD_ENV_FILE={private}",
             f"RELEASE_FILE={manifest}",
         ],
         cwd=ROOT,
@@ -1044,7 +1057,7 @@ def test_prod_lifecycle_validates_before_changing_services(
     calls = log.read_text().splitlines()
     assert (result.returncode != 0) == stale, result.stderr
     if stale:
-        assert calls == ["config --format json"]
+        assert len(calls) == 1 and calls[0].endswith("config --format json")
     else:
         assert len(calls) == 4
         assert calls[2].endswith(" test/db@" + image)
@@ -1191,7 +1204,7 @@ def test_up_prod_checks_local_images_before_starting_services(
     private.write_text(
         f"PROJECT_NAME={project}\nCOMPOSE_PROJECT_NAME={project}-prod\nAPPLICATION_SOURCE=release\n"
         f"DEPLOYMENT_STATE_PATH={state / project / 'prod'}\n"
-        "SCAFFOLD_PROFILE=react-vite\n"
+        "SCAFFOLD_PROFILE=react-vite\nREQUIRE_RELEASE_VALIDATION=1\n"
         f"SCAFFOLD_BACKUP_PROFILE={'immutable-backup' if with_backup else 'none'}\nHOST_INGRESS=1\n"
     )
     if failure != "state":
@@ -1248,7 +1261,7 @@ def test_up_prod_checks_local_images_before_starting_services(
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
     expected_failure = failure not in ("", "backup", "backup-same-revision")
     assert (result.returncode != 0) == expected_failure, result.stderr
-    calls = log.read_text()
+    calls = log.read_text() if log.exists() else ""
     assert "\nbuild " not in calls
     assert " pull backend " not in calls
     history = subprocess.check_output(
@@ -1279,12 +1292,12 @@ def test_up_prod_checks_local_images_before_starting_services(
         assert " up -d" not in calls
         assert " run --rm" not in calls
     else:
-        assert " up -d --no-build db" in calls
-        assert " run --rm --no-deps backend python -m app.manage migrate" in calls
+        assert " up -d --wait --no-build --pull never db" in calls
+        assert " run --rm --no-deps --pull never backend python -m app.manage migrate" in calls
         if expected_failure:
             assert calls.rstrip().endswith("python -m app.manage migrate")
         else:
-            assert calls.rstrip().endswith("up -d --no-build")
+            assert calls.rstrip().endswith("up -d --no-build --pull never")
         assert "\n  {\n" in history
         entry = records[-1]
         assert entry["revision"] == revision
@@ -1328,23 +1341,6 @@ def test_up_prod_checks_local_images_before_starting_services(
         (record,) = (path for path in entries.glob("*.json") if path.name != "0.json")
         assert record.stat().st_mode & 0o777 == 0o600
     assert_same_release_starts_without_evidence(command, manifest, revision, failure)
-
-
-@pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-def test_installer_can_reuse_migrations_with_an_explicit_no_pull_command(profile: str) -> None:
-    output = dry_run(profile, "deploy-release", "RELEASE_PULL=true", "COMPOSE=validated-compose")
-    assert "pull " not in output
-    assert "validated-compose" in output
-    assert "python -m app.manage migrate" in output
-    assert "python -m app.manage collectstatic" in output
-    assert output.count(" up -d --no-build\n") == 1
-    assert "--force-recreate" not in output
-
-
-def test_shared_deploy_requires_an_explicit_compose_command() -> None:
-    result = subprocess.run(["make", "deploy-release"], cwd=ROOT, capture_output=True, text=True)
-    assert result.returncode != 0
-    assert "Set COMPOSE to the intended release Compose command" in result.stderr
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])

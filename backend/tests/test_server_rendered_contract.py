@@ -118,39 +118,13 @@ def test_prod_and_ephemeral_use_the_same_recorded_release_workflow(tmp_path: Pat
     )
     prod_config = f"PROD_ENV_FILE={private}"
     up_prod = _make("--dry-run", "up-prod", prod_config).stdout
-    assert "--deployment-services" in up_prod
-    assert "deploy-release" in up_prod
-    assert f"compose_command='COMPOSE_PROJECT_NAME={project_name}-prod" in up_prod
-    assert '"COMPOSE=$compose_command"' in up_prod
-    production = _make(
-        "--dry-run",
-        "deploy-release",
-        "HOST_INGRESS=1",
-        prod_config,
-        "COMPOSE=$(COMPOSE_PROD)",
-        "RELEASE_PULL=true",
-        "RELEASE_START_FLAGS=--pull never",
-    ).stdout
     fixture = tmp_path / "ephemeral.env"
     fixture.write_text("HOST_INGRESS=0\nSCAFFOLD_PROFILE=server-rendered-django\n")
     ephemeral = _make("--dry-run", "up-ephemeral", f"EPHEMERAL_ENV_FILE={fixture}").stdout
-    for suffix, output in (("prod", production), ("ephemeral", ephemeral)):
-        assert f"COMPOSE_PROJECT_NAME={project_name}-{suffix}" in output
-        assert "profiles/server-rendered-django/backend.Dockerfile" not in output
-        assert "profiles/server-rendered-django/release-nginx.Dockerfile" not in output
-        assert "Set RELEASE_FILE" in output
-        pull_flags = " --pull never" if suffix == "prod" else ""
-        database_start = output.index(f"up -d --no-build{pull_flags} db")
-        production_check = output.index("python -m app.manage check --deploy")
-        migration = output.index("python -m app.manage migrate")
-        static_collection = output.index("python -m app.manage collectstatic --noinput --clear")
-        application_start = output.index(f"up -d --no-build{pull_flags}\n")
-        assert database_start < production_check < migration < static_collection < application_start
-    assert "standalone.compose.yml" not in production
-    assert "release-ci-only" not in production
-    assert "pull app web" not in production
-    assert "standalone.compose.yml" in ephemeral
-    assert "pull app web" not in ephemeral
+    for env_file, output in ((private, up_prod), (fixture, ephemeral)):
+        assert "scripts/up.py" in output
+        assert f'--env-file "{env_file}"' in output
+        assert "--manifest" in output
     assert "deploy/.env.prod" not in ephemeral
 
     down = _make("--dry-run", "down-prod", prod_config).stdout
@@ -204,7 +178,6 @@ def test_server_rendered_profile_exposes_django_admin() -> None:
 
 def test_server_rendered_ephemeral_wrapper_selects_the_profile(tmp_path: Path) -> None:
     script = _repository_root() / "profiles/server-rendered-django/ephemeral"
-    project_name = _repository_root().name
     fixture = tmp_path / "ephemeral.env"
     fixture.write_text(
         "HOST_INGRESS=0\nSCAFFOLD_PROFILE=server-rendered-django\nSCAFFOLD_BACKUP_PROFILE=none\n"
@@ -219,8 +192,8 @@ def test_server_rendered_ephemeral_wrapper_selects_the_profile(tmp_path: Path) -
         text=True,
     ).stdout
 
-    assert "profiles/server-rendered-django/standalone.compose.yml" in output
-    assert f"COMPOSE_PROJECT_NAME={project_name}-ephemeral" in output
+    assert "scripts/up.py" in output
+    assert f'--env-file "{fixture}"' in output
     assert "deploy/docker-compose.prod.yml" not in output
     assert "profiles/immutable-backup/compose.yml" not in output
 

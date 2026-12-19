@@ -124,7 +124,8 @@ def test_default_production_start_uses_prebuilt_backups_for_both_applications() 
         assert "profiles/immutable-backup/Dockerfile" not in startup
         assert 'docker build -f "$context"/profiles/immutable-backup/Dockerfile' in build
         assert "--platform linux/arm64 -t" in build
-        assert "profiles/immutable-backup/compose.yml" in startup
+        assert "scripts/up.py" in startup
+        assert "--manifest" in startup
         if profile == "server-rendered-django":
             assert "ephemeral-ingress" not in startup
     disabled = _make("SCAFFOLD_BACKUP_PROFILE=none", "up-prod")

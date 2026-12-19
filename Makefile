@@ -37,7 +37,7 @@ COMPOSE_PROJECT_NAME :=
 APP_HOST_DEV := $(APP_HOST)
 -include $(PROD_ENV_FILE)
 PROD_COMPOSE_PROJECT := $(or $(COMPOSE_PROJECT_NAME),$(PROD_COMPOSE_PROJECT))
-ifneq ($(filter up-ephemeral down-ephemeral rm-ephemeral ps-ephemeral logs-ephemeral shell-ephemeral console-ephemeral initialize-ephemeral integration-test-ephemeral verify-ephemeral,$(MAKECMDGOALS)),)
+ifeq ($(if $(filter down-ephemeral rm-ephemeral ps-ephemeral logs-ephemeral shell-ephemeral console-ephemeral integration-test-ephemeral,$(MAKECMDGOALS)),yes),yes)
 SCAFFOLD_PROFILE := $(or $(EPHEMERAL_APPLICATION),$(SCAFFOLD_PROFILE))
 SCAFFOLD_BACKUP_PROFILE := $(or $(EPHEMERAL_BACKUP),$(SCAFFOLD_BACKUP_PROFILE))
 endif
@@ -56,9 +56,6 @@ COMPOSE_EPHEMERAL_BASE = COMPOSE_PROJECT_NAME=$(EPHEMERAL_COMPOSE_PROJECT) \
 	$(or $(shell $(COMPOSE_FILE_RESOLVER) --env-file "$(EPHEMERAL_ENV_FILE)" --compose-arguments),$(error Unable to resolve ephemeral Compose files)) \
 	--env-file "$(EPHEMERAL_ENV_FILE)"
 COMPOSE_EPHEMERAL = $(COMPOSE_EPHEMERAL_BASE) --env-file $(RELEASE_FILE)
-RELEASE_PULL ?= compose pull $(APPLICATION_SERVICE) $(PROD_WEB_SERVICE)$(if $(BACKUP_BUILD_COMMAND), backup)
-RUN_RELEASE = compose run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) $(APPLICATION_SERVICE)
-MIGRATE_RELEASE = $(RUN_RELEASE) python -m app.manage migrate
 # Resolve production configuration before a release manifest or its images exist.
 RELEASE_CONFIG_IMAGES = RELEASE_BACKEND_IMAGE=$(RELEASE_BACKEND_TAG) RELEASE_WEB_IMAGE=$(RELEASE_WEB_TAG) \
 	RELEASE_IMAGE_PREFIX=$(RELEASE_IMAGE_PREFIX) RELEASE_REVISION=$(RELEASE_REVISION) \
@@ -88,10 +85,11 @@ DJANGO_DEV_MANAGE = $(COMPOSE_DEV) run --rm$(if $(1), $(1)) --workdir $(CONTAINE
 include $(SCAFFOLD_ROOT)profiles/$(SCAFFOLD_PROFILE)/profile.mk
 
 .DEFAULT_GOAL := help
-.PHONY: setup setup-backend
-setup: setup-backend ## Prepare Docker development dependencies from committed lockfiles
-setup-backend:
-	$(COMPOSE_DEV) build $(APPLICATION_SERVICE)
+.PHONY: setup .setup-images
+setup: .setup-images ## Prepare Docker development dependencies from committed lockfiles
+.setup-images:
+	$(COMPOSE_DEV) build
+	$(COMPOSE_DEV) pull --ignore-buildable --policy missing
 
 .PHONY: build
 RELEASE_RUNTIME_FILES = $$($(COMPOSE_FILE_RESOLVER) --env-file "$(PROD_ENV_FILE)")
@@ -201,25 +199,6 @@ clean: ## Remove regenerable tool caches
 	find . -name "__pycache__" -type d -prune -exec rm -rf {} +
 	find . -name "*.pyc" -delete
 	rm -rf backend/.pytest_cache backend/.mypy_cache
-
-.PHONY: initialize-release
-initialize-release: COMPOSE =
-initialize-release: ## Initialize the database and static volume with the recorded backend image
-	$(if $(value COMPOSE),,@echo 'Set COMPOSE to the intended release Compose command' >&2; exit 1)
-	@test -f "$(RELEASE_FILE)" || { echo 'Set RELEASE_FILE to a recorded release manifest'; exit 1; }
-	set -e; compose() { $(COMPOSE) "$$@"; }; \
-		compose config --quiet; \
-		$(RELEASE_PULL); \
-		compose up -d --no-build$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) db; \
-		$(RUN_RELEASE) python -m app.manage check --deploy; \
-		$(MIGRATE_RELEASE); \
-		$(RUN_RELEASE) python -m app.manage collectstatic --noinput --clear
-
-.PHONY: deploy-release rollback-release
-deploy-release: initialize-release ## Deploy the recorded images through normal production initialization
-	$(COMPOSE) up -d --no-build$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS))
-
-rollback-release: deploy-release ## Deploy a previously recorded release manifest
 
 .PHONY: rollback-prod
 rollback-prod: ## Restore the previous production release and snapshot; requires CONFIRM=rollback-prod
@@ -389,19 +368,26 @@ verify-ephemeral: ## Verify the running ephemeral release in its selected ingres
 %-ephemeral: ENV = EPHEMERAL
 
 restart-dev: ## Restart development services
-restart-prod: .check-prod-restart ## Restart production services
+restart-prod: ## Restart production services
 restart-dev restart-prod: restart-%:
+	$(MAKE) .check-up-$*
 	$(MAKE) down-$*
 	$(MAKE) up-$*
 
-.PHONY: .check-prod-restart
-.check-prod-restart:
-	@$(call PROD_RELEASE_HISTORY,$(COMPOSE_PROD)) $(PROD_PROMOTION_FLAGS)
-
-.PHONY: up-dev down-dev logs-dev ps-dev up-prod down-prod logs-prod
-up-dev: ## Build and start development services
-	@$(DEV_RUNTIME_IMAGES)
-	$(COMPOSE_DEV) up -d --build
+.PHONY: up-dev up-prod up-ephemeral .check-up-dev .check-up-prod down-dev logs-dev ps-dev down-prod logs-prod
+up-dev: ## Start prepared development services
+up-prod: ## Deploy the recorded production release using prepared inputs and local images
+up-ephemeral: ## Start the recorded release with test-environment inputs
+up-dev .check-up-dev: UP_MANIFEST =
+up-prod up-ephemeral .check-up-prod: UP_MANIFEST = $(RELEASE_FILE)
+up-dev up-prod up-ephemeral: up-%:
+	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
+	@python3 "$(SCAFFOLD_ROOT)scripts/up.py" --common-env-file "$(COMMON_ENV_FILE)" \
+		--env-file "$(ENV_FILE)" $(if $(UP_MANIFEST),--manifest "$(UP_MANIFEST)")
+.check-up-dev .check-up-prod: .check-up-%:
+	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
+	@python3 "$(SCAFFOLD_ROOT)scripts/up.py" --common-env-file "$(COMMON_ENV_FILE)" \
+		--env-file "$(ENV_FILE)" $(if $(UP_MANIFEST),--manifest "$(UP_MANIFEST)") --check-only
 
 down-dev: ## Stop development services and orphans while preserving volumes
 
@@ -450,7 +436,7 @@ rm-prod rm-ephemeral:
 
 logs-prod: ## Follow recent production logs
 
-.PHONY: initialize-ephemeral up-ephemeral down-ephemeral logs-ephemeral
+.PHONY: down-ephemeral logs-ephemeral
 EPHEMERAL_PROJECT_TARGETS := down-ephemeral verify-ephemeral integration-test-ephemeral
 $(EPHEMERAL_PROJECT_TARGETS): check-project
 %-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
@@ -465,19 +451,6 @@ integration-test-ephemeral: ## Check database writes and file delivery in the ep
 	@python3 "$(SCAFFOLD_ROOT)scripts/integration_test.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)" \
 		--compose env $(COMPOSE_EPHEMERAL_BASE)
 
-.PHONY: .check-release-ephemeral
-.check-release-ephemeral:
-	@$(MAKE) check-project ENV="$(ENV)"
-	@test -f "$(EPHEMERAL_ENV_FILE)" || { echo 'Run make prepare-ephemeral first.' >&2; exit 1; }
-	@set -e -o pipefail; compose() { $(COMPOSE_EPHEMERAL) "$$@"; }; \
-		$(call RELEASE_RUNTIME_IMAGES,compose) --validate-config "$(COMMON_ENV_FILE)" "$(EPHEMERAL_ENV_FILE)" >/dev/null
-
-initialize-ephemeral: .check-release-ephemeral ## Initialize test data through the recorded-release workflow
-	$(MAKE) initialize-release 'COMPOSE=$(COMPOSE_EPHEMERAL)' RELEASE_PULL=true
-
-up-ephemeral: .check-release-ephemeral ## Start the recorded release with test-environment inputs
-	$(MAKE) deploy-release 'COMPOSE=$(COMPOSE_EPHEMERAL)' RELEASE_PULL=true
-
 down-ephemeral: ## Stop ephemeral services while preserving test volumes
 
 logs-ephemeral: ## Follow recent ephemeral logs
@@ -490,22 +463,6 @@ RELEASE_RUNTIME_IMAGES = test -f "$(RELEASE_FILE)" || { \
 	--profile "$(SCAFFOLD_PROFILE)" $(if $(BACKUP_BUILD_COMMAND),--require-backup) \
 	--deployment-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)"
 PROD_INPUT_CHECK = --validate-config "$(COMMON_ENV_FILE)" "$(PROD_ENV_FILE)"
-PROD_RELEASE_HISTORY = set -e -o pipefail; runtime_images="$$( $(call RELEASE_RUNTIME_IMAGES,$(1)) $(PROD_INPUT_CHECK) )"; \
-	python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" \
-		--manifest "$(RELEASE_FILE)" \
-		--common-env-file "$(COMMON_ENV_FILE)" --env-file "$(PROD_ENV_FILE)" \
-		--compose-project "$(PROD_COMPOSE_PROJECT)" --runtime-images "$$runtime_images"
-PROD_PROMOTION_FLAGS = --promotion-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)" $(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),--backup)
-# MAKE_COMMAND avoids marking the history wrapper recursive during --dry-run.
-RUN_PROD_RELEASE = compose_command='$(COMPOSE_PROD)'; \
-		compose() { bash -c "$$compose_command \"\$$@\"" _ "$$@"; }; \
-		$(call PROD_RELEASE_HISTORY,compose) \
-		$(2) --deploy "$(MAKE_COMMAND)" $(1) \
-		"COMPOSE=$$compose_command" RELEASE_PULL=true
-
-up-prod: ## Deploy the recorded production release using prepared inputs and local images
-	@$(call RUN_PROD_RELEASE,deploy-release,$(PROD_PROMOTION_FLAGS))
-
 .PHONY: up-prod-db
 up-prod-db: ## Start only the prepared production database and wait for readiness
 	set -e -o pipefail; compose() { $(COMPOSE_PROD) "$$@"; }; \

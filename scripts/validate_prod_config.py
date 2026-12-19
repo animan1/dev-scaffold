@@ -286,7 +286,7 @@ def save_prod_input(name, value, *, path, replace=False):
     # Compose double-quoted dotenv values support JSON escapes and $$ for a
     # literal dollar. Keep existing configuration bytes and credentials intact.
     if name in ("HOST_INGRESS", "LOCAL_TLS", "HTTP_PORT", "SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE",
-                "COMPOSE_PROJECT_NAME", "APPLICATION_SOURCE"):
+                "COMPOSE_PROJECT_NAME", "APPLICATION_SOURCE", "REQUIRE_RELEASE_VALIDATION"):
         encoded = value
     else:
         encoded = json.dumps(value.replace("$", "$$"), ensure_ascii=False)
@@ -906,6 +906,7 @@ def run_configuration(options):
             identity = {
                 "COMPOSE_PROJECT_NAME": config["name"],
                 "APPLICATION_SOURCE": "checkout" if options.dev else "release",
+                "REQUIRE_RELEASE_VALIDATION": "0" if options.dev else "1",
             }
             saved = read_inputs(Path(options.env_file), identity)
             for key, value in identity.items():

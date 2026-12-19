@@ -17,7 +17,7 @@ PYTHON_PROJECT_DIR := backend
 FRONTEND_WRITE_ENV = --user "$(HOST_UID):$(HOST_GID)" --env HOME=/tmp --env COREPACK_HOME=/tmp/corepack
 # List backend prerequisites first to preserve serial execution order.
 .PHONY: setup-frontend setup-frontend-in-container
-setup: setup-backend setup-frontend
+setup: .setup-images setup-frontend
 setup-frontend: ## Install locked frontend dependencies in Docker
 	@mkdir -p "$(FRONTEND_DIR)/node_modules"
 	$(COMPOSE_DEV) run --rm --no-deps $(FRONTEND_WRITE_ENV) \

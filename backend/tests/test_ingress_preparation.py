@@ -18,7 +18,7 @@ def test_prepare_dev_persists_the_profile_used_by_bare_setup(
     root = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
     private = tmp_path / "dev.env"
     command = ["make", "--no-print-directory", f"DEV_ENV_FILE={private}"]
-    for profile, service in (("react-vite", "backend"), ("server-rendered-django", "app")):
+    for profile in ("react-vite", "server-rendered-django"):
         subprocess.run(
             [*command, "prepare-dev", f"EXTRA_ARGS=--profile {profile}"],
             cwd=root,
@@ -32,7 +32,11 @@ def test_prepare_dev_persists_the_profile_used_by_bare_setup(
             if line.startswith("SCAFFOLD_PROFILE=")
         ] == [f"SCAFFOLD_PROFILE={profile}"]
         output = subprocess.check_output([*command, "--dry-run", "setup"], cwd=root, text=True)
-        assert f" build {service}\n" in output
+        assert " build\n" in output
+        assert "pull --ignore-buildable --policy missing" in output
+        assert ("profiles/server-rendered-django/compose.yml" in output) == (
+            profile == "server-rendered-django"
+        )
 
 
 def test_saved_tls_mode_selects_the_production_verification_url(
@@ -217,6 +221,7 @@ def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(
     assert inputs["HTTPS_PORT"] == "28445"
     assert inputs["COMPOSE_PROJECT_NAME"] == "tenant-ephemeral"
     assert inputs["APPLICATION_SOURCE"] == "release"
+    assert inputs["REQUIRE_RELEASE_VALIDATION"] == "0"
     assert Path(inputs["DEPLOYMENT_STATE_PATH"].strip('"')).is_dir()
     assert inputs["DJANGO_CSRF_TRUSTED_ORIGINS"] == "https://tenant.example"
     assert Path(inputs["BACKUP_PUBLICATION_PATH"]).stat().st_mode & 0o7777 == 0o2770

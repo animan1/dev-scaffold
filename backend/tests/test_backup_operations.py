@@ -486,14 +486,13 @@ def test_setup_builds_and_up_dev_checks_the_configured_backup_image(tmp_path: Pa
     enabled = _make(*common, f"DEV_ENV_FILE={env_file}", "up-dev").stdout
     setup = _make(*common, f"DEV_ENV_FILE={env_file}", "setup").stdout
     env_file.write_text("DEV_COMPOSE_PROFILES=\n")
-    disabled = _make(*common, f"DEV_ENV_FILE={env_file}", "up-dev").stdout
-    assert "profiles/immutable-backup/development.compose.yml" in enabled
-    assert "docker image inspect" in enabled
-    assert "Run make setup" in enabled
+    disabled = _make(*common, f"DEV_ENV_FILE={env_file}", "setup").stdout
+    assert "profiles/immutable-backup/development.compose.yml" in setup
+    assert "scripts/up.py" in enabled
     assert "docker build -f profiles/immutable-backup/Dockerfile" not in enabled
     assert "docker build -f profiles/immutable-backup/Dockerfile" in setup
     assert "-backup:dev" in setup
-    assert "--profile backup" in enabled
+    assert "--profile backup" in setup
     assert "profiles/immutable-backup/development.compose.yml" not in disabled
     assert f' --env-file "{env_file}"' in disabled
 
@@ -559,6 +558,7 @@ def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
     assert "DEV_COMPOSE_PROFILES=\n" in prepared
     assert "COMPOSE_PROJECT_NAME=dev-scaffold-dev\n" in prepared
     assert "APPLICATION_SOURCE=checkout\n" in prepared
+    assert "REQUIRE_RELEASE_VALIDATION=0\n" in prepared
     state = tmp_path.resolve() / "state/dev-scaffold" / _repository_root().name / "dev"
     assert f'DEPLOYMENT_STATE_PATH="{state}"\n' in prepared
     assert state.is_dir()
@@ -575,7 +575,7 @@ def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
     assert repeat.returncode == 0, repeat.stderr
     assert (
         env_file.read_text() == existing + f'\nDEPLOYMENT_STATE_PATH="{state}"\n'
-        "\nCOMPOSE_PROJECT_NAME=dev-scaffold-dev\n\nAPPLICATION_SOURCE=checkout\n"
+        "\nCOMPOSE_PROJECT_NAME=dev-scaffold-dev\n\nAPPLICATION_SOURCE=checkout\n\nREQUIRE_RELEASE_VALIDATION=0\n"
     )
     assert "preserve-me" not in repeat.stdout
 

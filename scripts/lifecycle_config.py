@@ -68,6 +68,7 @@ class ComposeSettings:
     profile: str
     backup_profile: str
     application_source: str
+    require_release_validation: str
     compose_project: str
     postgres: bool
     development_profiles: tuple[str, ...]
@@ -80,7 +81,7 @@ def load_compose_settings(common, private, manifest=None):
     keys = (
         "SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE", "DATABASE_URL", "DEV_COMPOSE_PROFILES",
         "HOST_INGRESS", "HOST_INGRESS_HOST", "MONITORING",
-        "APPLICATION_SOURCE", "COMPOSE_PROJECT_NAME", "DEPLOYMENT_STATE_PATH",
+        "APPLICATION_SOURCE", "COMPOSE_PROJECT_NAME", "DEPLOYMENT_STATE_PATH", "REQUIRE_RELEASE_VALIDATION",
     )
     values = load_inputs(common, private, keys) if private else read_inputs(common, keys)
     profile = require_input(values, "SCAFFOLD_PROFILE", common, private)
@@ -95,6 +96,7 @@ def load_compose_settings(common, private, manifest=None):
         profile=profile,
         backup_profile=backup,
         application_source=values.get("APPLICATION_SOURCE", ""),
+        require_release_validation=values.get("REQUIRE_RELEASE_VALIDATION", ""),
         compose_project=values.get("COMPOSE_PROJECT_NAME", ""),
         postgres=urlsplit(values.get("DATABASE_URL", "")).scheme in ("postgres", "postgresql"),
         development_profiles=tuple(values.get("DEV_COMPOSE_PROFILES", "").split()),
@@ -155,6 +157,7 @@ def fixture_configuration(path, common, example, *, project, host_ingress, profi
         "SCAFFOLD_BACKUP_PROFILE": backup,
         "COMPOSE_PROJECT_NAME": project,
         "APPLICATION_SOURCE": "release",
+        "REQUIRE_RELEASE_VALIDATION": "0",
         "HTTP_PORT": require_port(inputs["HTTP_PORT"], "HTTP_PORT"),
         "HTTPS_PORT": require_port(inputs["HTTPS_PORT"], "HTTPS_PORT"),
         "RELEASE_BIND_ADDRESS": "127.0.0.1",
