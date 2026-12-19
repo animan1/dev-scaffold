@@ -83,20 +83,16 @@ def test_react_release_path_remains_selected_by_the_react_profile(tmp_path: Path
     verify = _make("react-vite", "--dry-run", "up-ephemeral", "verify-ephemeral", env_file)
     integration = _make("react-vite", "--dry-run", "integration-test-ephemeral", env_file)
     logs = _make("react-vite", "--dry-run", "logs-ephemeral", env_file)
-    initialize = _make("react-vite", "--dry-run", "initialize-release", "COMPOSE=$(COMPOSE_PROD)")
 
     assert 'backend/Dockerfile" --target prod' in build
     assert 'docker build -f "$context/deploy/nginx/Dockerfile"' in build
     assert "profiles/server-rendered-django" not in build
-    assert "deploy/docker-compose.release.yml" in verify
-    assert "--env-file deploy/releases/" in verify
+    assert "scripts/up.py" in verify
+    assert "--manifest" in verify
     assert "scripts/integration_test.py" in integration
     assert "docker-compose.release.yml" in integration
     assert "docker-compose.release.yml" in logs
     assert "logs -f --tail=200" in logs
-    assert "pull backend nginx" in initialize
-    assert "run --rm --no-deps backend python -m app.manage migrate" in initialize
-    assert "collectstatic --noinput --clear" in initialize
 
 
 @pytest.mark.parametrize(
@@ -355,13 +351,21 @@ def test_shared_lifecycle_commands_select_each_requested_environment(
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-def test_restart_aborts_before_startup_when_teardown_fails(profile: str) -> None:
+def test_restart_aborts_before_startup_when_teardown_fails(profile: str, tmp_path: Path) -> None:
+    recursive_make = tmp_path / "make"
+    recursive_make.write_text(
+        "#!/bin/sh\n"
+        'case "$1" in .check-up-dev) exit 0 ;; esac\n'
+        f'exec {shlex.quote(shutil.which("make") or "make")} "$@"\n'
+    )
+    recursive_make.chmod(0o755)
     result = subprocess.run(
         [
             "make",
             "--no-print-directory",
             f"SCAFFOLD_PROFILE={profile}",
             "COMPOSE_DEV=false",
+            f"MAKE={recursive_make}",
             "restart-dev",
         ],
         cwd=_repository_root(),
@@ -370,7 +374,7 @@ def test_restart_aborts_before_startup_when_teardown_fails(profile: str) -> None
     )
     assert result.returncode != 0
     assert "false down --remove-orphans" in result.stdout
-    assert "up-dev" not in result.stdout
+    assert "make up-dev" not in result.stdout
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
@@ -604,16 +608,8 @@ def test_server_rendered_release_path_builds_and_tests_its_exact_images(tmp_path
     assert "deploy/nginx/Dockerfile" not in build
     assert "--backend-user app" in build
     assert "--web-user nginx" in build
-    assert "profiles/server-rendered-django/release.compose.yml" in verify
-    db_start = verify.index("up -d --no-build db")
-    production_check = verify.index("python -m app.manage check --deploy")
-    migration = verify.index("python -m app.manage migrate")
-    static_collection = verify.index("python -m app.manage collectstatic --noinput --clear")
-    application_start = verify.index("up -d --no-build\n")
-    assert db_start < production_check < migration < static_collection < application_start
-    assert verify.count("run --rm --no-deps app") == 3
-    assert "up -d --no-build db app" not in verify
-    assert "exec -T app python -m app.manage migrate" not in verify
+    assert "scripts/up.py" in verify
+    assert "--manifest" in verify
     assert "scripts/verify.py" in smoke
     assert "scripts/integration_test.py" in integration
     assert "profiles/server-rendered-django/standalone.compose.yml" in integration
@@ -627,12 +623,9 @@ def test_server_rendered_release_preserves_manifest_deploy_and_rollback_contract
 
     for target in (
         "build",
-        "initialize-ephemeral",
-        "initialize-release",
         "verify-ephemeral",
         "publish",
-        "deploy-release",
-        "rollback-release",
+        "rollback-prod",
         "down-ephemeral",
         "logs-ephemeral",
     ):
@@ -640,31 +633,32 @@ def test_server_rendered_release_preserves_manifest_deploy_and_rollback_contract
     assert "RELEASE_BACKEND_IMAGE=%s" in makefile
     assert "RELEASE_WEB_IMAGE=%s" in makefile
     assert "docker image inspect" in makefile
-    assert "deploy-release: initialize-release" in makefile
-    assert "rollback-release: deploy-release" in makefile
+    assert "up-%:" in makefile
 
 
 @pytest.mark.parametrize(
-    ("target", "extra_arguments", "stale"),
+    ("target", "extra_arguments", "failure"),
     (
         (
             "up-ephemeral",
             ("EPHEMERAL_ENV_FILE={ci_env_file}", "RELEASE_FILE={release_file}"),
-            False,
+            "migration",
         ),
         (
             "up-ephemeral",
             ("EPHEMERAL_ENV_FILE={ci_env_file}", "RELEASE_FILE={release_file}"),
-            True,
+            "revision",
         ),
-        ("deploy-release", ("RELEASE_FILE={release_file}", "COMPOSE=$(COMPOSE_PROD)"), False),
+        ("up-dev", ("DEV_ENV_FILE={ci_env_file}",), "migration"),
+        ("up-dev", ("DEV_ENV_FILE={ci_env_file}",), "image"),
+        ("up-dev", ("DEV_ENV_FILE={ci_env_file}",), ""),
     ),
 )
-def test_failed_migration_never_starts_a_persistent_application(
+def test_startup_requires_prepared_images_and_successful_migration(
     tmp_path: Path,
     target: str,
     extra_arguments: tuple[str, ...],
-    stale: bool,
+    failure: str,
 ) -> None:
     docker_log = tmp_path / "docker.log"
     fake_docker = tmp_path / "docker"
@@ -682,25 +676,27 @@ def test_failed_migration_never_starts_a_persistent_application(
         'case "$*" in\n'
         + config_check
         + '  *" config --format json") printf "%s\\n" "$COMPOSE_JSON" ;;\n'
-        f"  image*) echo linux/arm64 {image} ;;\n"
-        '  *"run --rm --no-deps app python -m app.manage migrate"*) exit 23 ;;\n'
+        f'  *"config --images") echo {image} ;;\n'
+        f"  image*) echo linux/arm64 {image}; [ '{failure}' != image ] ;;\n"
+        f'  *"app.manage migrate"*) [ "{failure}" != migration ] ;;\n'
         "esac\n"
     )
     fake_docker.chmod(0o755)
     release_file = tmp_path / "release.env"
     release_file.write_text(
         f"SCAFFOLD_PROFILE=server-rendered-django\nRELEASE_BACKEND_IMAGE={image}\n"
-        f"RELEASE_WEB_IMAGE={image}\nRELEASE_REVISION={'0' * 40 if stale else revision}\n"
+        f"RELEASE_WEB_IMAGE={image}\nRELEASE_REVISION={'0' * 40 if failure == 'revision' else revision}\n"
         "RELEASE_IMAGE_PREFIX=local/app\n"
     )
-    prod_file = tmp_path / "production.env"
-    prod_file.write_text(
-        "POSTGRES_USER=app\nPOSTGRES_PASSWORD=test-only\nPOSTGRES_DB=app\n"
-        "HOST_INGRESS=1\nSCAFFOLD_PROFILE=server-rendered-django\nSCAFFOLD_BACKUP_PROFILE=none\n"
-    )
+    state = tmp_path / "state"
+    state.mkdir(mode=0o700)
+    suffix = target.removeprefix("up-")
+    source = "checkout" if suffix == "dev" else "release"
     ci_env_file = tmp_path / "release-ci.env"
     ci_env_file.write_text(
         "HOST_INGRESS=1\nSCAFFOLD_PROFILE=server-rendered-django\nSCAFFOLD_BACKUP_PROFILE=none\n"
+        f"COMPOSE_PROJECT_NAME={_repository_root().name}-{suffix}\nAPPLICATION_SOURCE={source}\n"
+        f"DEPLOYMENT_STATE_PATH={state}\nREQUIRE_RELEASE_VALIDATION=0\n"
     )
     arguments = tuple(
         argument.format(release_file=release_file, ci_env_file=ci_env_file)
@@ -742,7 +738,6 @@ def test_failed_migration_never_starts_a_persistent_application(
             "--no-print-directory",
             "SCAFFOLD_PROFILE=server-rendered-django",
             "SCAFFOLD_BACKUP_PROFILE=none",
-            f"PROD_ENV_FILE={prod_file}",
             target,
             *arguments,
         ],
@@ -753,28 +748,35 @@ def test_failed_migration_never_starts_a_persistent_application(
         env=environment,
     )
 
-    assert result.returncode != 0
+    assert (result.returncode != 0) == bool(failure), result.stderr
     commands = docker_log.read_text().splitlines()
-    if stale:
+    if failure == "revision":
         assert "recorded release revision does not match HEAD" in result.stderr
         assert all(" config --format json" in command for command in commands)
         return
-    suffix = "ephemeral" if target == "up-ephemeral" else "prod"
+    if failure == "image":
+        assert "Run make setup" in result.stderr
+        assert not any(" up " in command or " run " in command for command in commands)
+        return
     assert all(
         command.startswith(f"{_repository_root().name}-{suffix} ")
         for command in commands
         if " compose " in command
     )
     database_start = next(
-        index for index, command in enumerate(commands) if "up -d --no-build db" in command
+        index
+        for index, command in enumerate(commands)
+        if "up -d --wait --no-build --pull never db" in command
     )
     failed_migration = next(
         index
         for index, command in enumerate(commands)
-        if "run --rm --no-deps app python -m app.manage migrate" in command
+        if "run --rm --no-deps --pull never app python -m app.manage migrate" in command
     )
     assert database_start < failed_migration
-    assert not any(command.endswith("up -d --no-build") for command in commands)
+    assert any(command.endswith("up -d --no-build --pull never") for command in commands) == (
+        not failure
+    )
     assert not any("exec -T app" in command for command in commands)
 
 

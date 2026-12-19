@@ -37,7 +37,7 @@ application work. Once a project contains real code, use the separate
 ## Quickstart
 
 Compose projects default to `<project>-dev` for development, `<project>-prod`
-for production (including `deploy-release`), and `<project>-ephemeral` for release
+for production, and `<project>-ephemeral` for release
 testing. `PROJECT_NAME` defaults to the checkout directory name. Each environment
 sets its own Compose project explicitly; a global `COMPOSE_PROJECT_NAME` does not
 select the environment.
@@ -152,33 +152,30 @@ digests match GHCR. The public health endpoint reports release identity so
 deployment automation can compare environments without application-data
 access.
 
-Download that run's `release-<sha>` artifact onto the host. Keep the project's
-production configuration in `deploy/.env.prod`, then deploy without building:
+Keep the project's production configuration in `deploy/.env.prod`, then
+download the release for the checked-out revision and deploy without building:
 
 ```bash
-make deploy-release COMPOSE='$(COMPOSE_PROD)' RELEASE_FILE=/path/to/release-<sha>.env
+make download
+make up-prod
 ```
 
 The same workflow can run on a development laptop using production images.
-`make build RELEASE_PLATFORM=linux/arm64` builds both images and
-records their verified content IDs in `RELEASE_FILE`, without publishing them.
-Use the machine's destination platform. For this repository's existing laptop
-dummy, use the actual production workflow without a second Compose project:
+`make ci-ephemeral` builds and validates the local release without publishing
+it. For this repository's existing laptop dummy, save `HOST_INGRESS=0`,
+`LOCAL_TLS=1`, `HTTP_PORT=18080` and `HTTPS_PORT=18443` in the production env:
 
 ```bash
-make prepare-prod HOST_INGRESS=0 LOCAL_TLS=1 PROD_COMPOSE_PROJECT=dev-scaffold
-make build RELEASE_PLATFORM=linux/arm64
-make release-bundle-config HOST_INGRESS=0 PROD_COMPOSE_PROJECT=dev-scaffold RELEASE_BIND_ADDRESS=127.0.0.1 HTTP_PORT=18080 HTTPS_PORT=18443 RELEASE_CONFIG_FILE=.tmp/private-release-compose.json
-make deploy-release COMPOSE='$(COMPOSE_PROD)' HOST_INGRESS=0 PROD_COMPOSE_PROJECT=dev-scaffold RELEASE_BIND_ADDRESS=127.0.0.1 HTTP_PORT=18080 HTTPS_PORT=18443 RELEASE_PULL=true
-make verify-prod HOST_INGRESS=0 PROD_COMPOSE_PROJECT=dev-scaffold
+make prepare-prod
+make ci-ephemeral
+make up-prod
+make verify-prod
 ```
 
 Run from the existing `dev-scaffold` checkout, with its private `deploy/.env.prod`
 prepared for the laptop and `localhost` in its allowed hosts. The existing
-backend/proxy are replaced by production images under the same project; this
-is an intentional deployment, not ordinary development smoke. Existing
-PostgreSQL volumes remain in place. The development SQLite file remains on
-disk; switching to production PostgreSQL does not migrate SQLite data.
+production backend/proxy are started under the production Compose project.
+Existing production PostgreSQL volumes remain in place.
 Port 18080 avoids the laptop's existing Cuplr listener on 8080 and redirects to
 the same Nginx service's configured HTTPS listener (`HTTPS_PORT`). The browser
 health URL includes that port (`/api/health` is not a route).
@@ -194,29 +191,26 @@ application certificates, and run `make prepare-prod` to validate them.
 These commands
 leave the dummy running; do not use volume-deleting CI cleanup on it.
 Downstream applications supply their own existing project name, private
-configuration and ingress settings. `RELEASE_PULL=true` uses the local
-images; the initialization, migrations and service startup are the same recipe
-used for a registry release. `make up-dev` remains the development-server workflow.
+configuration and ingress settings. Initialization, migrations and service
+startup use the same locally available images whether built or downloaded.
+`make up-dev` remains the development-server workflow.
 
 `release-bundle-config` is machine-readable and can contain resolved credentials.
 For a local review, pass `RELEASE_CONFIG_FILE=/absolute/private-compose.json` to
 save it privately instead of displaying it. Keep that file out of version control.
 
-For `server-rendered-django`, the `deploy-release` recipe depends on the
-profile's explicit `initialize-release` operation. That operation pulls the
-recorded digests, starts PostgreSQL and the recorded backend image with
-`--no-build`, runs `migrate`, and runs `collectstatic --clear` to populate even
-a fresh static volume. Deployment then starts the complete recorded image set.
-The React profile retains its existing release recipe. The server-rendered
+`up-prod` starts PostgreSQL, runs `migrate`, and runs `collectstatic --clear`
+when a shared static volume is configured. Deployment then starts the
+complete recorded image set. The server-rendered
 Compose project retains the PostgreSQL and uploaded-media volumes across
 releases and rollbacks, and Nginx can continue serving static and media files
 while Gunicorn is restarted. Registry login is host- and project-specific;
 authenticate the host only to the GHCR packages belonging to that project.
 
-Rollback is selection of an older retained manifest, not a rebuild:
+Rollback restores the previous release and its recorded database snapshot:
 
 ```bash
-make rollback-release COMPOSE='$(COMPOSE_PROD)' RELEASE_FILE=/path/to/previous-release.env
+make rollback-prod CONFIRM=rollback-prod
 ```
 
 The monitoring package also includes the staged-release comparison proven in
@@ -267,11 +261,11 @@ make down-prod
 with normal certificate verification. Set `PROD_HTTPS_URL` for a custom HTTPS
 endpoint or port.
 
-Digest-pinned deployments use the same opt-in flag:
+Digest-pinned deployments use the same saved ingress settings:
 
 ```bash
-make deploy-release COMPOSE='$(COMPOSE_PROD)' HOST_INGRESS=1 HTTP_PORT=18080 \
-  RELEASE_FILE=/path/to/release-<sha>.env
+make download
+make up-prod
 ```
 
 Configure the host ingress to route `app.example.com` to
@@ -290,7 +284,7 @@ another service name without copying the template. Substitution is deliberately
 restricted to `BACKEND_HOST`, preserving Nginx runtime variables such as `$host`
 and `$remote_addr`. API and Django admin requests go to that backend, while
 static files, built frontend assets, and client-side routes remain owned by
-Nginx. When `up-prod` or `deploy-release` replaces the backend, Compose restarts
+Nginx. When `up-prod` replaces the backend, Compose restarts
 Nginx so it resolves the new container address. Its bare `/admin` redirect
 remains relative so the private HTTP origin never downgrades the public HTTPS
 scheme.

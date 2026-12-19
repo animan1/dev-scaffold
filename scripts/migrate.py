@@ -15,32 +15,40 @@ from release_bundle import Rejected
 from validate_prod_config import ConfigurationError, validate_runtime, validate_state_path, verify_deployment_state
 
 
+def validate_application(settings, config):
+    profile = PROFILES[settings.profile]
+    if settings.manifest:
+        return check_deployment(
+            config, settings.manifest, settings.profile, (profile.application, profile.web),
+            "backup" in config["services"], settings,
+        )
+    validate_runtime(config, settings, profile.application)
+    return None
+
+
+def database_command(compose, services):
+    if "db" in services:
+        return [*compose, "up", "-d", "--wait", "--no-build", "--pull", "never", "db"]
+    return None
+
+
+def application_command(compose, settings, *arguments):
+    return [*compose, "run", "--rm", "--no-deps", "--pull", "never",
+            PROFILES[settings.profile].application, "python", "-m", "app.manage", *arguments]
+
+
 def migrate(settings):
     compose = compose_command(settings)
     directory = validate_state_path(settings.state_path)
     verify_deployment_state(directory)
-    profile = PROFILES[settings.profile]
     with (directory / "deployment.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         config = json.loads(subprocess.check_output([*compose, "config", "--format", "json"], text=True))
         services = config["services"]
-        with_backup = "backup" in services
-        runtime = None
-        if settings.manifest:
-            runtime = check_deployment(
-                config, settings.manifest, settings.profile, (profile.application, profile.web), with_backup, settings,
-            )
-        else:
-            validate_runtime(config, settings, profile.application)
-        command = [*compose, "run", "--rm", "--no-deps", "--pull", "never", profile.application,
-                   "python", "-m", "app.manage", "migrate"]
-        database_command = (
-            [*compose, "up", "-d", "--wait", "--no-build", "--pull", "never", "db"]
-            if "db" in services and not with_backup else None
-        )
+        runtime = validate_application(settings, config)
         return deploy(
-            directory, settings, command, with_backup, runtime,
-            True, None, database_command=database_command,
+            directory, settings, [application_command(compose, settings, "migrate")],
+            "backup" in services, runtime, True, None, database_command=database_command(compose, services),
         )
 
 

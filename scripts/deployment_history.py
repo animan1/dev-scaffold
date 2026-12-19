@@ -204,7 +204,7 @@ def retain_release(directory, attempt, previous, manifest):
 def deploy(
     directory,
     settings,
-    command,
+    commands,
     with_backup,
     runtime_images,
     migration_only,
@@ -240,10 +240,10 @@ def deploy(
             last.get(key) != entry[key] for key in ("revision", "runtime_images")
         ):
             validate_evidence(manifest, values["SCAFFOLD_PROFILE"], entry, services)
-    if not command:
+    if not commands:
         return 0
     entries.mkdir(mode=0o700, exist_ok=True)
-    previous = previous_deployment(entries, compose_project) if with_backup and manifest else None
+    previous = previous_deployment(entries, compose_project) if with_backup else None
     attempt = uuid4().hex
     destination = entries / f"{now}-{attempt}.json"
     write_json_atomic(destination, entry)
@@ -260,7 +260,7 @@ def deploy(
             )
             entry["resumed_after"] = previous["revision"]
             entry["snapshot"] = take_snapshot(settings)
-        elif previous and previous["revision"] != entry["revision"]:
+        elif manifest and previous and previous["revision"] != entry["revision"]:
             entry["previous"] = {"revision": previous["revision"], "images": previous["images"]}
             entry["previous"]["artifacts"] = retain_release(directory, attempt, previous, manifest)
             tag = f"rollback:{attempt}"
@@ -268,34 +268,28 @@ def deploy(
                 settings, tag, previous_rollback_tag(entries, compose_project)
             )
             entry["rollback_tag"] = tag
-        elif with_backup and migration_only:
+        elif with_backup and (migration_only or (previous and not manifest)):
             entry["snapshot"] = take_snapshot(settings)
         entry["deployment_started"] = True
         write_json_atomic(destination, entry)
-        if database_command:
+        if database_command and not entry.get("snapshot"):
             subprocess.run(database_command, check=True)
-        result = subprocess.run(command, check=False)
+        for command in commands:
+            subprocess.run(command, check=True)
     except (ConfigurationError, KeyError, ValueError, OSError, Rejected, subprocess.CalledProcessError):
         entry["outcome"] = "failed"
         write_json_atomic(destination, entry)
         raise
-    entry["outcome"] = "failed" if result.returncode else "succeeded"
+    entry["outcome"] = "succeeded"
     write_json_atomic(destination, entry)
-    return result.returncode if result.returncode >= 0 else 128 - result.returncode
+    return 0
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("state", type=Path, nargs="?")
-    parser.add_argument("--manifest", type=Path)
     parser.add_argument("--common-env-file", type=Path)
     parser.add_argument("--env-file", type=Path)
-    parser.add_argument("--compose-project")
-    parser.add_argument("--runtime-images", type=json.loads)
-    parser.add_argument("--backup", action="store_true")
-    parser.add_argument("--migration-only", action="store_true")
-    parser.add_argument("--promotion-services", nargs=2, metavar=("BACKEND", "WEB"))
-    parser.add_argument("--deploy", nargs=argparse.REMAINDER)
     parser.add_argument("--remove-release-records", action="store_true")
     parser.add_argument("--remove", nargs=argparse.REMAINDER)
     options = parser.parse_args()
@@ -311,25 +305,6 @@ def main():
             with (directory / "deployment.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 remove_environment(directory, options.remove, options.remove_release_records)
-        elif options.deploy or options.promotion_services:
-            if not (options.manifest and options.compose_project and options.common_env_file and options.env_file):
-                parser.error("production preflight requires the manifest, Compose project and prepared configuration")
-            settings = load_compose_settings(options.common_env_file, options.env_file, options.manifest)
-            directory = validate_state_path(settings.state_path)
-            verify_deployment_state(directory)
-            if settings.compose_project != options.compose_project:
-                raise Rejected("Prepared COMPOSE_PROJECT_NAME does not match the selected project. Run make prepare-<env>.")
-            with (directory / "deployment.lock").open("a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-                return deploy(
-                    directory,
-                    settings,
-                    options.deploy,
-                    options.backup,
-                    options.runtime_images,
-                    options.migration_only,
-                    options.promotion_services,
-                )
         else:
             if not (options.common_env_file and options.env_file):
                 parser.error("history requires the common and prepared environment files")

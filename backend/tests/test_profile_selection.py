@@ -60,7 +60,7 @@ def test_committed_profile_selects_its_make_and_ci_contracts(
     assert metadata["selected"]["application"] == selected_profile
     assert metadata["selected"]["backup"] == "immutable-backup"
     assert metadata["validation"]["application"] == ci_profiles
-    assert expected_compose[selected_profile] in _make(*inputs, "--dry-run", "up-dev").stdout
+    assert expected_compose[selected_profile] in _make(*inputs, "--dry-run", "setup").stdout
 
 
 def test_unknown_profile_requires_its_own_implementation() -> None:
@@ -244,13 +244,12 @@ def test_typecheck_runs_frontend_only_when_applicable_and_python_passes(
     assert log.read_text().splitlines() == expected
 
 
-@pytest.mark.parametrize(
-    ("profile", "service"), [("react-vite", "backend"), ("server-rendered-django", "app")]
-)
-def test_setup_builds_development_dependencies(profile: str, service: str) -> None:
+@pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
+def test_setup_builds_development_dependencies(profile: str) -> None:
     output = _make(f"SCAFFOLD_PROFILE={profile}", "--dry-run", "setup").stdout
 
-    assert f"build {service}\n" in output
+    assert " build\n" in output
+    assert "pull --ignore-buildable --policy missing" in output
     assert " up " not in output
     assert ("setup-frontend-in-container" in output) == (profile == "react-vite")
 

@@ -243,7 +243,7 @@ def test_local_tls_preparation_requires_opt_in_and_covers_browser_hosts(
     subprocess.run(command, cwd=tmp_path, capture_output=True, check=True)
     state = Path(os.environ["XDG_STATE_HOME"]) / "dev-scaffold" / tmp_path.name / "prod"
     saved += f'\nDEPLOYMENT_STATE_PATH="{state.resolve()}"\n'
-    saved += f"\nCOMPOSE_PROJECT_NAME={tmp_path.name}-prod\n\nAPPLICATION_SOURCE=release\n"
+    saved += f"\nCOMPOSE_PROJECT_NAME={tmp_path.name}-prod\n\nAPPLICATION_SOURCE=release\n\nREQUIRE_RELEASE_VALIDATION=1\n"
     assert state.is_dir()
     assert state.stat().st_mode & 0o777 == 0o700
     (state / "existing-record").write_text("preserve")
@@ -311,6 +311,7 @@ def test_prepare_prod_generates_private_inputs_and_revalidates_without_overwriti
     original = private_env.read_bytes()
     assert f"COMPOSE_PROJECT_NAME={tmp_path.name}-prod\n".encode() in original
     assert b"APPLICATION_SOURCE=release\n" in original
+    assert b"REQUIRE_RELEASE_VALIDATION=1\n" in original
     assert private_env.stat().st_mode & 0o077 == 0
     assert not (tmp_path / "deploy/nginx/certs").exists()
     assert not (tmp_path / "deploy/releases").exists()
