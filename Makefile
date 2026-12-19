@@ -37,7 +37,9 @@ COMPOSE_PROJECT_NAME :=
 APP_HOST_DEV := $(APP_HOST)
 -include $(PROD_ENV_FILE)
 PROD_COMPOSE_PROJECT := $(or $(COMPOSE_PROJECT_NAME),$(PROD_COMPOSE_PROJECT))
-ifeq ($(filter down-ephemeral rm-ephemeral ps-ephemeral logs-ephemeral shell-ephemeral console-ephemeral integration-test-ephemeral verify-ephemeral,$(MAKECMDGOALS)),$(or $(MAKECMDGOALS),help))
+ifeq ($(filter down-ephemeral rm-ephemeral ps-ephemeral logs-ephemeral shell-ephemeral console-ephemeral integration-test-ephemeral,$(MAKECMDGOALS)),)
+# Refactored targets read profiles from their environment files.
+else
 SCAFFOLD_PROFILE := $(or $(EPHEMERAL_APPLICATION),$(SCAFFOLD_PROFILE))
 SCAFFOLD_BACKUP_PROFILE := $(or $(EPHEMERAL_BACKUP),$(SCAFFOLD_BACKUP_PROFILE))
 endif
