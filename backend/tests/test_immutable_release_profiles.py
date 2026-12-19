@@ -152,15 +152,18 @@ def test_compose_resolution_keeps_profile_files_and_backup_overlay_order(
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 def test_environment_namespaces_do_not_inherit_global_compose_project(
-    profile: str, monkeypatch: pytest.MonkeyPatch
+    profile: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("COMPOSE_PROJECT_NAME", "tenant-prod")
+    unprepared = [
+        f"{env.upper()}_ENV_FILE={tmp_path / f'{env}.env'}" for env in ("dev", "prod", "ephemeral")
+    ]
     for suffix, targets in (
         ("dev", ("up-dev", "down-dev", "rm-dev", "logs-dev", "ps-dev")),
         ("prod", ("up-prod", "down-prod", "prepare-prod")),
         ("ephemeral", ("up-ephemeral", "logs-ephemeral", "down-ephemeral")),
     ):
-        output = _make(profile, "PROJECT_NAME=tenant", "--dry-run", *targets)
+        output = _make(profile, "PROJECT_NAME=tenant", "--dry-run", *unprepared, *targets)
         projects = re.findall(r"(?:^|\s)COMPOSE_PROJECT_NAME=([^\s]+)", output)
         assert projects
         assert set(projects) == {f"tenant-{suffix}"}
@@ -315,16 +318,25 @@ def test_release_configuration_resolves_production_project_and_volumes(
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-def test_shared_lifecycle_commands_select_each_requested_environment(profile: str) -> None:
+def test_shared_lifecycle_commands_select_each_requested_environment(
+    profile: str, tmp_path: Path
+) -> None:
     default_dev = _make(profile, "--dry-run", "verify-dev")
     assert "scripts/verify.py" in default_dev
     assert "deploy/.env.common" in default_dev
     assert '"deploy/.env.dev"' in default_dev
+    prepared = []
+    for env in ("dev", "prod", "ephemeral"):
+        private = tmp_path / f"{env}.env"
+        private.write_text(
+            f"COMPOSE_PROJECT_NAME=tenant-{env}\nAPPLICATION_SOURCE={'checkout' if env == 'dev' else 'release'}\n"
+        )
+        prepared.append(f"{env.upper()}_ENV_FILE={private}")
     for command in ("down", "logs", "ps"):
         output = _make(
             profile,
             "--dry-run",
-            "PROJECT_NAME=tenant",
+            *prepared,
             *(f"{command}-{env}" for env in ("dev", "prod", "ephemeral")),
         )
         assert re.findall(r"COMPOSE_PROJECT_NAME=([^\s]+)", output) == [

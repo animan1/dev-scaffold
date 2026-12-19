@@ -4,9 +4,12 @@ EPHEMERAL_ENV_FILE ?= $(CURDIR)/.tmp/ephemeral.env
 PROD_ENV_FILE ?= deploy/.env.prod
 # Capture the fixture's ingress mode before loading dev and prod settings.
 SAVED_PROD_ENV_FILE := $(PROD_ENV_FILE)
+COMPOSE_PROJECT_NAME :=
 -include $(EPHEMERAL_ENV_FILE)
 EPHEMERAL_APPLICATION := $(SCAFFOLD_PROFILE)
 EPHEMERAL_BACKUP := $(SCAFFOLD_BACKUP_PROFILE)
+EPHEMERAL_PROJECT_INPUT := $(COMPOSE_PROJECT_NAME)
+COMPOSE_PROJECT_NAME :=
 PROD_ENV_FILE := $(SAVED_PROD_ENV_FILE)
 DATABASE_URL :=
 include $(COMMON_ENV_FILE)
@@ -15,7 +18,7 @@ PROJECT_NAME ?= $(notdir $(CURDIR))
 DIFF_BASE ?= origin/main
 DEV_COMPOSE_PROJECT ?= $(PROJECT_NAME)-dev
 PROD_COMPOSE_PROJECT ?= $(PROJECT_NAME)-prod
-EPHEMERAL_COMPOSE_PROJECT ?= $(PROJECT_NAME)-ephemeral
+EPHEMERAL_COMPOSE_PROJECT ?= $(or $(EPHEMERAL_PROJECT_INPUT),$(PROJECT_NAME)-ephemeral)
 RELEASE_IMAGE_PREFIX ?= local/$(PROJECT_NAME)
 RELEASE_REVISION ?= $(shell git rev-parse HEAD)
 RELEASE_BACKEND_TAG ?= $(RELEASE_IMAGE_PREFIX)-backend:$(RELEASE_REVISION)
@@ -28,9 +31,12 @@ SCAFFOLD_BACKUP_PROFILE ?= immutable-backup
 CI_BACKUP_PROFILES ?= immutable-backup
 DEV_ENV_FILE ?= deploy/.env.dev
 -include $(DEV_ENV_FILE)
+DEV_COMPOSE_PROJECT := $(or $(COMPOSE_PROJECT_NAME),$(DEV_COMPOSE_PROJECT))
+COMPOSE_PROJECT_NAME :=
 # Save the dev host before loading production settings.
 APP_HOST_DEV := $(APP_HOST)
 -include $(PROD_ENV_FILE)
+PROD_COMPOSE_PROJECT := $(or $(COMPOSE_PROJECT_NAME),$(PROD_COMPOSE_PROJECT))
 ifneq ($(filter up-ephemeral down-ephemeral rm-ephemeral ps-ephemeral logs-ephemeral shell-ephemeral console-ephemeral initialize-ephemeral integration-test-ephemeral verify-ephemeral,$(MAKECMDGOALS)),)
 SCAFFOLD_PROFILE := $(or $(EPHEMERAL_APPLICATION),$(SCAFFOLD_PROFILE))
 SCAFFOLD_BACKUP_PROFILE := $(or $(EPHEMERAL_BACKUP),$(SCAFFOLD_BACKUP_PROFILE))
@@ -239,6 +245,17 @@ console-dev console-prod console-ephemeral: console-%:
 migrate-prod: prepare-prod ## Back up production and apply migrations without starting the application
 	$(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),,@echo 'migrate-prod requires the production backup profile.' >&2; exit 1)
 	@$(call RUN_PROD_RELEASE,.migrate-release,--migration-only --backup)
+
+.PHONY: backup-dev backup-prod backup-ephemeral
+backup-dev: ## Back up the development database
+backup-prod: ## Back up the production database
+backup-ephemeral: ## Back up the ephemeral database
+backup-dev: BACKUP_MANIFEST =
+backup-prod backup-ephemeral: BACKUP_MANIFEST = $(RELEASE_FILE)
+backup-dev backup-prod backup-ephemeral: backup-%:
+	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
+	@python3 "$(SCAFFOLD_ROOT)scripts/backup.py" --common-env-file "$(COMMON_ENV_FILE)" \
+		--env-file "$(ENV_FILE)" $(if $(BACKUP_MANIFEST),--manifest "$(BACKUP_MANIFEST)")
 
 .PHONY: .migrate-release
 .migrate-release: COMPOSE =
@@ -473,6 +490,7 @@ PROD_INPUT_CHECK = --validate-config "$(COMMON_ENV_FILE)" "$(PROD_ENV_FILE)"
 PROD_RELEASE_HISTORY = set -e -o pipefail; runtime_images="$$( $(call RELEASE_RUNTIME_IMAGES,$(1)) $(PROD_INPUT_CHECK) )"; \
 	python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" \
 		"$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" --manifest "$(RELEASE_FILE)" \
+		--common-env-file "$(COMMON_ENV_FILE)" --env-file "$(PROD_ENV_FILE)" \
 		--compose-project "$(PROD_COMPOSE_PROJECT)" --runtime-images "$$runtime_images"
 PROD_PROMOTION_FLAGS = --promotion-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)" $(if $(filter immutable-backup,$(SCAFFOLD_BACKUP_PROFILE)),--backup)
 # MAKE_COMMAND avoids marking the history wrapper recursive during --dry-run.
@@ -505,7 +523,7 @@ prepare-ephemeral: ## Prepare isolated, non-secret release smoke-test configurat
 prepare-ephemeral: PREPARE_MODE = fixture
 PREPARE_EXAMPLE ?= $(SCAFFOLD_ROOT)deploy/.env.$*.example
 prepare-dev prepare-prod prepare-ephemeral: prepare-%:
-	@$(MAKE) check-project ENV="$(ENV)"
+	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --env-file "$(ENV_FILE)" \
 		--mode "$(PREPARE_MODE)" --example-env-file "$(PREPARE_EXAMPLE)" \
 		--common-env-file "$(COMMON_ENV_FILE)" --project-name "$($(ENV)_COMPOSE_PROJECT)" $(PREPARE_ENV_ARGS) $(EXTRA_ARGS)

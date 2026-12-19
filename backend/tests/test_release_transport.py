@@ -376,7 +376,7 @@ def test_remove_environment_clears_only_owned_release_state(
     assert all(path.exists() for path in kept)
 
 
-def test_rm_prod_requires_confirmation_and_uses_production_compose() -> None:
+def test_rm_prod_requires_confirmation_and_uses_production_compose(tmp_path: Path) -> None:
     rejected = subprocess.run(
         ["make", "rm-prod", "CONFIRM="], cwd=ROOT, capture_output=True, text=True
     )
@@ -387,6 +387,7 @@ def test_rm_prod_requires_confirmation_and_uses_production_compose() -> None:
         "rm-prod",
         "CONFIRM=rm-prod",
         "PROJECT_NAME=tenant",
+        f"PROD_ENV_FILE={tmp_path / 'prod.env'}",
         "RELEASE_FILE=/nonexistent/release.env",
     )
     assert "COMPOSE_PROJECT_NAME=tenant-prod" in output
@@ -446,6 +447,7 @@ def prepared_prod_config(services: dict[str, dict[str, object]], revision: str) 
     }
     services["nginx"]["ports"] = [{"host_ip": "127.0.0.1", "published": "18080"}]
     if "backup" in services:
+        services["backup"]["user"] = "10001:20"
         services["backup"]["environment"] = {
             **database,
             "RESTIC_REPOSITORY": "/backups",
@@ -455,7 +457,9 @@ def prepared_prod_config(services: dict[str, dict[str, object]], revision: str) 
 
 
 @pytest.mark.parametrize("mode", ["resume", "backup-fails"])
-def test_uncertain_deployment_takes_backup_before_retry(tmp_path: Path, mode: str) -> None:
+def test_uncertain_deployment_takes_backup_before_retry(
+    tmp_path: Path, mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     state = tmp_path / "tenant" / "prod"
     state.mkdir(parents=True, mode=0o700)
     entries = state / "deployments"
@@ -472,18 +476,30 @@ def test_uncertain_deployment_takes_backup_before_retry(tmp_path: Path, mode: st
             f"RELEASE_{role}_IMAGE=sha256:{'c' * 64}\n" for role in ("BACKEND", "WEB", "BACKUP")
         )
     )
-    make = tmp_path / "make"
-    make.write_text(
+    private = tmp_path / "prod.env"
+    private.write_text("COMPOSE_PROJECT_NAME=tenant-prod\nAPPLICATION_SOURCE=release\n")
+    backed_up = tmp_path / "backed-up"
+    deployed = tmp_path / "deployed"
+    docker = tmp_path / "docker"
+    docker.write_text(
         "#!/bin/sh\n"
-        'if [ "$1" = "-o" ]; then\n'
-        f"  [ '{mode}' != backup-fails ] || exit 1\n"
-        '  printf "BACKUP_SNAPSHOT_ID=%064d\\n" 1\n'
-        '  touch "$0.backed-up"\n'
-        "else\n"
-        '  test -f "$0.backed-up" && touch "$0.deployed"\n'
-        "fi\n"
+        'case "$*" in\n'
+        '  *"config --format json") printf "%s\\n" "$COMPOSE_JSON" ;;\n'
+        '  *"backup once")\n'
+        f"    [ '{mode}' != backup-fails ] || exit 1\n"
+        f"    touch '{backed_up}'\n"
+        '    printf "BACKUP_SNAPSHOT_ID=%064d\\n" 1 ;;\n'
+        "esac\n"
     )
-    make.chmod(0o755)
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv(
+        "COMPOSE_JSON",
+        prepared_prod_config({name: {} for name in ("backend", "nginx", "db", "backup")}, target),
+    )
+    deploy = tmp_path / "deploy"
+    deploy.write_text(f"#!/bin/sh\ntest -f '{backed_up}' && touch '{deployed}'\n")
+    deploy.chmod(0o755)
     result = subprocess.run(
         [
             "python3",
@@ -492,17 +508,21 @@ def test_uncertain_deployment_takes_backup_before_retry(tmp_path: Path, mode: st
             "tenant",
             "--manifest",
             str(manifest),
+            "--common-env-file",
+            str(ROOT / "deploy/.env.common"),
+            "--env-file",
+            str(private),
             "--compose-project",
             "tenant-prod",
             "--backup",
             "--deploy",
-            str(make),
+            str(deploy),
         ],
         capture_output=True,
         text=True,
     )
     assert (result.returncode == 0) == (mode == "resume"), result.stderr
-    assert make.with_suffix(".deployed").exists() == (mode == "resume")
+    assert deployed.exists() == (mode == "resume")
     (record,) = entries.glob("[0-9]*.json")
     logged = json.loads(record.read_text())
     assert logged["revision"] == target
@@ -860,6 +880,11 @@ def test_standalone_migration_requires_a_backup(
         f"RELEASE_BACKEND_IMAGE={image}\nRELEASE_WEB_IMAGE={image}\nRELEASE_BACKUP_IMAGE={image}\n"
     )
     state = tmp_path / "state"
+    private = tmp_path / "prod.env"
+    private.write_text(
+        "PROJECT_NAME=migration-test\nCOMPOSE_PROJECT_NAME=migration-test-prod\nAPPLICATION_SOURCE=release\n"
+        "SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=immutable-backup\nHOST_INGRESS=1\n"
+    )
     (state / "migration-test" / "prod").mkdir(parents=True, mode=0o700)
     log = tmp_path / "docker.log"
     docker = tmp_path / "docker"
@@ -897,6 +922,7 @@ def test_standalone_migration_requires_a_backup(
             "SCAFFOLD_PROFILE=react-vite",
             "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
             "PROJECT_NAME=migration-test",
+            f"PROD_ENV_FILE={private}",
             f"DEPLOYMENT_STATE_DIR={state}",
             f"RELEASE_FILE={manifest}",
         ],
@@ -1123,6 +1149,12 @@ def test_up_prod_checks_local_images_before_starting_services(
         ),
     )
     project = "recorded-tenant"
+    private = tmp_path / "prod.env"
+    private.write_text(
+        f"PROJECT_NAME={project}\nCOMPOSE_PROJECT_NAME={project}-prod\nAPPLICATION_SOURCE=release\n"
+        "SCAFFOLD_PROFILE=react-vite\n"
+        f"SCAFFOLD_BACKUP_PROFILE={'immutable-backup' if with_backup else 'none'}\nHOST_INGRESS=1\n"
+    )
     state = tmp_path / "state"
     if failure != "state":
         (state / project / "prod").mkdir(
@@ -1172,6 +1204,7 @@ def test_up_prod_checks_local_images_before_starting_services(
         "SCAFFOLD_PROFILE=react-vite",
         f"SCAFFOLD_BACKUP_PROFILE={'immutable-backup' if with_backup else 'none'}",
         f"RELEASE_FILE={manifest}",
+        f"PROD_ENV_FILE={private}",
         *state_args,
     ]
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
@@ -1220,9 +1253,9 @@ def test_up_prod_checks_local_images_before_starting_services(
         assert entry["compose_project"] == f"{project}-prod"
         assert entry["outcome"] == ("failed" if expected_failure else "succeeded")
         if failure == "backup":
-            backup = (
-                "--pull never -e BACKUP_ROLLBACK_TAG -e BACKUP_PREVIOUS_ROLLBACK_TAG backup once"
-            )
+            backup = "backup once"
+            assert "-e BACKUP_ROLLBACK_TAG=rollback:" in calls
+            assert "-e BACKUP_PREVIOUS_ROLLBACK_TAG=" in calls
             assert calls.index(backup) < calls.index("app.manage migrate")
             artifact_path = entries.parent / entry["previous"]["artifacts"]
             assert entry["previous"]["revision"] == previous_revision

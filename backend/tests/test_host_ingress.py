@@ -54,6 +54,17 @@ def _production_checkout(tmp_path: Path) -> str:
     ).strip()
 
 
+def _production_common(tmp_path: Path, profile: str) -> str:
+    common = tmp_path / "deploy/.env.common"
+    common.write_text(
+        (_repo_root() / "deploy/.env.common")
+        .read_text()
+        .replace("SCAFFOLD_PROFILE=react-vite", f"SCAFFOLD_PROFILE={profile}")
+        .replace("SCAFFOLD_BACKUP_PROFILE=immutable-backup", "SCAFFOLD_BACKUP_PROFILE=none")
+    )
+    return f"COMMON_ENV_FILE={common}"
+
+
 def _send_prompt_responses(terminal: int, output: bytes, responses: dict[bytes, str]) -> None:
     for prompt, response in tuple(responses.items()):
         if prompt in output:
@@ -212,6 +223,7 @@ def test_local_tls_preparation_requires_opt_in_and_covers_browser_hosts(
         "--no-print-directory",
         "-f",
         str(_repo_root() / "Makefile"),
+        _production_common(tmp_path, profile),
         f"SCAFFOLD_PROFILE={profile}",
         f"RELEASE_REVISION={revision}",
         "SCAFFOLD_BACKUP_PROFILE=none",
@@ -224,11 +236,12 @@ def test_local_tls_preparation_requires_opt_in_and_covers_browser_hosts(
     assert rejected.returncode != 0
     assert not (tmp_path / "deploy/nginx/certs/server.key").exists()
     saved = existing + "\nHOST_INGRESS=0\n\nLOCAL_TLS=0\n\nHTTP_PORT=18080\n"
-    assert private_env.read_text() == saved
+    assert private_env.read_text() == saved, rejected.stderr
     saved = saved.replace("LOCAL_TLS=0", "LOCAL_TLS=1")
     private_env.write_text(saved)
     command.remove("HOST_INGRESS=0")
     subprocess.run(command, cwd=tmp_path, capture_output=True, check=True)
+    saved += f"\nCOMPOSE_PROJECT_NAME={tmp_path.name}-prod\n\nAPPLICATION_SOURCE=release\n"
     state = Path(os.environ["XDG_STATE_HOME"]) / "dev-scaffold" / tmp_path.name / "prod"
     assert state.is_dir()
     assert state.stat().st_mode & 0o777 == 0o700
@@ -282,15 +295,19 @@ def test_prepare_prod_generates_private_inputs_and_revalidates_without_overwriti
         "--no-print-directory",
         "-f",
         str(_repo_root() / "Makefile"),
+        _production_common(tmp_path, profile),
         f"SCAFFOLD_PROFILE={profile}",
         f"RELEASE_REVISION={revision}",
         "SCAFFOLD_BACKUP_PROFILE=none",
         "DOCKER_HOST=unix:///nonexistent",
         "prepare-prod",
     ]
-    subprocess.run(command, cwd=tmp_path, capture_output=True, check=True)
+    prepared = subprocess.run(command, cwd=tmp_path, capture_output=True)
+    assert prepared.returncode == 0, prepared.stderr.decode()
     private_env = tmp_path / "deploy/.env.prod"
     original = private_env.read_bytes()
+    assert f"COMPOSE_PROJECT_NAME={tmp_path.name}-prod\n".encode() in original
+    assert b"APPLICATION_SOURCE=release\n" in original
     assert private_env.stat().st_mode & 0o077 == 0
     assert not (tmp_path / "deploy/nginx/certs").exists()
     assert not (tmp_path / "deploy/releases").exists()

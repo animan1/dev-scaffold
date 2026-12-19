@@ -1,6 +1,9 @@
 """Resolve the ordered Compose files for a scaffold application."""
 
 import argparse
+import os
+import re
+import subprocess
 from pathlib import Path
 
 from lifecycle_config import load_compose_settings
@@ -36,16 +39,52 @@ def compose_files(
     return files
 
 
-def configured_files(common, private, development):
-    settings = load_compose_settings(common, Path(private) if private else None)
+def configured_files(settings, development):
     monitoring = settings.monitoring and settings.profile == "react-vite" and not development
     files = compose_files(
         settings.profile, settings.backup_profile, development=development,
         host_ingress=settings.host_ingress, postgres=settings.postgres,
         monitoring="deploy/docker-compose.external-monitoring.yml" if monitoring else None,
-        development_backup=settings.development_backup,
+        development_backup="backup" in settings.development_profiles,
     )
     return files, monitoring
+
+
+def compose_command(settings):
+    if settings.private is None or not settings.private.is_file():
+        raise ValueError(f"Missing environment settings: {settings.private}. Run make prepare-<env> first.")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", settings.compose_project):
+        raise ValueError("Missing or invalid COMPOSE_PROJECT_NAME. Run make prepare-<env>.")
+    if settings.application_source not in ("checkout", "release"):
+        raise ValueError("Missing or invalid APPLICATION_SOURCE. Run make prepare-<env>.")
+    development = settings.application_source == "checkout"
+    if development and settings.manifest is not None:
+        raise ValueError("APPLICATION_SOURCE=checkout does not accept a release manifest.")
+    if not development and settings.manifest is None:
+        raise ValueError("APPLICATION_SOURCE=release requires a release manifest.")
+    if settings.manifest is not None and not settings.manifest.is_file():
+        raise ValueError(f"Missing release manifest {settings.manifest}. Run make build or make download first.")
+    files, monitoring = configured_files(settings, development)
+    command = ["env", f"COMPOSE_PROJECT_NAME={settings.compose_project}"]
+    if development:
+        git_dir = subprocess.check_output(
+            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], text=True
+        ).strip()
+        command.extend((f"GIT_COMMON_DIR={git_dir}", f"HOST_UID={os.getuid()}", f"HOST_GID={os.getgid()}"))
+    else:
+        command.append(f"PROD_ENV_FILE={settings.private.resolve()}")
+    directory = "." if settings.profile == "server-rendered-django" else "deploy"
+    command.extend(("docker", "compose", "--project-directory", directory))
+    for path in files:
+        command.extend(("-f", path))
+    if monitoring:
+        command.extend(("--profile", "monitoring"))
+    if development:
+        command.extend(settings.development_profiles)
+    command.extend(("--env-file", str(settings.common), "--env-file", str(settings.private)))
+    if settings.manifest is not None:
+        command.extend(("--env-file", str(settings.manifest)))
+    return command
 
 
 def main():
@@ -56,7 +95,8 @@ def main():
     parser.add_argument("--compose-arguments", action="store_true")
     options = parser.parse_args()
     try:
-        files, monitoring = configured_files(options.common_env_file, options.env_file, options.dev)
+        settings = load_compose_settings(options.common_env_file, Path(options.env_file) if options.env_file else None)
+        files, monitoring = configured_files(settings, options.dev)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     if options.compose_arguments:
