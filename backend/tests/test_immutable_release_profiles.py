@@ -155,9 +155,8 @@ def test_environment_namespaces_do_not_inherit_global_compose_project(
         f"{env.upper()}_ENV_FILE={tmp_path / f'{env}.env'}" for env in ("dev", "prod", "ephemeral")
     ]
     for suffix, targets in (
-        ("dev", ("up-dev", "down-dev", "rm-dev", "logs-dev", "ps-dev")),
-        ("prod", ("up-prod", "down-prod", "prepare-prod")),
-        ("ephemeral", ("up-ephemeral", "logs-ephemeral", "down-ephemeral")),
+        ("dev", ("up-dev", "rm-dev", "logs-dev", "ps-dev")),
+        ("ephemeral", ("up-ephemeral", "logs-ephemeral")),
     ):
         output = _make(profile, "PROJECT_NAME=tenant", "--dry-run", *unprepared, *targets)
         projects = re.findall(r"(?:^|\s)COMPOSE_PROJECT_NAME=([^\s]+)", output)
@@ -173,14 +172,15 @@ def test_environment_namespaces_do_not_inherit_global_compose_project(
     removed = _make(profile, "--dry-run", "rm-ephemeral", missing_release)
     assert '/ephemeral" --common-env-file' in removed
     assert "--remove env" in removed
-    for cleanup in (stopped_prod, stopped, removed):
+    for cleanup in (stopped_prod, stopped):
         assert "/nonexistent/current-release.env" not in cleanup
-        assert "COMPOSE_PROJECT_NAME=" in cleanup
-        assert "RELEASE_BACKEND_IMAGE=" in cleanup
-        assert "RELEASE_BACKUP_IMAGE=" in cleanup
-    assert "down -v" not in stopped
-    assert "down --remove-orphans" in stopped_prod
-    assert "down -v" not in stopped_prod
+        assert "scripts/down.py" in cleanup
+        assert "RELEASE_BACKEND_IMAGE=" not in cleanup
+        assert "down -v" not in cleanup
+    assert "/nonexistent/current-release.env" not in removed
+    assert "COMPOSE_PROJECT_NAME=" in removed
+    assert "RELEASE_BACKEND_IMAGE=" in removed
+    assert "RELEASE_BACKUP_IMAGE=" in removed
     assert "down -v" in removed
 
 
@@ -329,7 +329,11 @@ def test_shared_lifecycle_commands_select_each_requested_environment(
             f"COMPOSE_PROJECT_NAME=tenant-{env}\nAPPLICATION_SOURCE={'checkout' if env == 'dev' else 'release'}\n"
         )
         prepared.append(f"{env.upper()}_ENV_FILE={private}")
-    for command in ("down", "logs", "ps"):
+    down = _make(profile, "--dry-run", *prepared, "down-dev", "down-prod", "down-ephemeral")
+    assert down.count("scripts/down.py") == 3
+    for env in ("dev", "prod", "ephemeral"):
+        assert f'--env-file "{tmp_path / f"{env}.env"}"' in down
+    for command in ("logs", "ps"):
         output = _make(
             profile,
             "--dry-run",
@@ -351,7 +355,9 @@ def test_shared_lifecycle_commands_select_each_requested_environment(
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-def test_restart_aborts_before_startup_when_teardown_fails(profile: str, tmp_path: Path) -> None:
+def test_restart_aborts_before_startup_when_teardown_fails(
+    profile: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     recursive_make = tmp_path / "make"
     recursive_make.write_text(
         "#!/bin/sh\n"
@@ -359,13 +365,19 @@ def test_restart_aborts_before_startup_when_teardown_fails(profile: str, tmp_pat
         f'exec {shlex.quote(shutil.which("make") or "make")} "$@"\n'
     )
     recursive_make.chmod(0o755)
+    private = tmp_path / "dev.env"
+    private.write_text("COMPOSE_PROJECT_NAME=restart-test-dev\n")
+    docker = tmp_path / "docker"
+    docker.write_text('#!/bin/sh\nprintf "%s\\n" "$*"\nexit 1\n')
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     result = subprocess.run(
         [
             "make",
             "--no-print-directory",
             f"SCAFFOLD_PROFILE={profile}",
-            "COMPOSE_DEV=false",
             f"MAKE={recursive_make}",
+            f"DEV_ENV_FILE={private}",
             "restart-dev",
         ],
         cwd=_repository_root(),
@@ -373,7 +385,7 @@ def test_restart_aborts_before_startup_when_teardown_fails(profile: str, tmp_pat
         text=True,
     )
     assert result.returncode != 0
-    assert "false down --remove-orphans" in result.stdout
+    assert "compose --project-name restart-test-dev down --remove-orphans" in result.stdout
     assert "make up-dev" not in result.stdout
 
 

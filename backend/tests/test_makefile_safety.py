@@ -113,10 +113,8 @@ def test_runtime_commands_require_an_environment(command: str) -> None:
 
 
 def test_down_preserves_development_volumes() -> None:
-    output = _make("--dry-run", "down-dev", "DEV_ENV_FILE=", "DATABASE_URL=").stdout
-    assert (
-        "docker compose --project-directory deploy -f deploy/docker-compose.dev.yml down" in output
-    )
+    output = _make("--dry-run", "down-dev").stdout
+    assert "scripts/down.py" in output
     assert "down -v" not in output
 
 
