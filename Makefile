@@ -125,8 +125,8 @@ build: ## Build and record production images and prepare pinned runtime dependen
 download: ## Obtain the recorded release for the exact revision without changing the checkout
 	@set -e; runtime_files="$(RELEASE_RUNTIME_FILES)"; \
 	python3 "$(SCAFFOLD_ROOT)scripts/download_release.py" "$(RELEASE_REVISION)" "$(SCAFFOLD_PROFILE)" \
-		"$(RELEASE_FILE)" --state "$(DEPLOYMENT_STATE_DIR)" --project "$(PROJECT_NAME)" \
-		--compose-project "$(PROD_COMPOSE_PROJECT)" $(if $(BACKUP_BUILD_COMMAND),--backup) $$runtime_files
+		"$(RELEASE_FILE)" --common-env-file "$(COMMON_ENV_FILE)" --env-file "$(PROD_ENV_FILE)" \
+		$(if $(BACKUP_BUILD_COMMAND),--backup) $$runtime_files
 
 download-latest: ## Check out the newest successful main release and download its recorded images
 	@python3 "$(SCAFFOLD_ROOT)scripts/download_release.py" --latest "$(MAKE_COMMAND)"
@@ -223,8 +223,8 @@ rollback-release: deploy-release ## Deploy a previously recorded release manifes
 
 .PHONY: rollback-prod
 rollback-prod: ## Restore the previous production release and snapshot; requires CONFIRM=rollback-prod
-	@python3 "$(SCAFFOLD_ROOT)scripts/rollback_prod.py" "$(DEPLOYMENT_STATE_DIR)" "$(PROJECT_NAME)" \
-		"$(PROD_COMPOSE_PROJECT)" "$(MAKE_COMMAND)" --confirm "$(CONFIRM)" \
+	@python3 "$(SCAFFOLD_ROOT)scripts/rollback_prod.py" "$(MAKE_COMMAND)" \
+		--common-env-file "$(COMMON_ENV_FILE)" --env-file "$(PROD_ENV_FILE)" --confirm "$(CONFIRM)" \
 		$(if $(filter command environment,$(origin RELEASE_REVISION)),--revision "$(RELEASE_REVISION)") \
 		$(if $(filter command environment,$(origin BACKUP_SNAPSHOT)),--snapshot "$(BACKUP_SNAPSHOT)")
 

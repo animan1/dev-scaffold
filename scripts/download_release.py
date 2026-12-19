@@ -13,6 +13,7 @@ from pathlib import Path
 
 from check_release_images import engine_platform, inspect_recorded_image, release_references
 from deployment_history import validate_release_evidence
+from lifecycle_config import load_compose_settings
 from pull_runtime_images import prepare
 from release_bundle import (
     Rejected,
@@ -23,7 +24,7 @@ from release_bundle import (
     revision,
     validate_images,
 )
-from validate_prod_config import ConfigurationError, deployment_state_path, verify_deployment_state
+from validate_prod_config import ConfigurationError, validate_state_path, verify_deployment_state
 
 CHECKS = ("source-check", "image-check", "integration-check", "runtime-check")
 UNUSABLE_RELEASE = (
@@ -199,7 +200,10 @@ def load_retained_images(retained, stage, platform, references):
 
 def stage_retained_release(work, options, platform):
     stage = work / "retained"
-    directory = deployment_state_path(options.state, options.project, "prod")
+    settings = load_compose_settings(options.common_env_file, options.env_file)
+    if settings.state_path is None:
+        return None
+    directory = validate_state_path(settings.state_path)
     if not directory.exists():
         return None
     verify_deployment_state(directory)
@@ -207,7 +211,7 @@ def stage_retained_release(work, options, platform):
         attempt = json.loads(path.read_text())
         previous = attempt.get("previous", {})
         if (
-            attempt.get("compose_project") != options.compose_project
+            attempt.get("compose_project") != settings.compose_project
             or previous.get("revision") != options.revision
         ):
             continue
@@ -312,9 +316,8 @@ def main():
     parser.add_argument("profile", nargs="?")
     parser.add_argument("manifest", nargs="?", type=Path)
     parser.add_argument("--backup", action="store_true")
-    parser.add_argument("--state")
-    parser.add_argument("--project")
-    parser.add_argument("--compose-project")
+    parser.add_argument("--common-env-file", type=Path)
+    parser.add_argument("--env-file", type=Path)
     parser.add_argument("files", nargs="*", type=Path)
     try:
         options = parser.parse_intermixed_args()
@@ -326,9 +329,8 @@ def main():
                 options.profile,
                 options.manifest,
                 options.files,
-                options.state,
-                options.project,
-                options.compose_project,
+                options.common_env_file,
+                options.env_file,
             )
         ):
             download(options)

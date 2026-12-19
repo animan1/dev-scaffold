@@ -30,8 +30,10 @@ def test_rollback_validates_pair_before_database_restore(
     releases.mkdir(parents=True)
     (releases / f"{commit}.env").write_text(f"RELEASE_BACKEND_IMAGE={image}\n")
     state = tmp_path / "state"
-    directory = state / "tenant/prod"
+    directory = state / "saved-tenant/prod"
     directory.mkdir(parents=True, mode=0o700)
+    private = tmp_path / "runtime.env"
+    private.write_text(f"COMPOSE_PROJECT_NAME=tenant-prod\nDEPLOYMENT_STATE_PATH={directory}\n")
     artifacts = "releases/" + "d" * 32
     retained = directory / artifacts
     retained.mkdir(parents=True)
@@ -74,10 +76,11 @@ def test_rollback_validates_pair_before_database_restore(
         [
             "python3",
             str(ROOT / "scripts/rollback_prod.py"),
-            str(state),
-            "tenant",
-            "tenant-prod",
             str(make),
+            "--common-env-file",
+            str(ROOT / "deploy/.env.common"),
+            "--env-file",
+            str(private),
             "--confirm",
             confirm,
         ],
@@ -235,8 +238,13 @@ def test_download_prepares_the_exact_revision(
             json.dumps(dict(evidence, revision=commit, profile="react-vite"))
         )
     state = tmp_path / "state"
+    directory = state / "saved-tenant/prod"
+    private = tmp_path / "runtime.env"
+    private.write_text(
+        "SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=none\n"
+        f"COMPOSE_PROJECT_NAME=tenant-prod\nDEPLOYMENT_STATE_PATH={directory}\n"
+    )
     if source in ("retained", "archived"):
-        directory = state / "tenant/prod"
         directory.mkdir(parents=True, mode=0o700)
         retained_path = "releases/" + "a" * 32
         retained = directory / retained_path
@@ -306,8 +314,7 @@ def test_download_prepares_the_exact_revision(
             "download",
             "SCAFFOLD_PROFILE=react-vite",
             "SCAFFOLD_BACKUP_PROFILE=none",
-            "PROJECT_NAME=tenant",
-            f"DEPLOYMENT_STATE_DIR={state}",
+            f"PROD_ENV_FILE={private}",
             f"RELEASE_FILE={selected}",
         ],
         cwd=ROOT,
