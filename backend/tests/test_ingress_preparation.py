@@ -11,7 +11,10 @@ import pytest
 
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="Needs Docker Compose client")
-def test_prepare_dev_persists_the_profile_used_by_bare_setup(tmp_path: Path) -> None:
+def test_prepare_dev_persists_the_profile_used_by_bare_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     root = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
     private = tmp_path / "dev.env"
     command = ["make", "--no-print-directory", f"DEV_ENV_FILE={private}"]
@@ -170,8 +173,9 @@ def test_ingress_contract_for_both_origin_services(
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 @pytest.mark.parametrize("backup_profile", ["none", "immutable-backup"])
 def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(
-    tmp_path: Path, profile: str, backup_profile: str
+    tmp_path: Path, profile: str, backup_profile: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     root = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
     private = tmp_path / "ephemeral.env"
     example = tmp_path / "example.env"
@@ -203,7 +207,7 @@ def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(
         check=True,
         capture_output=True,
     )
-    inputs = dict(line.split("=", 1) for line in private.read_text().splitlines())
+    inputs = dict(line.split("=", 1) for line in private.read_text().splitlines() if line)
     assert inputs["VERIFY_ROUTE"] == "origin"
     assert inputs["SCAFFOLD_PROFILE"] == profile
     assert inputs["SCAFFOLD_BACKUP_PROFILE"] == backup_profile
@@ -213,6 +217,7 @@ def test_prepare_ephemeral_updates_ingress_and_reuses_valid_certificate(
     assert inputs["HTTPS_PORT"] == "28445"
     assert inputs["COMPOSE_PROJECT_NAME"] == "tenant-ephemeral"
     assert inputs["APPLICATION_SOURCE"] == "release"
+    assert Path(inputs["DEPLOYMENT_STATE_PATH"].strip('"')).is_dir()
     assert inputs["DJANGO_CSRF_TRUSTED_ORIGINS"] == "https://tenant.example"
     assert Path(inputs["BACKUP_PUBLICATION_PATH"]).stat().st_mode & 0o7777 == 0o2770
 

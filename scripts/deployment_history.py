@@ -1,4 +1,4 @@
-"""Record production startup attempts outside the checkout."""
+"""Record deployment and migration attempts outside the checkout."""
 
 import argparse
 import fcntl
@@ -13,12 +13,12 @@ from pathlib import Path
 from uuid import uuid4
 
 from backup import backup
-from lifecycle_config import load_compose_settings
+from lifecycle_config import load_compose_settings, load_inputs
 from release_bundle import Rejected, image_id, manifest_values, revision, write_json_atomic
 from validate_prod_config import (
     ConfigurationError,
-    deployment_state_path,
-    prepare_deployment_state,
+    ensure_deployment_state,
+    validate_state_path,
     verify_deployment_state,
 )
 
@@ -129,8 +129,8 @@ def checkout_release_records():
     return [Path(name) for name in files if re.fullmatch(f"{release_file}|{source_check}", name)]
 
 
-def remove_environment(directory, command):
-    files = checkout_release_records() if directory.name == "prod" else []
+def remove_environment(directory, command, remove_release_records):
+    files = checkout_release_records() if remove_release_records else []
     subprocess.run(command, check=True)
     for path in files:
         path.unlink(missing_ok=True)
@@ -204,33 +204,33 @@ def retain_release(directory, attempt, previous, manifest):
 def deploy(
     directory,
     settings,
-    compose_project,
     command,
     with_backup,
     runtime_images,
     migration_only,
     services,
+    database_command=None,
 ):
     manifest = settings.manifest
-    if with_backup and settings.compose_project != compose_project:
-        raise Rejected("Prepared COMPOSE_PROJECT_NAME does not match the deployment project. Run make prepare-<env>.")
-    values = manifest_values(manifest)
+    compose_project = settings.compose_project
     now = time.time_ns()
     entry = {
-        "revision": values["RELEASE_REVISION"],
-        "images": {
-            "backend": values["RELEASE_BACKEND_IMAGE"],
-            "web": values["RELEASE_WEB_IMAGE"],
-        },
         "compose_project": compose_project,
-        "runtime_images": runtime_images,
-        "manifest": str(manifest.resolve()),
         "deployment_started": False,
         "outcome": "pending",
         "recorded_at": datetime.fromtimestamp(now / 1_000_000_000).astimezone().isoformat(),
     }
-    if with_backup:
-        entry["images"]["backup"] = values["RELEASE_BACKUP_IMAGE"]
+    if manifest:
+        values = manifest_values(manifest)
+        roles = ("backend", "web", "backup") if with_backup else ("backend", "web")
+        entry.update(
+            revision=values["RELEASE_REVISION"],
+            images={role: values[f"RELEASE_{role.upper()}_IMAGE"] for role in roles},
+            runtime_images=runtime_images,
+            manifest=str(manifest.resolve()),
+        )
+    else:
+        entry["revision"] = revision(subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
     if migration_only:
         entry["operation"] = "migrate"
     entries = directory / "deployments"
@@ -243,7 +243,7 @@ def deploy(
     if not command:
         return 0
     entries.mkdir(mode=0o700, exist_ok=True)
-    previous = previous_deployment(entries, compose_project) if with_backup else None
+    previous = previous_deployment(entries, compose_project) if with_backup and manifest else None
     attempt = uuid4().hex
     destination = entries / f"{now}-{attempt}.json"
     write_json_atomic(destination, entry)
@@ -252,7 +252,7 @@ def deploy(
             print(
                 f"Previous deployment {previous['revision']} was {previous['outcome']}. "
                 "Backing up the current database before retrying.\n"
-                "View deployment history:\n  make history-prod\n\n"
+                "View deployment history with make history-<env>.\n\n"
                 "Recovery guide:\n"
                 "  https://github.com/animan1/dev-scaffold/blob/main/"
                 "docs/makefile-workflows.md#retrying-after-an-uncertain-deployment",
@@ -268,10 +268,12 @@ def deploy(
                 settings, tag, previous_rollback_tag(entries, compose_project)
             )
             entry["rollback_tag"] = tag
-        elif migration_only:
+        elif with_backup and migration_only:
             entry["snapshot"] = take_snapshot(settings)
         entry["deployment_started"] = True
         write_json_atomic(destination, entry)
+        if database_command:
+            subprocess.run(database_command, check=True)
         result = subprocess.run(command, check=False)
     except (ConfigurationError, KeyError, ValueError, OSError, Rejected, subprocess.CalledProcessError):
         entry["outcome"] = "failed"
@@ -284,8 +286,7 @@ def deploy(
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("state")
-    parser.add_argument("project")
+    parser.add_argument("state", type=Path, nargs="?")
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--common-env-file", type=Path)
     parser.add_argument("--env-file", type=Path)
@@ -295,28 +296,34 @@ def main():
     parser.add_argument("--migration-only", action="store_true")
     parser.add_argument("--promotion-services", nargs=2, metavar=("BACKEND", "WEB"))
     parser.add_argument("--deploy", nargs=argparse.REMAINDER)
-    parser.add_argument("--environment", choices=("prod", "ephemeral"), default="prod")
+    parser.add_argument("--remove-release-records", action="store_true")
     parser.add_argument("--remove", nargs=argparse.REMAINDER)
     options = parser.parse_args()
     try:
-        directory = deployment_state_path(options.state, options.project, options.environment)
         if options.remove:
+            values = load_inputs(options.common_env_file, options.env_file, ("DEPLOYMENT_STATE_PATH",)) if (
+                options.common_env_file and options.env_file
+            ) else {}
+            directory = validate_state_path(values.get("DEPLOYMENT_STATE_PATH") or options.state)
             if not directory.exists():
-                prepare_deployment_state(options.state, options.project, options.environment)
+                ensure_deployment_state(directory)
             verify_deployment_state(directory)
             with (directory / "deployment.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                remove_environment(directory, options.remove)
+                remove_environment(directory, options.remove, options.remove_release_records)
         elif options.deploy or options.promotion_services:
             if not (options.manifest and options.compose_project and options.common_env_file and options.env_file):
                 parser.error("production preflight requires the manifest, Compose project and prepared configuration")
+            settings = load_compose_settings(options.common_env_file, options.env_file, options.manifest)
+            directory = validate_state_path(settings.state_path)
             verify_deployment_state(directory)
+            if settings.compose_project != options.compose_project:
+                raise Rejected("Prepared COMPOSE_PROJECT_NAME does not match the selected project. Run make prepare-<env>.")
             with (directory / "deployment.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 return deploy(
                     directory,
-                    load_compose_settings(options.common_env_file, options.env_file, options.manifest),
-                    options.compose_project,
+                    settings,
                     options.deploy,
                     options.backup,
                     options.runtime_images,
@@ -324,6 +331,10 @@ def main():
                     options.promotion_services,
                 )
         else:
+            if not (options.common_env_file and options.env_file):
+                parser.error("history requires the common and prepared environment files")
+            settings = load_compose_settings(options.common_env_file, options.env_file)
+            directory = validate_state_path(settings.state_path)
             entries = sorted((directory / "deployments").glob("*.json"))
             print(json.dumps([json.loads(entry.read_text()) for entry in entries], indent=2))
     except (
@@ -334,7 +345,7 @@ def main():
         Rejected,
         subprocess.CalledProcessError,
     ) as error:
-        parser.exit(1, f"Production history: {error}\n")
+        parser.exit(1, f"Deployment history: {error}\n")
 
 
 if __name__ == "__main__":

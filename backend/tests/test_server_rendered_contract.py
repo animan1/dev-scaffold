@@ -245,12 +245,11 @@ def test_server_rendered_dependency_lock_selects_its_python_project() -> None:
 
 def test_server_rendered_django_migration_commands_use_docker() -> None:
     migrations = _make("--dry-run", "migrations").stdout
-    migrate = _make("--dry-run", "migrate").stdout
+    migrate = _make("--dry-run", "migrate-dev").stdout
 
     assert "docker compose" in migrations
     assert "python -m app.manage makemigrations" in migrations
-    assert "docker compose" in migrate
-    assert "python -m app.manage migrate" in migrate
+    assert "scripts/migrate.py" in migrate
 
 
 @pytest.mark.parametrize(
@@ -332,7 +331,7 @@ def test_server_rendered_django_development_helpers_use_docker() -> None:
     assert "run-dev-backend" not in help_output
     assert "docker compose" in superuser
     assert "run --rm --workdir /workspace/profiles/server-rendered-django app" in superuser
-    assert superuser.index("python -m app.manage migrate") < superuser.index(
+    assert superuser.index("scripts/migrate.py") < superuser.index(
         "python -m app.manage createsuperuser"
     )
     assert "python -m app.manage createsuperuser" in superuser

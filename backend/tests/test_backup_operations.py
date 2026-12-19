@@ -537,6 +537,7 @@ def test_development_backup_renders_the_publication_mount(profile: str, tmp_path
 def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
     profile: str, service: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     fake_docker = tmp_path / "docker"
     model = {"name": "dev-scaffold-dev", "services": {service: {"environment": {}}}}
     fake_docker.write_text(
@@ -558,6 +559,9 @@ def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
     assert "DEV_COMPOSE_PROFILES=\n" in prepared
     assert "COMPOSE_PROJECT_NAME=dev-scaffold-dev\n" in prepared
     assert "APPLICATION_SOURCE=checkout\n" in prepared
+    state = tmp_path.resolve() / "state/dev-scaffold" / _repository_root().name / "dev"
+    assert f'DEPLOYMENT_STATE_PATH="{state}"\n' in prepared
+    assert state.is_dir()
     assert prepared.count("BACKUP_PUBLICATION_PATH=") == 1
     assert 'dev-scaffold-dev/backups-publication"' in prepared
     assert env_file.stat().st_mode & 0o777 == 0o600
@@ -570,8 +574,8 @@ def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
     repeat = subprocess.run(command, cwd=_repository_root(), capture_output=True, text=True)
     assert repeat.returncode == 0, repeat.stderr
     assert (
-        env_file.read_text()
-        == existing + "\nCOMPOSE_PROJECT_NAME=dev-scaffold-dev\n\nAPPLICATION_SOURCE=checkout\n"
+        env_file.read_text() == existing + f'\nDEPLOYMENT_STATE_PATH="{state}"\n'
+        "\nCOMPOSE_PROJECT_NAME=dev-scaffold-dev\n\nAPPLICATION_SOURCE=checkout\n"
     )
     assert "preserve-me" not in repeat.stdout
 

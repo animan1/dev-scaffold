@@ -9,9 +9,10 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+from lifecycle_config import load_compose_settings
 from profile_metadata import APPLICATIONS
 from release_bundle import Rejected, manifest_values, require, revision, write_json_atomic
-from validate_prod_config import ConfigurationError, deployment_state_path, verify_deployment_state
+from validate_prod_config import ConfigurationError, validate_state_path, verify_deployment_state
 
 
 def attempts(entries, project):
@@ -21,12 +22,12 @@ def attempts(entries, project):
             yield entry
 
 
-def recovery_point(entries, options):
+def recovery_point(entries, options, settings):
     require(
         bool(options.revision) == bool(options.snapshot),
         "supply RELEASE_REVISION and BACKUP_SNAPSHOT together",
     )
-    entries = attempts(entries, options.compose_project)
+    entries = attempts(entries, settings.compose_project)
     if options.revision:
         record = next(
             (
@@ -58,10 +59,11 @@ def rollback(options):
         not subprocess.check_output(["git", "status", "--porcelain=v1"], text=True).strip(),
         "commit changes before rollback",
     )
-    directory = deployment_state_path(options.state, options.project)
+    settings = load_compose_settings(options.common_env_file, options.env_file)
+    directory = validate_state_path(settings.state_path)
     verify_deployment_state(directory)
     entries = directory / "deployments"
-    record = recovery_point(entries, options)
+    record = recovery_point(entries, options, settings)
     previous = record["previous"]
     commit, snapshot = previous["revision"], record["snapshot"]
     artifacts = previous.get("artifacts", "")
@@ -96,13 +98,13 @@ def rollback(options):
     with (directory / "deployment.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         require(
-            recovery_point(entries, options) == record,
+            recovery_point(entries, options, settings) == record,
             "rollback history changed during preparation",
         )
         marker = entries / f"{time.time_ns()}-rollback.json"
         restore = {
             "revision": commit,
-            "compose_project": options.compose_project,
+            "compose_project": settings.compose_project,
             "snapshot": snapshot,
             "operation": "rollback",
             "outcome": "pending",
@@ -125,8 +127,9 @@ def rollback(options):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("state", "project", "compose_project", "make"):
-        parser.add_argument(name)
+    parser.add_argument("make")
+    parser.add_argument("--common-env-file", type=Path, required=True)
+    parser.add_argument("--env-file", type=Path, required=True)
     for name in ("confirm", "revision", "snapshot"):
         parser.add_argument("--" + name)
     try:

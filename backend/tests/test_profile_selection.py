@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -322,16 +323,16 @@ def test_application_shells_and_production_migrations_are_shared(
     console = _make("--dry-run", "console-ephemeral", f"EPHEMERAL_ENV_FILE={fixture}").stdout
     assert "-ephemeral " in console
     assert f"exec {application} python -m app.manage shell" in console
-    migration = _make(f"SCAFFOLD_PROFILE={profile}", "--dry-run", "migrate-prod").stdout
-    assert "--migration-only --backup" in migration
-    command = _make(
-        f"SCAFFOLD_PROFILE={profile}",
-        "--dry-run",
-        ".migrate-release",
-        "COMPOSE=$(COMPOSE_PROD)",
-        "RELEASE_START_FLAGS=--pull never",
-    ).stdout
-    assert f"run --rm --no-deps --pull never {application} python -m app.manage migrate" in command
+    for environment in ("dev", "prod", "ephemeral"):
+        migration = _make(
+            f"SCAFFOLD_PROFILE={profile}", "--dry-run", f"migrate-{environment}"
+        ).stdout
+        invocation = next(line for line in migration.splitlines() if "scripts/migrate.py" in line)
+        invocation = migration[migration.index(invocation) :].replace("\\\n", " ")
+        expected = ["--common-env-file", "--env-file"]
+        if environment != "dev":
+            expected.append("--manifest")
+        assert shlex.split(invocation)[2::2] == expected
 
 
 def test_ci_routes_profiles_without_duplicate_pr_push_runs() -> None:
