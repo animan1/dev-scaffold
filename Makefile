@@ -37,7 +37,7 @@ COMPOSE_PROJECT_NAME :=
 APP_HOST_DEV := $(APP_HOST)
 -include $(PROD_ENV_FILE)
 PROD_COMPOSE_PROJECT := $(or $(COMPOSE_PROJECT_NAME),$(PROD_COMPOSE_PROJECT))
-ifeq ($(if $(filter rm-ephemeral ps-ephemeral logs-ephemeral shell-ephemeral console-ephemeral integration-test-ephemeral,$(MAKECMDGOALS)),yes),yes)
+ifeq ($(if $(filter rm-ephemeral logs-ephemeral shell-ephemeral console-ephemeral integration-test-ephemeral,$(MAKECMDGOALS)),yes),yes)
 SCAFFOLD_PROFILE := $(or $(EPHEMERAL_APPLICATION),$(SCAFFOLD_PROFILE))
 SCAFFOLD_BACKUP_PROFILE := $(or $(EPHEMERAL_BACKUP),$(SCAFFOLD_BACKUP_PROFILE))
 endif
@@ -331,7 +331,7 @@ COMPOSE ?= $(COMPOSE_DEV)
 ENV ?= dev
 %-dev: COMPOSE = $(COMPOSE_DEV)
 %-prod: COMPOSE = $(COMPOSE_PROD)
-logs-ephemeral ps-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
+logs-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
 
 .PHONY: down-dev down-prod down-ephemeral logs-dev logs-prod logs-ephemeral ps-dev ps-prod ps-ephemeral restart-dev restart-prod wait-dev wait-prod
 down-dev down-prod down-ephemeral: down-%:
@@ -343,7 +343,8 @@ logs-dev logs-prod logs-ephemeral: logs-%:
 	$(COMPOSE) logs -f --tail=200
 
 ps-dev ps-prod ps-ephemeral: ps-%:
-	$(COMPOSE) ps
+	@python3 "$(SCAFFOLD_ROOT)scripts/ps.py" --common-env-file "$(COMMON_ENV_FILE)" \
+		--env-file "$(ENV_FILE)"
 
 wait-dev: ## Wait for development health
 wait-prod: ## Wait for production health

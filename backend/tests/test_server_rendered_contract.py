@@ -98,8 +98,7 @@ def test_server_rendered_diagnostics_use_selected_compose_and_help() -> None:
     assert "ps-dev" in help_output
     assert "profiles/server-rendered-django/compose.yml logs -f --tail=200" in logs
     assert "COMPOSE_PROJECT_NAME=" in logs
-    assert "profiles/server-rendered-django/compose.yml ps" in ps
-    assert "COMPOSE_PROJECT_NAME=" in ps
+    assert "scripts/ps.py" in ps
 
 
 def test_server_rendered_precommit_is_a_recipe() -> None:

@@ -53,9 +53,9 @@ def test_release_file_selection_reads_each_environment(
     output = _make(
         profile,
         "--dry-run",
-        "ps-ephemeral",
-        "ps-dev",
-        "ps-prod",
+        "logs-ephemeral",
+        "logs-dev",
+        "logs-prod",
         f"EPHEMERAL_ENV_FILE={fixture}",
         f"DEV_ENV_FILE={tmp_path / 'dev.env'}",
         f"PROD_ENV_FILE={private}",
@@ -124,15 +124,17 @@ def test_compose_resolution_keeps_profile_files_and_backup_overlay_order(
     commands = _make(
         profile,
         "--dry-run",
-        "ps-dev",
-        "ps-prod",
-        "ps-ephemeral",
+        "logs-dev",
+        "logs-prod",
+        "logs-ephemeral",
         f"DEV_ENV_FILE={env_file}",
         f"PROD_ENV_FILE={prod_file_env}",
         f"EPHEMERAL_ENV_FILE={ephemeral_file_env}",
         "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
     ).splitlines()
-    dev, prod, ephemeral = (re.findall(r"(?:^| )-f (\S+)", command) for command in commands)
+    dev, prod, ephemeral = (
+        re.findall(r"(?:^| )-f (\S+)", command.split(" logs ", 1)[0]) for command in commands
+    )
     backup = [
         "profiles/immutable-backup/compose.yml",
         "profiles/immutable-backup/publication.compose.yml",
@@ -329,22 +331,22 @@ def test_shared_lifecycle_commands_select_each_requested_environment(
             f"COMPOSE_PROJECT_NAME=tenant-{env}\nAPPLICATION_SOURCE={'checkout' if env == 'dev' else 'release'}\n"
         )
         prepared.append(f"{env.upper()}_ENV_FILE={private}")
-    down = _make(profile, "--dry-run", *prepared, "down-dev", "down-prod", "down-ephemeral")
-    assert down.count("scripts/down.py") == 3
-    for env in ("dev", "prod", "ephemeral"):
-        assert f'--env-file "{tmp_path / f"{env}.env"}"' in down
-    for command in ("logs", "ps"):
+    for command in ("down", "ps"):
         output = _make(
             profile,
             "--dry-run",
             *prepared,
             *(f"{command}-{env}" for env in ("dev", "prod", "ephemeral")),
         )
-        assert re.findall(r"COMPOSE_PROJECT_NAME=([^\s]+)", output) == [
-            "tenant-dev",
-            "tenant-prod",
-            "tenant-ephemeral",
-        ]
+        assert output.count(f"scripts/{command}.py") == 3
+        for env in ("dev", "prod", "ephemeral"):
+            assert f'--env-file "{tmp_path / f"{env}.env"}"' in output
+    logs = _make(profile, "--dry-run", *prepared, "logs-dev", "logs-prod", "logs-ephemeral")
+    assert re.findall(r"COMPOSE_PROJECT_NAME=([^\s]+)", logs) == [
+        "tenant-dev",
+        "tenant-prod",
+        "tenant-ephemeral",
+    ]
     waiting = _make(profile, "--dry-run", "wait-prod")
     assert "scripts/wait_for_health.py" in waiting
     assert '"deploy/.env.prod"' in waiting

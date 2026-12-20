@@ -8,8 +8,6 @@ from lifecycle_config import load_compose_settings
 
 
 def down(settings):
-    if not settings.compose_project:
-        raise ValueError("Missing prepared Compose project name. Run make prepare-<env> first.")
     subprocess.run(["docker", "compose", "--project-name", settings.compose_project, "down", "--remove-orphans"], check=True)
 
 

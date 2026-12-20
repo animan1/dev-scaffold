@@ -69,12 +69,18 @@ class ComposeSettings:
     backup_profile: str
     application_source: str
     require_release_validation: str
-    compose_project: str
+    _compose_project: str
     postgres: bool
     development_profiles: tuple[str, ...]
     host_ingress: bool
     public_host: str
     monitoring: bool
+
+    @property
+    def compose_project(self):
+        if not self._compose_project:
+            raise ValueError("Missing or invalid COMPOSE_PROJECT_NAME. Run make prepare-<env>.")
+        return self._compose_project
 
 
 def load_compose_settings(common, private, manifest=None):
@@ -97,7 +103,7 @@ def load_compose_settings(common, private, manifest=None):
         backup_profile=backup,
         application_source=values.get("APPLICATION_SOURCE", ""),
         require_release_validation=values.get("REQUIRE_RELEASE_VALIDATION", ""),
-        compose_project=values.get("COMPOSE_PROJECT_NAME", ""),
+        _compose_project=values.get("COMPOSE_PROJECT_NAME", ""),
         postgres=urlsplit(values.get("DATABASE_URL", "")).scheme in ("postgres", "postgresql"),
         development_profiles=tuple(values.get("DEV_COMPOSE_PROFILES", "").split()),
         host_ingress=values.get("HOST_INGRESS") == "1",
