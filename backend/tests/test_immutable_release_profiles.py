@@ -33,6 +33,23 @@ def _make(profile: str, *arguments: str) -> str:
     return result.stdout
 
 
+def _compose_arguments(common: Path, private: Path, *, development: bool = False) -> str:
+    return subprocess.check_output(
+        [
+            "python3",
+            "scripts/compose_files.py",
+            "--common-env-file",
+            str(common),
+            "--env-file",
+            str(private),
+            "--compose-arguments",
+            *(["--dev"] if development else []),
+        ],
+        cwd=_repository_root(),
+        text=True,
+    ).strip()
+
+
 @pytest.mark.parametrize(
     ("profile", "standalone"),
     [
@@ -50,17 +67,11 @@ def test_release_file_selection_reads_each_environment(
     )
     private = tmp_path / "prod.env"
     private.write_text("HOST_INGRESS=1\n")
-    output = _make(
-        profile,
-        "--dry-run",
-        "logs-ephemeral",
-        "logs-dev",
-        "logs-prod",
-        f"EPHEMERAL_ENV_FILE={fixture}",
-        f"DEV_ENV_FILE={tmp_path / 'dev.env'}",
-        f"PROD_ENV_FILE={private}",
-    )
-    ephemeral, dev, prod = output.splitlines()
+    common = tmp_path / "common.env"
+    common.write_text(f"SCAFFOLD_PROFILE={profile}\nSCAFFOLD_BACKUP_PROFILE=immutable-backup\n")
+    ephemeral = _compose_arguments(common, fixture)
+    dev = _compose_arguments(common, tmp_path / "dev.env", development=True)
+    prod = _compose_arguments(common, private)
     assert standalone in ephemeral
     assert ("deploy/docker-compose.host-ingress.yml" in prod) == (profile == "react-vite")
     assert "deploy/docker-compose.host-ingress.yml" not in ephemeral
@@ -91,8 +102,7 @@ def test_react_release_path_remains_selected_by_the_react_profile(tmp_path: Path
     assert "--manifest" in verify
     assert "scripts/integration_test.py" in integration
     assert "docker-compose.release.yml" in integration
-    assert "docker-compose.release.yml" in logs
-    assert "logs -f --tail=200" in logs
+    assert "scripts/logs.py" in logs
 
 
 @pytest.mark.parametrize(
@@ -121,20 +131,14 @@ def test_compose_resolution_keeps_profile_files_and_backup_overlay_order(
     ephemeral_file_env = tmp_path / ".env.ephemeral"
     for release_env in (prod_file_env, ephemeral_file_env):
         release_env.write_text("HOST_INGRESS=0\n")
-    commands = _make(
-        profile,
-        "--dry-run",
-        "logs-dev",
-        "logs-prod",
-        "logs-ephemeral",
-        f"DEV_ENV_FILE={env_file}",
-        f"PROD_ENV_FILE={prod_file_env}",
-        f"EPHEMERAL_ENV_FILE={ephemeral_file_env}",
-        "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
-    ).splitlines()
-    dev, prod, ephemeral = (
-        re.findall(r"(?:^| )-f (\S+)", command.split(" logs ", 1)[0]) for command in commands
+    common = tmp_path / "common.env"
+    common.write_text(f"SCAFFOLD_PROFILE={profile}\nSCAFFOLD_BACKUP_PROFILE=immutable-backup\n")
+    commands = (
+        _compose_arguments(common, env_file, development=True),
+        _compose_arguments(common, prod_file_env),
+        _compose_arguments(common, ephemeral_file_env),
     )
+    dev, prod, ephemeral = (re.findall(r"(?:^| )-f (\S+)", command) for command in commands)
     backup = [
         "profiles/immutable-backup/compose.yml",
         "profiles/immutable-backup/publication.compose.yml",
@@ -157,8 +161,8 @@ def test_environment_namespaces_do_not_inherit_global_compose_project(
         f"{env.upper()}_ENV_FILE={tmp_path / f'{env}.env'}" for env in ("dev", "prod", "ephemeral")
     ]
     for suffix, targets in (
-        ("dev", ("up-dev", "rm-dev", "logs-dev", "ps-dev")),
-        ("ephemeral", ("up-ephemeral", "logs-ephemeral")),
+        ("dev", ("up-dev", "rm-dev", "shell-dev")),
+        ("ephemeral", ("up-ephemeral", "shell-ephemeral")),
     ):
         output = _make(profile, "PROJECT_NAME=tenant", "--dry-run", *unprepared, *targets)
         projects = re.findall(r"(?:^|\s)COMPOSE_PROJECT_NAME=([^\s]+)", output)
@@ -331,7 +335,7 @@ def test_shared_lifecycle_commands_select_each_requested_environment(
             f"COMPOSE_PROJECT_NAME=tenant-{env}\nAPPLICATION_SOURCE={'checkout' if env == 'dev' else 'release'}\n"
         )
         prepared.append(f"{env.upper()}_ENV_FILE={private}")
-    for command in ("down", "ps"):
+    for command in ("down", "ps", "logs"):
         output = _make(
             profile,
             "--dry-run",
@@ -341,12 +345,6 @@ def test_shared_lifecycle_commands_select_each_requested_environment(
         assert output.count(f"scripts/{command}.py") == 3
         for env in ("dev", "prod", "ephemeral"):
             assert f'--env-file "{tmp_path / f"{env}.env"}"' in output
-    logs = _make(profile, "--dry-run", *prepared, "logs-dev", "logs-prod", "logs-ephemeral")
-    assert re.findall(r"COMPOSE_PROJECT_NAME=([^\s]+)", logs) == [
-        "tenant-dev",
-        "tenant-prod",
-        "tenant-ephemeral",
-    ]
     waiting = _make(profile, "--dry-run", "wait-prod")
     assert "scripts/wait_for_health.py" in waiting
     assert '"deploy/.env.prod"' in waiting
@@ -627,8 +625,7 @@ def test_server_rendered_release_path_builds_and_tests_its_exact_images(tmp_path
     assert "scripts/verify.py" in smoke
     assert "scripts/integration_test.py" in integration
     assert "profiles/server-rendered-django/standalone.compose.yml" in integration
-    assert "profiles/server-rendered-django/release.compose.yml" in logs
-    assert "logs -f --tail=200" in logs
+    assert "scripts/logs.py" in logs
 
 
 def test_server_rendered_release_preserves_manifest_deploy_and_rollback_contract() -> None:
