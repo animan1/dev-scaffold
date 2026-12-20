@@ -11,11 +11,12 @@ from record_runtime_check import record_running
 from release_bundle import Rejected
 
 
-def integration_test(settings, compose):
+def integration_test(settings):
     if settings.route != "origin":
         raise ValueError("Integration checks require the disposable release origin")
     profile = PROFILES[settings.profile]
     service = profile.application
+    compose = ["docker", "compose", "--project-name", settings.project]
     client = HttpClient.from_settings(settings)
     client.wait()
     subprocess.run(
@@ -44,11 +45,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("common", type=Path)
     parser.add_argument("private", type=Path)
-    parser.add_argument("--compose", nargs=argparse.REMAINDER, required=True)
     options = parser.parse_args()
     try:
         settings = load_verification_settings(options.common, options.private)
-        integration_test(settings, [*options.compose, "--env-file", str(settings.manifest)])
+        integration_test(settings)
     except (ValueError, KeyError, OSError, Rejected, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Integration check failed: {error}\n")
 

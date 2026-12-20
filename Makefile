@@ -37,7 +37,7 @@ COMPOSE_PROJECT_NAME :=
 APP_HOST_DEV := $(APP_HOST)
 -include $(PROD_ENV_FILE)
 PROD_COMPOSE_PROJECT := $(or $(COMPOSE_PROJECT_NAME),$(PROD_COMPOSE_PROJECT))
-ifeq ($(if $(filter rm-ephemeral integration-test-ephemeral,$(MAKECMDGOALS)),yes),yes)
+ifeq ($(if $(filter rm-ephemeral,$(MAKECMDGOALS)),yes),yes)
 SCAFFOLD_PROFILE := $(or $(EPHEMERAL_APPLICATION),$(SCAFFOLD_PROFILE))
 SCAFFOLD_BACKUP_PROFILE := $(or $(EPHEMERAL_BACKUP),$(SCAFFOLD_BACKUP_PROFILE))
 endif
@@ -451,8 +451,7 @@ verify-monitoring-config-ephemeral: verify-monitoring-config-%: prepare-%
 
 .PHONY: integration-test-ephemeral
 integration-test-ephemeral: ## Check database writes and file delivery in the ephemeral release
-	@python3 "$(SCAFFOLD_ROOT)scripts/integration_test.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)" \
-		--compose env $(COMPOSE_EPHEMERAL_BASE)
+	@python3 "$(SCAFFOLD_ROOT)scripts/integration_test.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)"
 
 down-ephemeral: ## Stop ephemeral services while preserving test volumes
 
