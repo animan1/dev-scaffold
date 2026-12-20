@@ -10,7 +10,8 @@ import pytest
 @pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 @pytest.mark.parametrize(
-    ("command", "arguments"), [("down", "down --remove-orphans"), ("ps", "ps")]
+    ("command", "arguments"),
+    [("down", "down --remove-orphans"), ("ps", "ps"), ("logs", "logs -f --tail=200")],
 )
 def test_project_commands_use_prepared_project_without_a_release_manifest(
     environment: str,
