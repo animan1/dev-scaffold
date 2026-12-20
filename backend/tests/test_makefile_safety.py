@@ -102,7 +102,8 @@ def test_react_profile_exposes_django_development_helpers() -> None:
         "python -m app.manage createsuperuser"
     )
     assert "python -m app.manage createsuperuser" in superuser
-    assert "exec backend python -m app.manage shell" in console
+    assert "scripts/application_shell.py" in console
+    assert '--env-file "deploy/.env.dev" console' in console
 
 
 @pytest.mark.parametrize("command", ["down", "logs", "ps", "restart"])

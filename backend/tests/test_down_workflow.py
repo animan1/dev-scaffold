@@ -11,7 +11,13 @@ import pytest
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 @pytest.mark.parametrize(
     ("command", "arguments"),
-    [("down", "down --remove-orphans"), ("ps", "ps"), ("logs", "logs -f --tail=200")],
+    [
+        ("down", "down --remove-orphans"),
+        ("ps", "ps"),
+        ("logs", "logs -f --tail=200"),
+        ("shell", "exec {application} bash"),
+        ("console", "exec {application} python -m app.manage shell"),
+    ],
 )
 def test_project_commands_use_prepared_project_without_a_release_manifest(
     environment: str,
@@ -51,7 +57,10 @@ def test_project_commands_use_prepared_project_without_a_release_manifest(
     )
 
     assert result.returncode == 0, result.stderr
-    assert log.read_text().splitlines() == [f"compose --project-name {project} {arguments}"]
+    application = "app" if profile == "server-rendered-django" else "backend"
+    assert log.read_text().splitlines() == [
+        f"compose --project-name {project} {arguments.format(application=application)}"
+    ]
 
 
 @pytest.mark.parametrize("project", ["", "protected-prod"])

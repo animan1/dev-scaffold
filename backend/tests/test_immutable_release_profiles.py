@@ -161,8 +161,8 @@ def test_environment_namespaces_do_not_inherit_global_compose_project(
         f"{env.upper()}_ENV_FILE={tmp_path / f'{env}.env'}" for env in ("dev", "prod", "ephemeral")
     ]
     for suffix, targets in (
-        ("dev", ("up-dev", "rm-dev", "shell-dev")),
-        ("ephemeral", ("up-ephemeral", "shell-ephemeral")),
+        ("dev", ("up-dev", "rm-dev", "CONFIRM=containers")),
+        ("ephemeral", ("up-ephemeral", "rm-ephemeral")),
     ):
         output = _make(profile, "PROJECT_NAME=tenant", "--dry-run", *unprepared, *targets)
         projects = re.findall(r"(?:^|\s)COMPOSE_PROJECT_NAME=([^\s]+)", output)
