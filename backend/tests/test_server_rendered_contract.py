@@ -76,7 +76,7 @@ def test_server_rendered_make_contract_and_quality_gates() -> None:
 
 def test_server_rendered_teardown_is_safe_and_removal_is_guarded() -> None:
     down = _make("--dry-run", "down-dev").stdout
-    assert "down --remove-orphans" in down
+    assert "scripts/down.py" in down
     assert "down -v" not in down
 
     removal = _make("rm-dev", check=False)
@@ -128,8 +128,7 @@ def test_prod_and_ephemeral_use_the_same_recorded_release_workflow(tmp_path: Pat
     assert "deploy/.env.prod" not in ephemeral
 
     down = _make("--dry-run", "down-prod", prod_config).stdout
-    assert f"COMPOSE_PROJECT_NAME={project_name}-prod" in down
-    assert "down --remove-orphans" in down
+    assert "scripts/down.py" in down
     assert "down -v" not in down
 
 
