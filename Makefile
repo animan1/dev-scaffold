@@ -37,7 +37,7 @@ COMPOSE_PROJECT_NAME :=
 APP_HOST_DEV := $(APP_HOST)
 -include $(PROD_ENV_FILE)
 PROD_COMPOSE_PROJECT := $(or $(COMPOSE_PROJECT_NAME),$(PROD_COMPOSE_PROJECT))
-ifeq ($(if $(filter rm-ephemeral shell-ephemeral console-ephemeral integration-test-ephemeral,$(MAKECMDGOALS)),yes),yes)
+ifeq ($(if $(filter rm-ephemeral integration-test-ephemeral,$(MAKECMDGOALS)),yes),yes)
 SCAFFOLD_PROFILE := $(or $(EPHEMERAL_APPLICATION),$(SCAFFOLD_PROFILE))
 SCAFFOLD_BACKUP_PROFILE := $(or $(EPHEMERAL_BACKUP),$(SCAFFOLD_BACKUP_PROFILE))
 endif
@@ -212,14 +212,16 @@ shell-dev: ## Shell into the development application container
 shell-prod: ## Shell into the production application container
 shell-ephemeral: ## Shell into the ephemeral application container
 shell-dev shell-prod shell-ephemeral: shell-%:
-	$(COMPOSE) exec $(APPLICATION_SERVICE) bash
+	@python3 "$(SCAFFOLD_ROOT)scripts/application_shell.py" --common-env-file "$(COMMON_ENV_FILE)" \
+		--env-file "$(ENV_FILE)" shell
 
 .PHONY: console-dev console-prod console-ephemeral
 console-dev: ## Open the development Django console
 console-prod: ## Open the production Django console
 console-ephemeral: ## Open the ephemeral Django console
 console-dev console-prod console-ephemeral: console-%:
-	$(COMPOSE) exec $(APPLICATION_SERVICE) python -m app.manage shell
+	@python3 "$(SCAFFOLD_ROOT)scripts/application_shell.py" --common-env-file "$(COMMON_ENV_FILE)" \
+		--env-file "$(ENV_FILE)" console
 
 .PHONY: migrate-dev migrate-prod migrate-ephemeral
 migrate-dev: ## Apply development database migrations

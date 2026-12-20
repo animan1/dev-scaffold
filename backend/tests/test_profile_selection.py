@@ -300,28 +300,26 @@ def test_help_lists_commands_when_optional_makefiles_are_loaded() -> None:
             assert ("setup-frontend" in help_output) == (profile == "react-vite")
 
 
-@pytest.mark.parametrize(
-    ("profile", "application"), [("react-vite", "backend"), ("server-rendered-django", "app")]
-)
+@pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 def test_application_shells_and_production_migrations_are_shared(
-    profile: str, application: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    profile: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for environment in ("dev", "prod"):
         shell = _make(f"SCAFFOLD_PROFILE={profile}", "--dry-run", f"shell-{environment}").stdout
-        assert f"-{environment} " in shell
-        assert f"exec {application} bash" in shell
+        assert "scripts/application_shell.py" in shell
+        assert f'--env-file "deploy/.env.{environment}" shell' in shell
         console = _make(f"SCAFFOLD_PROFILE={profile}", "--dry-run", f"console-{environment}").stdout
-        assert f"-{environment} " in console
-        assert f"exec {application} python -m app.manage shell" in console
+        assert "scripts/application_shell.py" in console
+        assert f'--env-file "deploy/.env.{environment}" console' in console
     fixture = tmp_path / "ephemeral.env"
     fixture.write_text(f"SCAFFOLD_PROFILE={profile}\nHOST_INGRESS=0\n")
     monkeypatch.delenv("MAKEFLAGS", raising=False)
     shell = _make("--dry-run", "shell-ephemeral", f"EPHEMERAL_ENV_FILE={fixture}").stdout
-    assert "-ephemeral " in shell
-    assert f"exec {application} bash" in shell
+    assert "scripts/application_shell.py" in shell
+    assert f'--env-file "{fixture}" shell' in shell
     console = _make("--dry-run", "console-ephemeral", f"EPHEMERAL_ENV_FILE={fixture}").stdout
-    assert "-ephemeral " in console
-    assert f"exec {application} python -m app.manage shell" in console
+    assert "scripts/application_shell.py" in console
+    assert f'--env-file "{fixture}" console' in console
     for environment in ("dev", "prod", "ephemeral"):
         migration = _make(
             f"SCAFFOLD_PROFILE={profile}", "--dry-run", f"migrate-{environment}"

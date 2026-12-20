@@ -306,8 +306,8 @@ def test_server_rendered_django_development_helpers_use_docker() -> None:
     )
     assert "python -m app.manage createsuperuser" in superuser
     assert "cd backend/src" not in superuser
-    assert "docker compose" in console
-    assert "exec app python -m app.manage shell" in console
+    assert "scripts/application_shell.py" in console
+    assert '--env-file "deploy/.env.dev" console' in console
     assert "cd backend/src" not in console
 
 
