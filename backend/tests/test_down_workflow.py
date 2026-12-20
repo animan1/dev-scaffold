@@ -9,8 +9,16 @@ import pytest
 
 @pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-def test_down_uses_prepared_project_without_a_release_manifest(
-    environment: str, profile: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("command", "arguments"), [("down", "down --remove-orphans"), ("ps", "ps")]
+)
+def test_project_commands_use_prepared_project_without_a_release_manifest(
+    environment: str,
+    profile: str,
+    command: str,
+    arguments: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     root = Path(os.getenv("REPO_DIR", Path(__file__).resolve().parents[2]))
     project = f"custom-{environment}"
@@ -32,7 +40,7 @@ def test_down_uses_prepared_project_without_a_release_manifest(
         [
             "make",
             "--no-print-directory",
-            f"down-{environment}",
+            f"{command}-{environment}",
             *(f"{name.upper()}_ENV_FILE={path}" for name, path in env_files.items()),
             f"RELEASE_FILE={tmp_path / 'missing.env'}",
         ],
@@ -42,9 +50,7 @@ def test_down_uses_prepared_project_without_a_release_manifest(
     )
 
     assert result.returncode == 0, result.stderr
-    assert log.read_text().splitlines() == [
-        f"compose --project-name {project} down --remove-orphans"
-    ]
+    assert log.read_text().splitlines() == [f"compose --project-name {project} {arguments}"]
 
 
 @pytest.mark.parametrize("project", ["", "protected-prod"])
@@ -77,8 +83,5 @@ def test_down_rejects_missing_or_shared_prepared_project(
     )
 
     assert result.returncode != 0
-    assert (
-        "Missing prepared Compose project name" in result.stderr
-        or "must be distinct" in result.stderr
-    )
+    assert "COMPOSE_PROJECT_NAME" in result.stderr or "must be distinct" in result.stderr
     assert not log.exists()
