@@ -698,7 +698,21 @@ def test_up_prod_backup_leaves_other_services_alone(
         ["up -d --wait --no-deps --no-build --pull never backup"] if dependency == "ready" else []
     )
     assert all(not call.startswith(("build ", "run ", "pull ")) for call in compose_calls)
-    assert " stop backup" in _make("down-prod-backup").stdout
+    stopped = subprocess.run(
+        [
+            "make",
+            "down-prod-backup",
+            f"PROD_ENV_FILE={private}",
+            f"RELEASE_FILE={tmp_path / 'missing.env'}",
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    assert stopped.returncode == 0, stopped.stderr
+    assert log.read_text().splitlines()[len(calls) :] == [
+        "compose --project-name tenant-prod stop backup"
+    ]
 
 
 def test_resolved_compose_contract_shares_project_scoped_monitor_status() -> None:
