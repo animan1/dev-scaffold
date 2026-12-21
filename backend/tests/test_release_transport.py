@@ -332,9 +332,15 @@ def test_download_prepares_the_exact_revision(
 
 
 @pytest.mark.parametrize("compose_succeeds", [True, False])
-@pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
+@pytest.mark.parametrize(
+    ("environment", "volumes"), [("dev", False), ("dev", True), ("prod", True), ("ephemeral", True)]
+)
 def test_remove_environment_clears_only_owned_release_state(
-    tmp_path: Path, compose_succeeds: bool, environment: str
+    tmp_path: Path,
+    compose_succeeds: bool,
+    environment: str,
+    volumes: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     checkout = tmp_path / "checkout"
     checkout.mkdir()
@@ -360,21 +366,40 @@ def test_remove_environment_clears_only_owned_release_state(
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("fixture")
     directory.chmod(0o700)
+    common = tmp_path / "common.env"
+    common.write_text("SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=immutable-backup\n")
+    env_files = {name: tmp_path / f"{name}.env" for name in ("dev", "prod", "ephemeral")}
+    env_files[environment].write_text(
+        f"COMPOSE_PROJECT_NAME=tenant-{environment}\nDEPLOYMENT_STATE_PATH={directory}\n"
+    )
+    docker = tmp_path / "docker"
+    docker.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*"\nexit {0 if compose_succeeds else 1}\n')
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("COMPOSE_PROJECT_NAME", "unrelated-project")
     result = subprocess.run(
         [
-            "python3",
-            str(ROOT / "scripts/deployment_history.py"),
-            str(directory),
-            *(["--remove-release-records"] if environment == "prod" else []),
-            "--remove",
-            "true" if compose_succeeds else "false",
+            "make",
+            "-f",
+            str(ROOT / "Makefile"),
+            f"rm-{environment}",
+            f"COMMON_ENV_FILE={common}",
+            *(f"{name.upper()}_ENV_FILE={path}" for name, path in env_files.items()),
+            *(["CONFIRM=rm-prod"] if environment == "prod" else []),
+            *(
+                ["CONFIRM=containers volumes" if volumes else "CONFIRM=containers"]
+                if environment == "dev"
+                else []
+            ),
         ],
         cwd=checkout,
         capture_output=True,
         text=True,
     )
     assert (result.returncode == 0) == compose_succeeds, result.stderr
-    assert all(path.exists() != compose_succeeds for path in removed)
+    down = "down -v --remove-orphans" if volumes else "down --remove-orphans"
+    assert f"compose --project-name tenant-{environment} {down}" in result.stdout
+    assert all(path.exists() == (not volumes or not compose_succeeds) for path in removed)
     assert all(
         path.exists() == (environment != "prod" or not compose_succeeds) for path in evidence
     )
@@ -395,9 +420,39 @@ def test_rm_prod_requires_confirmation_and_uses_production_compose(tmp_path: Pat
         f"PROD_ENV_FILE={tmp_path / 'prod.env'}",
         "RELEASE_FILE=/nonexistent/release.env",
     )
-    assert "COMPOSE_PROJECT_NAME=tenant-prod" in output
-    assert "down -v --remove-orphans" in output
+    assert "scripts/deployment_history.py" in output
+    assert f'--env-file "{tmp_path / "prod.env"}"' in output
+    assert "--remove-release-records" in output
     assert "/nonexistent/release.env" not in output
+
+
+def test_rm_ephemeral_checks_the_prepared_project_despite_legacy_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    development = tmp_path / "dev.env"
+    ephemeral = tmp_path / "ephemeral.env"
+    for private in (development, ephemeral):
+        private.write_text("COMPOSE_PROJECT_NAME=protected-dev\n")
+    marker = tmp_path / "docker-ran"
+    docker = tmp_path / "docker"
+    docker.write_text(f'#!/bin/sh\ntouch "{marker}"\n')
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    result = subprocess.run(
+        [
+            "make",
+            "rm-ephemeral",
+            f"DEV_ENV_FILE={development}",
+            f"EPHEMERAL_ENV_FILE={ephemeral}",
+            "EPHEMERAL_COMPOSE_PROJECT=unrelated",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "must be distinct" in result.stderr
+    assert not marker.exists()
 
 
 def test_build_prepares_each_missing_pinned_runtime_dependency_once(

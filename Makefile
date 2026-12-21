@@ -6,8 +6,6 @@ PROD_ENV_FILE ?= deploy/.env.prod
 SAVED_PROD_ENV_FILE := $(PROD_ENV_FILE)
 COMPOSE_PROJECT_NAME :=
 -include $(EPHEMERAL_ENV_FILE)
-EPHEMERAL_APPLICATION := $(SCAFFOLD_PROFILE)
-EPHEMERAL_BACKUP := $(SCAFFOLD_BACKUP_PROFILE)
 EPHEMERAL_PROJECT_INPUT := $(COMPOSE_PROJECT_NAME)
 COMPOSE_PROJECT_NAME :=
 PROD_ENV_FILE := $(SAVED_PROD_ENV_FILE)
@@ -18,7 +16,8 @@ PROJECT_NAME ?= $(notdir $(CURDIR))
 DIFF_BASE ?= origin/main
 DEV_COMPOSE_PROJECT ?= $(PROJECT_NAME)-dev
 PROD_COMPOSE_PROJECT ?= $(PROJECT_NAME)-prod
-EPHEMERAL_COMPOSE_PROJECT ?= $(or $(EPHEMERAL_PROJECT_INPUT),$(PROJECT_NAME)-ephemeral)
+EPHEMERAL_COMPOSE_PROJECT ?= $(PROJECT_NAME)-ephemeral
+override EPHEMERAL_COMPOSE_PROJECT := $(or $(EPHEMERAL_PROJECT_INPUT),$(EPHEMERAL_COMPOSE_PROJECT))
 RELEASE_IMAGE_PREFIX ?= local/$(PROJECT_NAME)
 RELEASE_REVISION ?= $(shell git rev-parse HEAD)
 RELEASE_BACKEND_TAG ?= $(RELEASE_IMAGE_PREFIX)-backend:$(RELEASE_REVISION)
@@ -31,16 +30,12 @@ SCAFFOLD_BACKUP_PROFILE ?= immutable-backup
 CI_BACKUP_PROFILES ?= immutable-backup
 DEV_ENV_FILE ?= deploy/.env.dev
 -include $(DEV_ENV_FILE)
-DEV_COMPOSE_PROJECT := $(or $(COMPOSE_PROJECT_NAME),$(DEV_COMPOSE_PROJECT))
+override DEV_COMPOSE_PROJECT := $(or $(COMPOSE_PROJECT_NAME),$(DEV_COMPOSE_PROJECT))
 COMPOSE_PROJECT_NAME :=
 # Save the dev host before loading production settings.
 APP_HOST_DEV := $(APP_HOST)
 -include $(PROD_ENV_FILE)
-PROD_COMPOSE_PROJECT := $(or $(COMPOSE_PROJECT_NAME),$(PROD_COMPOSE_PROJECT))
-ifeq ($(if $(filter rm-ephemeral,$(MAKECMDGOALS)),yes),yes)
-SCAFFOLD_PROFILE := $(or $(EPHEMERAL_APPLICATION),$(SCAFFOLD_PROFILE))
-SCAFFOLD_BACKUP_PROFILE := $(or $(EPHEMERAL_BACKUP),$(SCAFFOLD_BACKUP_PROFILE))
-endif
+override PROD_COMPOSE_PROJECT := $(or $(COMPOSE_PROJECT_NAME),$(PROD_COMPOSE_PROJECT))
 COMPOSE_FILE_RESOLVER = python3 "$(SCAFFOLD_ROOT)scripts/compose_files.py" \
 	--common-env-file "$(COMMON_ENV_FILE)"
 DEPLOYMENT_STATE_DIR ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/dev-scaffold
@@ -407,8 +402,8 @@ RM_DEV_ITEMS := containers volumes env sqlite legacy-backups caches
 rm-dev: ## Remove selected development resources listed in CONFIRM
 	@$(if $(and $(strip $(CONFIRM)),$(if $(filter-out $(RM_DEV_ITEMS),$(CONFIRM)),,yes)),true,echo 'Run make rm-dev CONFIRM="$(RM_DEV_ITEMS)" or list only the items to remove.' >&2; exit 1)
 	@$(if $(and $(filter volumes,$(CONFIRM)),$(if $(filter containers,$(CONFIRM)),,yes)),echo 'Include containers in CONFIRM when removing volumes.' >&2; exit 1,true)
-	@$(MAKE) check-project ENV="$(ENV)"
-	@$(if $(filter containers,$(CONFIRM)),$(if $(filter volumes,$(CONFIRM)),$(RM_STATE_WRAPPER) )$(COMPOSE_DEV) --profile '*' down $(if $(filter volumes,$(CONFIRM)),-v )--remove-orphans)
+	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
+	@$(if $(filter containers,$(CONFIRM)),$(if $(filter volumes,$(CONFIRM)),$(RM_STATE_WRAPPER),python3 "$(SCAFFOLD_ROOT)scripts/down.py" --common-env-file "$(COMMON_ENV_FILE)" --env-file "$(ENV_FILE)"))
 	@$(if $(filter caches,$(CONFIRM)),$(RM_DEPENDENCY_CACHE))
 	@$(if $(filter sqlite,$(CONFIRM)),rm -f -- backend/src/app/db.sqlite3 backend/src/app/db.sqlite3-journal backend/src/app/db.sqlite3-wal backend/src/app/db.sqlite3-shm)
 	@$(if $(filter legacy-backups,$(CONFIRM)),if [ ! -L .local ]; then rm -rf -- .local/backups-dev .local/backups-dev.password .local/recovery-dev.env; fi)
@@ -416,12 +411,10 @@ rm-dev: ## Remove selected development resources listed in CONFIRM
 
 rm-dev rm-ephemeral: RM_RELEASE_RECORDS = 0
 rm-prod: RM_RELEASE_RECORDS = 1
-rm-dev rm-prod rm-ephemeral: RM_STATE_WRAPPER = python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" "$(DEPLOYMENT_STATE_DIR)/$(PROJECT_NAME)/$(@:rm-%=%)" --common-env-file "$(COMMON_ENV_FILE)" --env-file "$(ENV_FILE)" $(if $(filter 1,$(RM_RELEASE_RECORDS)),--remove-release-records) --remove env
-rm-prod: COMPOSE = $(COMPOSE_PROD_WITHOUT_MANIFEST)
+rm-dev rm-prod rm-ephemeral: RM_STATE_WRAPPER = python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" --common-env-file "$(COMMON_ENV_FILE)" --env-file "$(ENV_FILE)" $(if $(filter 1,$(RM_RELEASE_RECORDS)),--remove-release-records) --remove
 rm-prod: RM_PRECHECK = test "$(CONFIRM)" = rm-prod || { echo 'Run make rm-prod CONFIRM=rm-prod to remove production containers, volumes, and local release records.' >&2; exit 1; };
 rm-prod: ## Remove production volumes and local release records; requires CONFIRM=rm-prod
 
-rm-ephemeral: COMPOSE = $(RELEASE_CONFIG_IMAGES) $(COMPOSE_EPHEMERAL_BASE)
 rm-ephemeral: RM_PRECHECK = test -f "$(EPHEMERAL_ENV_FILE)" || exit 0;
 rm-ephemeral: ## Remove ephemeral services and disposable test volumes
 
@@ -434,8 +427,8 @@ check-project:
 	@$(if $(filter $(CHECKED_PROJECT),$(OTHER_PROJECTS)),echo 'The Compose project must be distinct from both $(firstword $(OTHER_ENVIRONMENTS)) and $(lastword $(OTHER_ENVIRONMENTS)).' | tr '[:upper:]' '[:lower:]' >&2; exit 1,true)
 
 rm-prod rm-ephemeral:
-	@$(MAKE) check-project ENV="$(ENV)"
-	@$(RM_PRECHECK) $(RM_STATE_WRAPPER) $(COMPOSE) --profile '*' down -v --remove-orphans
+	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
+	@$(RM_PRECHECK) $(RM_STATE_WRAPPER)
 
 logs-prod: ## Follow recent production logs
 

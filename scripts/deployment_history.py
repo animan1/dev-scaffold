@@ -13,7 +13,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from backup import backup
-from lifecycle_config import load_compose_settings, load_inputs
+from lifecycle_config import load_compose_settings
 from release_bundle import Rejected, image_id, manifest_values, revision, write_json_atomic
 from validate_prod_config import (
     ConfigurationError,
@@ -129,9 +129,11 @@ def checkout_release_records():
     return [Path(name) for name in files if re.fullmatch(f"{release_file}|{source_check}", name)]
 
 
-def remove_environment(directory, command, remove_release_records):
+def remove_environment(directory, project, remove_release_records):
     files = checkout_release_records() if remove_release_records else []
-    subprocess.run(command, check=True)
+    subprocess.run(
+        ["docker", "compose", "--project-name", project, "down", "-v", "--remove-orphans"], check=True
+    )
     for path in files:
         path.unlink(missing_ok=True)
     for name in ("deployments", "releases"):
@@ -287,29 +289,22 @@ def deploy(
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("state", type=Path, nargs="?")
-    parser.add_argument("--common-env-file", type=Path)
-    parser.add_argument("--env-file", type=Path)
+    parser.add_argument("--common-env-file", type=Path, required=True)
+    parser.add_argument("--env-file", type=Path, required=True)
     parser.add_argument("--remove-release-records", action="store_true")
-    parser.add_argument("--remove", nargs=argparse.REMAINDER)
+    parser.add_argument("--remove", action="store_true")
     options = parser.parse_args()
     try:
+        settings = load_compose_settings(options.common_env_file, options.env_file)
+        directory = validate_state_path(settings.state_path)
         if options.remove:
-            values = load_inputs(options.common_env_file, options.env_file, ("DEPLOYMENT_STATE_PATH",)) if (
-                options.common_env_file and options.env_file
-            ) else {}
-            directory = validate_state_path(values.get("DEPLOYMENT_STATE_PATH") or options.state)
             if not directory.exists():
                 ensure_deployment_state(directory)
             verify_deployment_state(directory)
             with (directory / "deployment.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                remove_environment(directory, options.remove, options.remove_release_records)
+                remove_environment(directory, settings.compose_project, options.remove_release_records)
         else:
-            if not (options.common_env_file and options.env_file):
-                parser.error("history requires the common and prepared environment files")
-            settings = load_compose_settings(options.common_env_file, options.env_file)
-            directory = validate_state_path(settings.state_path)
             entries = sorted((directory / "deployments").glob("*.json"))
             print(json.dumps([json.loads(entry.read_text()) for entry in entries], indent=2))
     except (
