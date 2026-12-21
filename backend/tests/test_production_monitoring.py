@@ -36,9 +36,52 @@ def test_production_operational_check_runs_once(profile: str) -> None:
     assert "--watch" not in output
 
     external = _make("monitor-check-external-prod", f"SCAFFOLD_PROFILE={profile}")
-    assert "deploy/docker-compose.external-monitoring.yml --profile monitoring" in external
-    assert f'MONITOR_SECRETS_DIR="{_repository_root() / "deploy/secrets"}"' in external
-    assert "run --rm monitor python -m app.manage monitor_operational_integrity" in external
+    assert "scripts/external_monitor_check.py" in external
+    assert '--env-file "deploy/.env.prod"' in external
+    assert "--manifest" in external
+
+
+@pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
+@pytest.mark.parametrize("monitoring", ["0", "1"])
+def test_external_monitor_check_runs_once_without_enabling_the_watcher(
+    profile: str, monitoring: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repository_root()
+    private = tmp_path / "prod.env"
+    private.write_text(
+        f"COMPOSE_PROJECT_NAME=monitor-prod\nSCAFFOLD_PROFILE={profile}\n"
+        f"SCAFFOLD_BACKUP_PROFILE=none\nAPPLICATION_SOURCE=release\nMONITORING={monitoring}\n"
+    )
+    manifest = tmp_path / "release.env"
+    manifest.write_text("RELEASE_BACKEND_IMAGE=local/backend:test\n")
+    log = tmp_path / "docker.log"
+    docker = tmp_path / "docker"
+    docker.write_text(
+        '#!/bin/sh\nprintf "%s %s %s\\n" "$COMPOSE_PROJECT_NAME" "$MONITOR_SECRETS_DIR" "$*" >> "$DOCKER_LOG"\n'
+    )
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("DOCKER_LOG", str(log))
+    result = subprocess.run(
+        [
+            "make",
+            "monitor-check-external-prod",
+            f"PROD_ENV_FILE={private}",
+            f"RELEASE_FILE={manifest}",
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    (command,) = log.read_text().splitlines()
+    assert command.startswith(f"monitor-prod {root / 'deploy/secrets'} compose ")
+    assert command.count("-f deploy/docker-compose.external-monitoring.yml") == 1
+    assert "--profile monitoring" in command
+    assert command.endswith(
+        "run --rm --no-deps --pull never monitor python -m app.manage monitor_operational_integrity"
+    )
+    assert f"MONITORING={monitoring}\n" in private.read_text()
 
 
 @pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
