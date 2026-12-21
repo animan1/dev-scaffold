@@ -197,7 +197,7 @@ rollback-prod: ## Restore the previous production release and snapshot; requires
 		$(if $(filter command environment,$(origin RELEASE_REVISION)),--revision "$(RELEASE_REVISION)") \
 		$(if $(filter command environment,$(origin BACKUP_SNAPSHOT)),--snapshot "$(BACKUP_SNAPSHOT)")
 
-.PHONY: shell-dev shell-prod shell-ephemeral monitor-check-prod monitor-check-external-prod logs-prod-monitor
+.PHONY: shell-dev shell-prod shell-ephemeral monitor-check-dev monitor-check-prod monitor-check-ephemeral monitor-check-external-prod logs-prod-monitor
 shell-dev: ## Shell into the development application container
 shell-prod: ## Shell into the production application container
 shell-ephemeral: ## Shell into the ephemeral application container
@@ -235,8 +235,15 @@ backup-dev backup-prod backup-ephemeral: backup-%:
 	@python3 "$(SCAFFOLD_ROOT)scripts/backup.py" --common-env-file "$(COMMON_ENV_FILE)" \
 		--env-file "$(ENV_FILE)" $(if $(BACKUP_MANIFEST),--manifest "$(BACKUP_MANIFEST)")
 
-monitor-check-prod: ## Run operational checks once and report their state
-	$(COMPOSE_PROD) run --rm $(APPLICATION_SERVICE) python -m app.manage monitor_operational_integrity
+monitor-check-dev: ## Run development operational checks once and report their state
+monitor-check-prod: ## Run production operational checks once and report their state
+monitor-check-ephemeral: ## Run ephemeral operational checks once and report their state
+monitor-check-dev: MONITOR_MANIFEST =
+monitor-check-prod monitor-check-ephemeral: MONITOR_MANIFEST = $(RELEASE_FILE)
+monitor-check-dev monitor-check-prod monitor-check-ephemeral: monitor-check-%:
+	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
+	@python3 "$(SCAFFOLD_ROOT)scripts/monitor_check.py" --common-env-file "$(COMMON_ENV_FILE)" \
+		--env-file "$(ENV_FILE)" $(if $(MONITOR_MANIFEST),--manifest "$(MONITOR_MANIFEST)")
 
 monitor-check-external-prod: ## Run checks once through the external monitoring profile
 	$(COMPOSE_MONITOR) run --rm monitor python -m app.manage monitor_operational_integrity
