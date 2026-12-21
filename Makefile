@@ -222,15 +222,23 @@ migrate-dev migrate-prod migrate-ephemeral: migrate-%:
 	@python3 "$(SCAFFOLD_ROOT)scripts/migrate.py" --common-env-file "$(COMMON_ENV_FILE)" \
 		--env-file "$(ENV_FILE)" $(if $(MIGRATION_MANIFEST),--manifest "$(MIGRATION_MANIFEST)")
 
-.PHONY: backup-dev backup-prod backup-ephemeral
+.PHONY: backup-dev backup-prod backup-ephemeral backup-test-dev backup-test-prod backup-test-ephemeral
 backup-dev: ## Back up the development database
 backup-prod: ## Back up the production database
 backup-ephemeral: ## Back up the ephemeral database
-backup-dev: BACKUP_MANIFEST =
-backup-prod backup-ephemeral: BACKUP_MANIFEST = $(RELEASE_FILE)
+backup-dev backup-test-dev: BACKUP_MANIFEST =
+backup-prod backup-ephemeral backup-test-prod backup-test-ephemeral: BACKUP_MANIFEST = $(RELEASE_FILE)
 backup-dev backup-prod backup-ephemeral: backup-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/backup.py" --common-env-file "$(COMMON_ENV_FILE)" \
+		--env-file "$(ENV_FILE)" $(if $(BACKUP_MANIFEST),--manifest "$(BACKUP_MANIFEST)")
+
+backup-test-dev: ## Restore the latest development backup into an isolated temporary database
+backup-test-prod: ## Restore the latest production backup into an isolated temporary database
+backup-test-ephemeral: ## Restore the latest ephemeral backup into an isolated temporary database
+backup-test-dev backup-test-prod backup-test-ephemeral: backup-test-%:
+	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
+	@python3 "$(SCAFFOLD_ROOT)scripts/backup_test.py" --common-env-file "$(COMMON_ENV_FILE)" \
 		--env-file "$(ENV_FILE)" $(if $(BACKUP_MANIFEST),--manifest "$(BACKUP_MANIFEST)")
 
 monitor-check-dev: ## Run development operational checks once and report their state
