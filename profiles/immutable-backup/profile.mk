@@ -207,7 +207,9 @@ up-prod-backup: ## Start only the backup worker using the recorded release
 		--env-file "$(PROD_ENV_FILE)" --manifest "$(RELEASE_FILE)" backup
 
 down-prod-backup: ## Stop only the backup worker
-	$(COMPOSE_PROD) stop backup
+	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV=PROD
+	@python3 "$(SCAFFOLD_ROOT)scripts/down.py" --common-env-file "$(COMMON_ENV_FILE)" \
+		--env-file "$(PROD_ENV_FILE)" backup
 
 .PHONY: logs-prod-backup
 logs-prod-backup: ## Show recent scheduled backup worker logs
