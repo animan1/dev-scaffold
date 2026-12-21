@@ -101,7 +101,8 @@ def test_react_release_path_remains_selected_by_the_react_profile(tmp_path: Path
     assert "scripts/up.py" in verify
     assert "--manifest" in verify
     assert "scripts/integration_test.py" in integration
-    assert "docker-compose.release.yml" in integration
+    assert str(fixture) in integration
+    assert "--compose" not in integration
     assert "scripts/logs.py" in logs
 
 
@@ -563,11 +564,14 @@ def test_integration_restarts_application_after_failed_file_probe(
 ) -> None:
     manifest = _record_release_profile(tmp_path, profile)
     private = tmp_path / "ephemeral.env"
-    private.write_text("VERIFY_ROUTE=origin\nHOST_INGRESS=1\nHTTP_PORT=18082\n")
+    private.write_text(
+        "VERIFY_ROUTE=origin\nHOST_INGRESS=1\nHTTP_PORT=18082\n"
+        "COMPOSE_PROJECT_NAME=integration-ephemeral\n"
+    )
     log = tmp_path / "operations"
-    compose = tmp_path / "compose"
-    compose.write_text('#!/bin/sh\nshift 2\nprintf "%s\\n" "$*" >> "$OPERATION_LOG"\n')
-    compose.chmod(0o755)
+    docker = tmp_path / "docker"
+    docker.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$OPERATION_LOG"\n')
+    docker.chmod(0o755)
     curl = tmp_path / "curl"
     curl.write_text('#!/bin/sh\nfor url; do :; done\nprintf "%s\\n" "$url" >> "$OPERATION_LOG"\n')
     curl.chmod(0o755)
@@ -581,7 +585,6 @@ def test_integration_restarts_application_after_failed_file_probe(
             str(_repository_root() / "Makefile"),
             "integration-test-ephemeral",
             f"EPHEMERAL_ENV_FILE={private}",
-            f"COMPOSE_EPHEMERAL_BASE={compose}",
         ],
         cwd=tmp_path,
         capture_output=True,
@@ -593,12 +596,12 @@ def test_integration_restarts_application_after_failed_file_probe(
     operations = log.read_text().splitlines()
     assert operations[:2] == [
         "http://127.0.0.1:18082/api/healthz",
-        f"exec -T {service} python -m app.manage test_deployment",
+        f"compose --project-name integration-ephemeral exec -T {service} python -m app.manage test_deployment",
     ]
     assert operations[-3:] == [
-        f"stop {service}",
+        f"compose --project-name integration-ephemeral stop {service}",
         "http://127.0.0.1:18082/static/smoketest.txt",
-        f"start {service}",
+        f"compose --project-name integration-ephemeral start {service}",
     ]
     assert not manifest.with_suffix(".integration-check.json").exists()
 
@@ -624,7 +627,8 @@ def test_server_rendered_release_path_builds_and_tests_its_exact_images(tmp_path
     assert "--manifest" in verify
     assert "scripts/verify.py" in smoke
     assert "scripts/integration_test.py" in integration
-    assert "profiles/server-rendered-django/standalone.compose.yml" in integration
+    assert str(fixture) in integration
+    assert "--compose" not in integration
     assert "scripts/logs.py" in logs
 
 
