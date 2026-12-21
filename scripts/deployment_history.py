@@ -301,17 +301,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--common-env-file", type=Path, required=True)
     parser.add_argument("--env-file", type=Path, required=True)
-    parser.add_argument("--remove-release-records", action="store_true")
-    parser.add_argument("--remove", action="store_true")
     options = parser.parse_args()
     try:
         settings = load_compose_settings(options.common_env_file, options.env_file)
-        if options.remove:
-            remove_prepared_environment(settings, options.remove_release_records)
-        else:
-            directory = validate_state_path(settings.state_path)
-            entries = sorted((directory / "deployments").glob("*.json"))
-            print(json.dumps([json.loads(entry.read_text()) for entry in entries], indent=2))
+        directory = validate_state_path(settings.state_path)
+        entries = sorted((directory / "deployments").glob("*.json"))
+        print(json.dumps([json.loads(entry.read_text()) for entry in entries], indent=2))
     except (
         ConfigurationError,
         KeyError,

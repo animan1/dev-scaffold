@@ -436,17 +436,7 @@ down-prod: ## Stop production services while preserving volumes (append -<servic
 
 .PHONY: rm-dev rm-prod rm-ephemeral check-project
 rm-dev: ## Remove selected development resources listed in CONFIRM
-	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
-	@python3 "$(SCAFFOLD_ROOT)scripts/rm_dev.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(ENV_FILE)" --confirm "$(CONFIRM)"
-
-rm-ephemeral: RM_RELEASE_RECORDS = 0
-rm-prod: RM_RELEASE_RECORDS = 1
-rm-prod rm-ephemeral: RM_STATE_WRAPPER = python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" --common-env-file "$(COMMON_ENV_FILE)" --env-file "$(ENV_FILE)" $(if $(filter 1,$(RM_RELEASE_RECORDS)),--remove-release-records) --remove
-rm-prod: RM_PRECHECK = test "$(CONFIRM)" = rm-prod || { echo 'Run make rm-prod CONFIRM=rm-prod to remove production containers, volumes, and local release records.' >&2; exit 1; };
 rm-prod: ## Remove production volumes and local release records; requires CONFIRM=rm-prod
-
-rm-ephemeral: RM_PRECHECK = test -f "$(EPHEMERAL_ENV_FILE)" || exit 0;
 rm-ephemeral: ## Remove ephemeral services and disposable test volumes
 
 CHECKED_PROJECT = $($(ENV)_COMPOSE_PROJECT)
@@ -457,9 +447,10 @@ check-project:
 	@test -n "$(CHECKED_PROJECT)" || { echo 'Select a Compose project to check.' >&2; exit 1; }
 	@$(if $(filter $(CHECKED_PROJECT),$(OTHER_PROJECTS)),echo 'The Compose project must be distinct from both $(firstword $(OTHER_ENVIRONMENTS)) and $(lastword $(OTHER_ENVIRONMENTS)).' | tr '[:upper:]' '[:lower:]' >&2; exit 1,true)
 
-rm-prod rm-ephemeral:
+rm-dev rm-prod rm-ephemeral: rm-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
-	@$(RM_PRECHECK) $(RM_STATE_WRAPPER)
+	@python3 "$(SCAFFOLD_ROOT)scripts/rm.py" --common-env-file "$(COMMON_ENV_FILE)" \
+		--env-file "$(ENV_FILE)" --confirm "$(CONFIRM)" $*
 
 logs-prod: ## Follow recent production logs
 

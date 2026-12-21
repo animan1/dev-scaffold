@@ -436,9 +436,9 @@ def test_rm_prod_requires_confirmation_and_uses_production_compose(tmp_path: Pat
         f"PROD_ENV_FILE={tmp_path / 'prod.env'}",
         "RELEASE_FILE=/nonexistent/release.env",
     )
-    assert "scripts/deployment_history.py" in output
+    assert "scripts/rm.py" in output
     assert f'--env-file "{tmp_path / "prod.env"}"' in output
-    assert "--remove-release-records" in output
+    assert '--confirm "rm-prod" prod' in output
     assert "/nonexistent/release.env" not in output
 
 

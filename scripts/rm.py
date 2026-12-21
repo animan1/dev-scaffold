@@ -1,4 +1,4 @@
-"""Remove explicitly selected development resources."""
+"""Remove environment resources according to the cleanup contract."""
 
 import argparse
 import os
@@ -15,7 +15,15 @@ from validate_prod_config import ConfigurationError
 ITEMS = ("containers", "volumes", "env", "sqlite", "legacy-backups", "caches")
 
 
-def cleanup_selections(confirm):
+def cleanup_selections(environment, confirm):
+    if environment == "prod":
+        if confirm != "rm-prod":
+            raise ValueError(
+                "Run make rm-prod CONFIRM=rm-prod to remove production containers, volumes, and local release records."
+            )
+        return {"containers", "volumes", "release-records"}
+    if environment == "ephemeral":
+        return {"containers", "volumes"}
     selections = set(confirm.split())
     if not selections or selections.difference(ITEMS):
         raise ValueError(
@@ -29,7 +37,7 @@ def cleanup_selections(confirm):
 def cleanup(settings, selections):
     if "containers" in selections:
         if "volumes" in selections:
-            remove_prepared_environment(settings, False)
+            remove_prepared_environment(settings, "release-records" in selections)
         else:
             down(settings)
     if "caches" in selections and settings.profile == "react-vite":
@@ -71,10 +79,15 @@ def main():
     parser.add_argument("--common-env-file", type=Path, required=True)
     parser.add_argument("--env-file", required=True)
     parser.add_argument("--confirm", required=True)
+    parser.add_argument("environment", choices=("dev", "prod", "ephemeral"))
     options = parser.parse_args()
     try:
-        selections = cleanup_selections(options.confirm)
+        selections = cleanup_selections(options.environment, options.confirm)
         private = Path(options.env_file) if options.env_file else None
+        if options.environment == "ephemeral" and (
+            private is None or not private.is_file()
+        ):
+            return
         cleanup(load_compose_settings(options.common_env_file, private), selections)
     except (
         ConfigurationError,
@@ -84,7 +97,7 @@ def main():
         ValueError,
         subprocess.CalledProcessError,
     ) as error:
-        parser.exit(1, f"Development cleanup failed: {error}\n")
+        parser.exit(1, f"Environment cleanup failed: {error}\n")
 
 
 if __name__ == "__main__":

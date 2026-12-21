@@ -142,7 +142,7 @@ def test_confirmed_rm_dev_removes_development_volumes_and_cache() -> None:
     output = _make(
         "--dry-run", "rm-dev", "CONFIRM=containers volumes caches", "DEV_ENV_FILE=", "DATABASE_URL="
     ).stdout
-    assert "scripts/rm_dev.py" in output
+    assert "scripts/rm.py" in output
     assert '--confirm "containers volumes caches"' in output
 
 

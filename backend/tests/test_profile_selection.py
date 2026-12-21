@@ -172,8 +172,7 @@ def test_ci_checks_source_without_starting_dev_services(profile: str) -> None:
         assert f"make {target}\n" in output
     assert "up-ephemeral HOST_INGRESS=" not in output
     assert "verify-ephemeral HOST_INGRESS=" not in output
-    assert "scripts/deployment_history.py" in output
-    assert "--remove" in output
+    assert "scripts/rm.py" in output
 
 
 @pytest.mark.parametrize(
