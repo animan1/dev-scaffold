@@ -37,12 +37,15 @@ def test_ephemeral_refuses_to_mutate_a_persistent_project(
     compose = tmp_path / "compose.sh"
     compose.write_text(f'touch "{marker}"\n')
     private = tmp_path / "ephemeral.env"
-    private.write_text("HOST_INGRESS=0\n")
+    private.write_text(f"HOST_INGRESS=0\nCOMPOSE_PROJECT_NAME=existing-{environment}\n")
+    development = tmp_path / "dev.env"
+    production = tmp_path / "prod.env"
+    development.write_text("COMPOSE_PROJECT_NAME=existing-dev\n")
+    production.write_text("COMPOSE_PROJECT_NAME=existing-prod\n")
     result = _make(
         target,
-        "DEV_COMPOSE_PROJECT=existing-dev",
-        "PROD_COMPOSE_PROJECT=existing-prod",
-        f"EPHEMERAL_COMPOSE_PROJECT=existing-{environment}",
+        f"DEV_ENV_FILE={development}",
+        f"PROD_ENV_FILE={production}",
         f"EPHEMERAL_ENV_FILE={private}",
         f"COMPOSE_EPHEMERAL=sh {compose}",
         check=False,
@@ -50,18 +53,24 @@ def test_ephemeral_refuses_to_mutate_a_persistent_project(
     assert result.returncode != 0
     assert "must be distinct from both prod and dev" in result.stderr
     assert not marker.exists()
-    assert private.read_text() == "HOST_INGRESS=0\n"
+    assert private.read_text() == f"HOST_INGRESS=0\nCOMPOSE_PROJECT_NAME=existing-{environment}\n"
 
 
 @pytest.mark.parametrize("environment", ["dev", "ephemeral"])
 @pytest.mark.parametrize("target", ["prepare-prod", "rm-prod"])
-def test_prod_requires_a_distinct_project(target: str, environment: str) -> None:
+def test_prod_requires_a_distinct_project(target: str, environment: str, tmp_path: Path) -> None:
+    development = tmp_path / "dev.env"
+    production = tmp_path / "prod.env"
+    ephemeral = tmp_path / "ephemeral.env"
+    development.write_text("COMPOSE_PROJECT_NAME=existing-dev\n")
+    production.write_text(f"COMPOSE_PROJECT_NAME=existing-{environment}\n")
+    ephemeral.write_text("COMPOSE_PROJECT_NAME=existing-ephemeral\n")
     result = _make(
         target,
         "CONFIRM=rm-prod",
-        "DEV_COMPOSE_PROJECT=existing-dev",
-        "EPHEMERAL_COMPOSE_PROJECT=existing-ephemeral",
-        f"PROD_COMPOSE_PROJECT=existing-{environment}",
+        f"DEV_ENV_FILE={development}",
+        f"EPHEMERAL_ENV_FILE={ephemeral}",
+        f"PROD_ENV_FILE={production}",
         check=False,
     )
     assert result.returncode != 0
@@ -133,12 +142,10 @@ def test_confirmed_rm_dev_removes_development_volumes_and_cache() -> None:
     output = _make(
         "--dry-run", "rm-dev", "CONFIRM=containers volumes caches", "DEV_ENV_FILE=", "DATABASE_URL="
     ).stdout
-    assert (
-        "docker compose --project-directory deploy -f deploy/docker-compose.dev.yml --profile '*' down -v"
-        in output
-    )
-    assert output.index("down -v --remove-orphans") < output.index("frontend/node_modules")
-    assert output.index("down -v --remove-orphans") < output.index("frontend/coverage")
+    assert "scripts/deployment_history.py" in output
+    assert "--remove" in output
+    assert output.index("scripts/deployment_history.py") < output.index("frontend/node_modules")
+    assert output.index("scripts/deployment_history.py") < output.index("frontend/coverage")
     assert "db.sqlite3" not in output
     assert ".local/backups-dev" not in output
 

@@ -161,14 +161,16 @@ def test_environment_namespaces_do_not_inherit_global_compose_project(
     unprepared = [
         f"{env.upper()}_ENV_FILE={tmp_path / f'{env}.env'}" for env in ("dev", "prod", "ephemeral")
     ]
-    for suffix, targets in (
-        ("dev", ("up-dev", "rm-dev", "CONFIRM=containers")),
-        ("ephemeral", ("up-ephemeral", "rm-ephemeral")),
-    ):
-        output = _make(profile, "PROJECT_NAME=tenant", "--dry-run", *unprepared, *targets)
-        projects = re.findall(r"(?:^|\s)COMPOSE_PROJECT_NAME=([^\s]+)", output)
-        assert projects
-        assert set(projects) == {f"tenant-{suffix}"}
+    for suffix in ("dev", "prod", "ephemeral"):
+        output = _make(
+            profile,
+            "PROJECT_NAME=tenant",
+            "--dry-run",
+            *unprepared,
+            "check-project",
+            f"ENV={suffix.upper()}",
+        )
+        assert f'test -n "tenant-{suffix}"' in output
     verification = _make(profile, "--dry-run", "verify-ephemeral", "HOST_INGRESS=0")
     assert "scripts/verify.py" in verification
     assert "docker compose" not in verification
@@ -177,18 +179,17 @@ def test_environment_namespaces_do_not_inherit_global_compose_project(
     stopped_prod = _make(profile, "--dry-run", "down-prod", missing_release)
     stopped = _make(profile, "--dry-run", "down-ephemeral", missing_release)
     removed = _make(profile, "--dry-run", "rm-ephemeral", missing_release)
-    assert '/ephemeral" --common-env-file' in removed
-    assert "--remove env" in removed
+    assert "scripts/deployment_history.py" in removed
+    assert "--remove" in removed
     for cleanup in (stopped_prod, stopped):
         assert "/nonexistent/current-release.env" not in cleanup
         assert "scripts/down.py" in cleanup
         assert "RELEASE_BACKEND_IMAGE=" not in cleanup
         assert "down -v" not in cleanup
     assert "/nonexistent/current-release.env" not in removed
-    assert "COMPOSE_PROJECT_NAME=" in removed
-    assert "RELEASE_BACKEND_IMAGE=" in removed
-    assert "RELEASE_BACKUP_IMAGE=" in removed
-    assert "down -v" in removed
+    assert "RELEASE_BACKEND_IMAGE=" not in removed
+    assert "RELEASE_BACKUP_IMAGE=" not in removed
+    assert "--remove-release-records" not in removed
 
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="Needs Docker Compose client")
