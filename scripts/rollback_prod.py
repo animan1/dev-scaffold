@@ -6,9 +6,11 @@ import json
 import re
 import subprocess
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
+from compose_files import compose_command
 from lifecycle_config import load_compose_settings
 from profile_metadata import APPLICATIONS
 from release_bundle import Rejected, manifest_values, require, revision, write_json_atomic
@@ -53,6 +55,17 @@ def run(*args):
     subprocess.run(args, check=True)
 
 
+def check_rollback_snapshot(settings, snapshot):
+    compose = compose_command(settings)
+    run(
+        *compose, "run", "--rm", "--no-deps", "--pull", "never", "--entrypoint", "sh",
+        "-e", f"BACKUP_RESTORE_SNAPSHOT={snapshot}", "backup", "-ec",
+        'restic snapshots --no-lock --json --host "$BACKUP_HOST" --tag "$BACKUP_TAG" '
+        '--tag "$BACKUP_TAG-rollback" | jq -e --arg id "$BACKUP_RESTORE_SNAPSHOT" '
+        "'any(.[]; .id == $id)' >/dev/null",
+    )
+
+
 def rollback(options):
     require(options.confirm == "rollback-prod", "run make rollback-prod CONFIRM=rollback-prod")
     require(
@@ -74,13 +87,7 @@ def rollback(options):
     require(profile in APPLICATIONS, "invalid retained release profile")
     release = (f"RELEASE_REVISION={commit}", f"SCAFFOLD_PROFILE={profile}")
     snapshot_arg = f"BACKUP_SNAPSHOT={snapshot}"
-    run(
-        options.make,
-        ".check-rollback-snapshot",
-        snapshot_arg,
-        f"RELEASE_FILE={retained_manifest}",
-        *release,
-    )
+    check_rollback_snapshot(replace(settings, manifest=retained_manifest, profile=profile), snapshot)
     run("git", "switch", "--detach", commit)
     manifest = f"deploy/releases/{commit}.env"
     release = (*release, f"RELEASE_FILE={manifest}")
