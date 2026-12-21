@@ -1,16 +1,16 @@
-"""Start one configured production service using its recorded runtime image."""
+"""Start one configured service using the prepared runtime images."""
 
 import argparse
 import json
 import subprocess
 from pathlib import Path
 
-from check_release_images import check_deployment
+from check_release_images import check_deployment, runtime_inventory
 from compose_files import compose_command
 from lifecycle_config import load_compose_settings
 from profile_metadata import PROFILES
 from release_bundle import Rejected
-from validate_prod_config import ConfigurationError
+from validate_prod_config import ConfigurationError, validate_runtime
 
 
 def require_backup_dependencies(compose):
@@ -62,15 +62,24 @@ def up_service(settings, service):
         subprocess.check_output([*compose, "config", "--format", "json"], text=True)
     )
     profile = PROFILES[settings.profile]
-    check_deployment(
-        config,
-        settings.manifest,
-        settings.profile,
-        (profile.application, profile.web),
-        "backup" in config["services"],
-        settings if service == "db" else None,
-        only_service=service,
-    )
+    services = config["services"]
+    if settings.manifest:
+        check_deployment(
+            config,
+            settings.manifest,
+            settings.profile,
+            (profile.application, profile.web),
+            "backup" in services,
+            settings if service == "db" else None,
+            only_service=service,
+        )
+    else:
+        if service not in services:
+            raise ConfigurationError(
+                f"Prepared configuration does not include service {service}"
+            )
+        validate_runtime(config, settings, profile.application)
+        runtime_inventory({service: services[service]})
     if service == "backup":
         require_backup_dependencies(compose)
     subprocess.run(
@@ -93,7 +102,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--common-env-file", type=Path, required=True)
     parser.add_argument("--env-file", type=Path, required=True)
-    parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("--manifest", type=Path)
     parser.add_argument("service", choices=("db", "backup"))
     options = parser.parse_args()
     try:
