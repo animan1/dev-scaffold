@@ -1058,18 +1058,28 @@ def test_standalone_migration_respects_backup_configuration(
 
 
 @pytest.mark.parametrize(
-    ("target", "stale"), [("up-prod-db", False), ("up-prod-db", True), ("restart-prod", True)]
+    ("target", "stale"),
+    [
+        ("up-dev-db", False),
+        ("up-prod-db", False),
+        ("up-prod-db", True),
+        ("up-ephemeral-db", False),
+        ("up-ephemeral-db", True),
+        ("restart-prod", True),
+    ],
 )
-def test_prod_lifecycle_validates_before_changing_services(
-    target: str, stale: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
+def test_lifecycle_validates_before_changing_services(
+    target: str, stale: bool, profile: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    dev = tmp_path / "dev.env"
-    dev.write_text("HOST_INGRESS=0\n")
+    environment = target.split("-")[1]
+    env_files = {name: tmp_path / f"{name}.env" for name in ("dev", "prod", "ephemeral")}
+    env_files["dev"].write_text("HOST_INGRESS=0\n")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     image = "sha256:" + "a" * 64
     manifest = tmp_path / "release.env"
     manifest.write_text(
-        f"SCAFFOLD_PROFILE=react-vite\nRELEASE_REVISION={'0' * 40 if stale else revision}\n"
+        f"SCAFFOLD_PROFILE={profile}\nRELEASE_REVISION={'0' * 40 if stale else revision}\n"
         f"RELEASE_BACKEND_IMAGE={image}\nRELEASE_WEB_IMAGE={image}\n"
     )
     docker = tmp_path / "docker"
@@ -1087,8 +1097,7 @@ def test_prod_lifecycle_validates_before_changing_services(
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     monkeypatch.setenv("DOCKER_LOG", str(log))
     monkeypatch.delenv("DOCKER_DEFAULT_PLATFORM", raising=False)
-    monkeypatch.setenv(
-        "COMPOSE_JSON",
+    config = json.loads(
         prepared_prod_config(
             {
                 "backend": {"image": image},
@@ -1096,23 +1105,28 @@ def test_prod_lifecycle_validates_before_changing_services(
                 "db": {"image": "test/db@" + image},
             },
             revision,
-        ),
+        )
     )
-    private = tmp_path / "prod.env"
+    if profile == "server-rendered-django":
+        config["services"]["app"] = config["services"].pop("backend")
+        config["services"]["web"] = config["services"].pop("nginx")
+    monkeypatch.setenv("COMPOSE_JSON", json.dumps(config))
+    private = env_files[environment]
     state = tmp_path / "state"
     state.mkdir(mode=0o700)
     private.write_text(
-        f"COMPOSE_PROJECT_NAME=tenant-prod\nAPPLICATION_SOURCE=release\nDEPLOYMENT_STATE_PATH={state}\n"
-        "SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=none\nHOST_INGRESS=1\nREQUIRE_RELEASE_VALIDATION=1\n"
+        f"COMPOSE_PROJECT_NAME=tenant-{environment}\nDEPLOYMENT_STATE_PATH={state}\n"
+        f"APPLICATION_SOURCE={'checkout' if environment == 'dev' else 'release'}\n"
+        f"SCAFFOLD_PROFILE={profile}\nSCAFFOLD_BACKUP_PROFILE=none\n"
+        f"HOST_INGRESS={0 if environment == 'dev' else 1}\nREQUIRE_RELEASE_VALIDATION={int(environment == 'prod')}\n"
     )
     result = subprocess.run(
         [
             "make",
             target,
-            "SCAFFOLD_PROFILE=react-vite",
+            f"SCAFFOLD_PROFILE={profile}",
             "SCAFFOLD_BACKUP_PROFILE=none",
-            f"DEV_ENV_FILE={dev}",
-            f"PROD_ENV_FILE={private}",
+            *(f"{name.upper()}_ENV_FILE={path}" for name, path in env_files.items()),
             f"RELEASE_FILE={manifest}",
         ],
         cwd=ROOT,
@@ -1125,8 +1139,37 @@ def test_prod_lifecycle_validates_before_changing_services(
         assert len(calls) == 1 and calls[0].endswith("config --format json")
     else:
         assert len(calls) == 4
+        assert (str(manifest) in calls[0]) == (environment != "dev")
         assert calls[2].endswith(" test/db@" + image)
         assert calls[3].endswith(" up -d --wait --no-deps --no-build --pull never db")
+
+
+def test_database_only_startup_rejects_unconfigured_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    private = tmp_path / "dev.env"
+    private.write_text(
+        "COMPOSE_PROJECT_NAME=tenant-dev\nAPPLICATION_SOURCE=checkout\n"
+        "SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=none\nDATABASE_URL=sqlite:///db.sqlite3\n"
+    )
+    docker = tmp_path / "docker"
+    log = tmp_path / "docker.log"
+    docker.write_text(
+        '#!/bin/sh\necho "$*" >> "$DOCKER_LOG"\nprintf \'{"services":{"backend":{}}}\\n\'\n'
+    )
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("DOCKER_LOG", str(log))
+    result = subprocess.run(
+        ["make", "up-dev-db", f"DEV_ENV_FILE={private}"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "does not include service db" in result.stderr
+    calls = log.read_text().splitlines()
+    assert len(calls) == 1 and calls[0].endswith("config --format json")
 
 
 def write_promotion_evidence(

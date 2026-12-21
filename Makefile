@@ -381,6 +381,10 @@ verify-ephemeral: ## Verify the running ephemeral release in its selected ingres
 %-dev: ENV = DEV
 %-prod: ENV = PROD
 %-ephemeral: ENV = EPHEMERAL
+up-dev-%: ENV = DEV
+up-prod-%: ENV = PROD
+up-ephemeral-%: ENV = EPHEMERAL
+up-dev-% up-prod-% up-ephemeral-%: ENV_FILE = $($(ENV)_ENV_FILE)
 
 restart-dev: ## Restart development services
 restart-prod: ## Restart production services
@@ -394,8 +398,8 @@ restart-dev restart-prod restart-ephemeral: restart-%:
 up-dev: ## Start prepared development services
 up-prod: ## Deploy the recorded production release using prepared inputs and local images
 up-ephemeral: ## Start the recorded release with test-environment inputs
-up-dev .check-up-dev: UP_MANIFEST =
-up-prod up-ephemeral .check-up-prod .check-up-ephemeral: UP_MANIFEST = $(RELEASE_FILE)
+up-dev .check-up-dev up-dev-db: UP_MANIFEST =
+up-prod up-ephemeral .check-up-prod .check-up-ephemeral up-prod-db up-ephemeral-db: UP_MANIFEST = $(RELEASE_FILE)
 up-dev up-prod up-ephemeral: up-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/up.py" --common-env-file "$(COMMON_ENV_FILE)" \
@@ -471,10 +475,14 @@ down-ephemeral: ## Stop ephemeral services while preserving test volumes
 
 logs-ephemeral: ## Follow recent ephemeral logs
 
-.PHONY: up-prod-db
+.PHONY: up-dev-db up-prod-db up-ephemeral-db
+up-dev-db: ## Start only the prepared development database and wait for readiness
 up-prod-db: ## Start only the prepared production database and wait for readiness
+up-ephemeral-db: ## Start only the prepared ephemeral database and wait for readiness
+up-dev-db up-prod-db up-ephemeral-db:
+	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/up_service.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(PROD_ENV_FILE)" --manifest "$(RELEASE_FILE)" db
+		--env-file "$(ENV_FILE)" $(if $(UP_MANIFEST),--manifest "$(UP_MANIFEST)") db
 
 .PHONY: history-dev history-prod history-ephemeral
 history-dev: ## List recorded development deployment and migration attempts
