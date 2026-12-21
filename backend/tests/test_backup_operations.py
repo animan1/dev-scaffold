@@ -320,15 +320,16 @@ def test_active_make_targets_dispatch_through_selected_backup_container() -> Non
         verification = _make(*common, "backup-test-prod").stdout
         snapshots = _make(*common, "snapshots-prod").stdout
 
-        for output in (verification, snapshots):
-            assert primary_compose in output
-            assert "profiles/immutable-backup/compose.yml" in output
-            assert "run --rm --no-deps backup" in output
+        assert primary_compose in snapshots
+        assert "profiles/immutable-backup/compose.yml" in snapshots
+        assert "run --rm --no-deps backup" in snapshots
         assert "scripts/backup.py" in backup
         assert "--manifest" in backup
         assert "build-backup-image" not in backup
         assert "docker build" not in backup
-        assert "backup verify" in verification
+        assert "scripts/backup_test.py" in verification
+        assert "--manifest" in verification
+        assert "build-backup-image" not in verification
         assert "backup snapshots" in snapshots
 
 
@@ -361,8 +362,14 @@ def test_development_backup_uses_shared_worker_and_separate_store(
 @pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 @pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("command", ["backup", "backup-test"])
 def test_backup_uses_prepared_runtime(
-    environment: str, profile: str, enabled: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    environment: str,
+    profile: str,
+    enabled: bool,
+    command: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     root = _repository_root()
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
@@ -414,7 +421,7 @@ def test_backup_uses_prepared_runtime(
     result = subprocess.run(
         [
             "make",
-            f"backup-{environment}",
+            f"{command}-{environment}",
             f"{environment.upper()}_ENV_FILE={private}",
             f"RELEASE_FILE={manifest}",
         ],
@@ -422,19 +429,25 @@ def test_backup_uses_prepared_runtime(
         capture_output=True,
         text=True,
     )
-    assert result.returncode == 0, result.stderr
+    assert (result.returncode == 0) == (enabled or command == "backup"), result.stderr
     calls = log.read_text()
     assert f"backup-test-{environment} compose " in calls
     if enabled:
-        assert calls.index("backup-init") < calls.index("up -d --wait") < calls.index("backup once")
-        assert f"BACKUP_RELEASE_REVISION={head if environment == 'dev' else running}" in calls
-        assert f"BACKUP_BACKEND_IMAGE={image}" in calls
+        operation = "backup once" if command == "backup" else "backup verify"
+        assert calls.index("backup-init") < calls.index("up -d --wait") < calls.index(operation)
         assert "--pull never" in calls
-        assert "BACKUP_SNAPSHOT_ID=" in result.stdout
+        if command == "backup":
+            assert f"BACKUP_RELEASE_REVISION={head if environment == 'dev' else running}" in calls
+            assert f"BACKUP_BACKEND_IMAGE={image}" in calls
+            assert "BACKUP_SNAPSHOT_ID=" in result.stdout
+        else:
+            assert "backup once" not in calls
+            assert "BACKUP_RELEASE_REVISION=" not in calls
     else:
-        assert "Backups are disabled" in result.stdout
+        assert "Backups are disabled" in result.stdout + result.stderr
         assert "backup-init" not in calls
         assert "backup once" not in calls
+        assert "backup verify" not in calls
 
 
 @pytest.mark.parametrize(

@@ -41,23 +41,35 @@ def snapshot_id(output):
     return snapshots[0]
 
 
-def backup(settings, *, rollback_tag="", previous_tag=""):
+def backup_runtime(settings):
     compose = compose_command(settings)
     config = json.loads(subprocess.check_output([*compose, "config", "--format", "json"], text=True))
     if "backup" not in config["services"]:
-        print("Backups are disabled.")
         return None
     validate_backup_inputs(config, interactive=False, path=settings.private)
     prepare_backup_paths(config, fix=False)
+    return compose
+
+
+def start_backup_dependencies(compose):
+    run = [*compose, "run", "--rm", "--no-deps", "--pull", "never"]
+    subprocess.run([*run, "backup-init"], check=True)
+    subprocess.run([*compose, "up", "-d", "--wait", "--no-build", "--pull", "never", "db"], check=True)
+    return run
+
+
+def backup(settings, *, rollback_tag="", previous_tag=""):
+    compose = backup_runtime(settings)
+    if compose is None:
+        print("Backups are disabled.")
+        return None
     tags = release_tags(compose, PROFILES[settings.profile].application, settings.application_source)
     if not tags:
         print("Running release identity unavailable; capturing an untagged backup.")
     if rollback_tag:
         tags.extend(("-e", f"BACKUP_ROLLBACK_TAG={rollback_tag}",
                      "-e", f"BACKUP_PREVIOUS_ROLLBACK_TAG={previous_tag}"))
-    run = [*compose, "run", "--rm", "--no-deps", "--pull", "never"]
-    subprocess.run([*run, "backup-init"], check=True)
-    subprocess.run([*compose, "up", "-d", "--wait", "--no-build", "--pull", "never", "db"], check=True)
+    run = start_backup_dependencies(compose)
     result = subprocess.run([*run, *tags, "backup", "once"], stdout=subprocess.PIPE, text=True, check=False)
     print(result.stdout, end="", flush=True)
     result.check_returncode()
