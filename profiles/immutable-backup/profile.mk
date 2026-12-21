@@ -155,7 +155,7 @@ backup-image-versions: build-backup-image ## Print the exact tools installed in 
 	docker run --rm --entrypoint sh $(RELEASE_BACKUP_IMAGE) -c \
 		'pg_dump --version; restic version; rclone version'
 
-backup-database-ready-prod backup-storage-ready-prod snapshots-prod inspect-backup-prod: BACKUP_COMPOSE = $(COMPOSE_PROD)
+backup-database-ready-prod backup-storage-ready-prod snapshots-prod: BACKUP_COMPOSE = $(COMPOSE_PROD)
 
 ifneq ($(filter backup,$(DEV_COMPOSE_PROFILES)),)
 .setup-images: .build-backup-image-dev
@@ -181,12 +181,6 @@ backup-database-ready-%: .force-backup-ready
 
 backup-storage-ready-%: prepare-% .force-backup-ready
 	$(BACKUP_COMPOSE) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) backup-init
-
-inspect-backup-prod: ## Refresh backup freshness from the existing repository
-inspect-backup-%: .force-backup-ready
-	$(BACKUP_BUILD)
-	$(MAKE) backup-storage-ready-$*
-	$(BACKUP_COMPOSE) $(BACKUP_RUN) inspect
 
 snapshots-prod: ## List restorable database snapshots without creating a repository
 snapshots-%: .force-backup-ready

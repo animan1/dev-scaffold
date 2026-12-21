@@ -241,6 +241,12 @@ backup-test-dev backup-test-prod backup-test-ephemeral: backup-test-%:
 	@python3 "$(SCAFFOLD_ROOT)scripts/backup_test.py" --common-env-file "$(COMMON_ENV_FILE)" \
 		--env-file "$(ENV_FILE)" $(if $(BACKUP_MANIFEST),--manifest "$(BACKUP_MANIFEST)")
 
+.PHONY: inspect-backup-prod
+inspect-backup-prod: ## Refresh backup freshness from the existing repository
+	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV=PROD
+	@python3 "$(SCAFFOLD_ROOT)scripts/inspect_backup.py" --common-env-file "$(COMMON_ENV_FILE)" \
+		--env-file "$(PROD_ENV_FILE)" --manifest "$(RELEASE_FILE)"
+
 monitor-check-dev: ## Run development operational checks once and report their state
 monitor-check-prod: ## Run production operational checks once and report their state
 monitor-check-ephemeral: ## Run ephemeral operational checks once and report their state

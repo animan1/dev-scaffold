@@ -359,10 +359,20 @@ def test_development_backup_uses_shared_worker_and_separate_store(
     assert "COMPOSE_PROJECT_NAME=dev-scaffold-prod" not in result
 
 
-@pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
+@pytest.mark.parametrize(
+    ("environment", "command"),
+    [
+        ("dev", "backup"),
+        ("prod", "backup"),
+        ("ephemeral", "backup"),
+        ("dev", "backup-test"),
+        ("prod", "backup-test"),
+        ("ephemeral", "backup-test"),
+        ("prod", "inspect-backup"),
+    ],
+)
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 @pytest.mark.parametrize("enabled", [False, True])
-@pytest.mark.parametrize("command", ["backup", "backup-test"])
 def test_backup_uses_prepared_runtime(
     environment: str,
     profile: str,
@@ -433,8 +443,16 @@ def test_backup_uses_prepared_runtime(
     calls = log.read_text()
     assert f"backup-test-{environment} compose " in calls
     if enabled:
-        operation = "backup once" if command == "backup" else "backup verify"
-        assert calls.index("backup-init") < calls.index("up -d --wait") < calls.index(operation)
+        operation = {
+            "backup": "backup once",
+            "backup-test": "backup verify",
+            "inspect-backup": "backup inspect",
+        }[command]
+        assert calls.index("backup-init") < calls.index(operation)
+        if command == "inspect-backup":
+            assert "up -d --wait" not in calls
+        else:
+            assert calls.index("backup-init") < calls.index("up -d --wait") < calls.index(operation)
         assert "--pull never" in calls
         if command == "backup":
             assert f"BACKUP_RELEASE_REVISION={head if environment == 'dev' else running}" in calls
@@ -448,6 +466,7 @@ def test_backup_uses_prepared_runtime(
         assert "backup-init" not in calls
         assert "backup once" not in calls
         assert "backup verify" not in calls
+        assert "backup inspect" not in calls
 
 
 @pytest.mark.parametrize(

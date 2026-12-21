@@ -1,0 +1,38 @@
+"""Refresh backup freshness from the existing repository."""
+
+import argparse
+import subprocess
+from pathlib import Path
+
+from backup import backup_runtime, initialize_backup_storage
+from lifecycle_config import load_compose_settings
+from validate_prod_config import ConfigurationError
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--common-env-file", type=Path, required=True)
+    parser.add_argument("--env-file", type=Path, required=True)
+    parser.add_argument("--manifest", type=Path, required=True)
+    options = parser.parse_args()
+    try:
+        settings = load_compose_settings(
+            options.common_env_file, options.env_file, options.manifest
+        )
+        compose = backup_runtime(settings)
+        if compose is None:
+            raise ConfigurationError("Backups are disabled.")
+        run = initialize_backup_storage(compose)
+        subprocess.run([*run, "backup", "inspect"], check=True)
+    except (
+        ConfigurationError,
+        ValueError,
+        KeyError,
+        OSError,
+        subprocess.CalledProcessError,
+    ) as error:
+        parser.exit(1, f"Backup inspection failed: {error}\n")
+
+
+if __name__ == "__main__":
+    main()
