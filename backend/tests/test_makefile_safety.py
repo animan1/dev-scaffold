@@ -142,22 +142,57 @@ def test_confirmed_rm_dev_removes_development_volumes_and_cache() -> None:
     output = _make(
         "--dry-run", "rm-dev", "CONFIRM=containers volumes caches", "DEV_ENV_FILE=", "DATABASE_URL="
     ).stdout
-    assert "scripts/deployment_history.py" in output
-    assert "--remove" in output
-    assert output.index("scripts/deployment_history.py") < output.index("frontend/node_modules")
-    assert output.index("scripts/deployment_history.py") < output.index("frontend/coverage")
-    assert "db.sqlite3" not in output
-    assert ".local/backups-dev" not in output
+    assert "scripts/rm_dev.py" in output
+    assert '--confirm "containers volumes caches"' in output
 
 
-def test_rm_dev_clears_checkout_state_and_preserves_custom_config() -> None:
-    items = "CONFIRM=env sqlite legacy-backups"
-    default = _make("--dry-run", "rm-dev", items, "DEV_COMPOSE_PROFILES=").stdout
-    custom = _make("--dry-run", "rm-dev", items, "DEV_ENV_FILE=/custom/dev.env").stdout
-    assert "rm -f -- deploy/.env.dev" in default
-    assert "rm -f -- /custom/dev.env" not in custom
-    assert "rm -f -- deploy/.env.dev" not in custom
-    for path in ("backend/src/app/db.sqlite3", ".local/backups-dev", ".local/recovery-dev.env"):
-        assert path in default
-    assert "down " not in default
-    assert "frontend/node_modules" not in default
+@pytest.mark.parametrize("custom", [False, True])
+@pytest.mark.parametrize("linked", [False, True])
+def test_rm_dev_clears_checkout_state_and_preserves_custom_config(
+    tmp_path: Path, custom: bool, linked: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    common = tmp_path / "common.env"
+    common.write_text("SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=immutable-backup\n")
+    default_env = checkout / "deploy/.env.dev"
+    custom_env = tmp_path / "custom.env"
+    local = checkout / ".local"
+    if linked:
+        external = tmp_path / "external"
+        external.mkdir()
+        local.symlink_to(external, target_is_directory=True)
+    sqlite = [
+        checkout / f"backend/src/app/db.sqlite3{suffix}"
+        for suffix in ("", "-journal", "-wal", "-shm")
+    ]
+    backups = [local / name for name in ("backups-dev", "backups-dev.password", "recovery-dev.env")]
+    cache = checkout / "frontend/node_modules"
+    for path in (default_env, custom_env, *sqlite, *backups, cache):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("fixture")
+    default_env.write_text("COMPOSE_PROJECT_NAME=cleanup-dev\n")
+    custom_env.write_text("COMPOSE_PROJECT_NAME=cleanup-dev\n")
+    docker = tmp_path / "docker"
+    docker.write_text("#!/bin/sh\nexit 1\n")
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    result = subprocess.run(
+        [
+            "make",
+            "-f",
+            str(_repository_root() / "Makefile"),
+            "rm-dev",
+            "CONFIRM=env sqlite legacy-backups",
+            f"COMMON_ENV_FILE={common}",
+            f"DEV_ENV_FILE={custom_env if custom else default_env}",
+        ],
+        cwd=checkout,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert default_env.exists() == custom
+    assert custom_env.exists() and cache.exists()
+    assert all(not path.exists() for path in sqlite)
+    assert all(path.exists() == linked for path in backups)

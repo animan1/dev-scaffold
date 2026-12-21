@@ -435,20 +435,14 @@ ps-ephemeral: ## List ephemeral containers
 down-prod: ## Stop production services while preserving volumes (append -<service> to stop only that service)
 
 .PHONY: rm-dev rm-prod rm-ephemeral check-project
-RM_DEV_ITEMS := containers volumes env sqlite legacy-backups caches
 rm-dev: ## Remove selected development resources listed in CONFIRM
-	@$(if $(and $(strip $(CONFIRM)),$(if $(filter-out $(RM_DEV_ITEMS),$(CONFIRM)),,yes)),true,echo 'Run make rm-dev CONFIRM="$(RM_DEV_ITEMS)" or list only the items to remove.' >&2; exit 1)
-	@$(if $(and $(filter volumes,$(CONFIRM)),$(if $(filter containers,$(CONFIRM)),,yes)),echo 'Include containers in CONFIRM when removing volumes.' >&2; exit 1,true)
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
-	@$(if $(filter containers,$(CONFIRM)),$(if $(filter volumes,$(CONFIRM)),$(RM_STATE_WRAPPER),python3 "$(SCAFFOLD_ROOT)scripts/down.py" --common-env-file "$(COMMON_ENV_FILE)" --env-file "$(ENV_FILE)"))
-	@$(if $(filter caches,$(CONFIRM)),$(RM_DEPENDENCY_CACHE))
-	@$(if $(filter sqlite,$(CONFIRM)),rm -f -- backend/src/app/db.sqlite3 backend/src/app/db.sqlite3-journal backend/src/app/db.sqlite3-wal backend/src/app/db.sqlite3-shm)
-	@$(if $(filter legacy-backups,$(CONFIRM)),if [ ! -L .local ]; then rm -rf -- .local/backups-dev .local/backups-dev.password .local/recovery-dev.env; fi)
-	@$(if $(and $(filter env,$(CONFIRM)),$(filter $(abspath deploy/.env.dev),$(abspath $(DEV_ENV_FILE)))),rm -f -- deploy/.env.dev)
+	@python3 "$(SCAFFOLD_ROOT)scripts/rm_dev.py" --common-env-file "$(COMMON_ENV_FILE)" \
+		--env-file "$(ENV_FILE)" --confirm "$(CONFIRM)"
 
-rm-dev rm-ephemeral: RM_RELEASE_RECORDS = 0
+rm-ephemeral: RM_RELEASE_RECORDS = 0
 rm-prod: RM_RELEASE_RECORDS = 1
-rm-dev rm-prod rm-ephemeral: RM_STATE_WRAPPER = python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" --common-env-file "$(COMMON_ENV_FILE)" --env-file "$(ENV_FILE)" $(if $(filter 1,$(RM_RELEASE_RECORDS)),--remove-release-records) --remove
+rm-prod rm-ephemeral: RM_STATE_WRAPPER = python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" --common-env-file "$(COMMON_ENV_FILE)" --env-file "$(ENV_FILE)" $(if $(filter 1,$(RM_RELEASE_RECORDS)),--remove-release-records) --remove
 rm-prod: RM_PRECHECK = test "$(CONFIRM)" = rm-prod || { echo 'Run make rm-prod CONFIRM=rm-prod to remove production containers, volumes, and local release records.' >&2; exit 1; };
 rm-prod: ## Remove production volumes and local release records; requires CONFIRM=rm-prod
 

@@ -373,7 +373,8 @@ def test_remove_environment_clears_only_owned_release_state(
         checkout / "backups/snapshot",
         state / "other/prod/deployments/attempt.json",
     )
-    for path in (*evidence, *removed, *kept):
+    caches = (checkout / "frontend/node_modules/cache", checkout / "frontend/coverage/report")
+    for path in (*evidence, *removed, *kept, *caches):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("fixture")
     directory.chmod(0o700)
@@ -398,7 +399,7 @@ def test_remove_environment_clears_only_owned_release_state(
             *(f"{name.upper()}_ENV_FILE={path}" for name, path in env_files.items()),
             *(["CONFIRM=rm-prod"] if environment == "prod" else []),
             *(
-                ["CONFIRM=containers volumes" if volumes else "CONFIRM=containers"]
+                ["CONFIRM=containers volumes caches" if volumes else "CONFIRM=containers"]
                 if environment == "dev"
                 else []
             ),
@@ -415,6 +416,10 @@ def test_remove_environment_clears_only_owned_release_state(
         path.exists() == (environment != "prod" or not compose_succeeds) for path in evidence
     )
     assert all(path.exists() for path in kept)
+    assert all(
+        path.exists() == (environment != "dev" or not volumes or not compose_succeeds)
+        for path in caches
+    )
 
 
 def test_rm_prod_requires_confirmation_and_uses_production_compose(tmp_path: Path) -> None:

@@ -142,6 +142,16 @@ def remove_environment(directory, project, remove_release_records):
             shutil.rmtree(path)
 
 
+def remove_prepared_environment(settings, remove_release_records):
+    directory = validate_state_path(settings.state_path)
+    if not directory.exists():
+        ensure_deployment_state(directory)
+    verify_deployment_state(directory)
+    with (directory / "deployment.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        remove_environment(directory, settings.compose_project, remove_release_records)
+
+
 def take_snapshot(settings, tag="", previous_tag=""):
     snapshot = backup(settings, rollback_tag=tag, previous_tag=previous_tag)
     if snapshot is None:
@@ -296,15 +306,10 @@ def main():
     options = parser.parse_args()
     try:
         settings = load_compose_settings(options.common_env_file, options.env_file)
-        directory = validate_state_path(settings.state_path)
         if options.remove:
-            if not directory.exists():
-                ensure_deployment_state(directory)
-            verify_deployment_state(directory)
-            with (directory / "deployment.lock").open("a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-                remove_environment(directory, settings.compose_project, options.remove_release_records)
+            remove_prepared_environment(settings, options.remove_release_records)
         else:
+            directory = validate_state_path(settings.state_path)
             entries = sorted((directory / "deployments").glob("*.json"))
             print(json.dumps([json.loads(entry.read_text()) for entry in entries], indent=2))
     except (
