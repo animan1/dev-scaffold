@@ -51,9 +51,14 @@ def backup_runtime(settings):
     return compose
 
 
-def start_backup_dependencies(compose):
+def initialize_backup_storage(compose):
     run = [*compose, "run", "--rm", "--no-deps", "--pull", "never"]
     subprocess.run([*run, "backup-init"], check=True)
+    return run
+
+
+def start_backup_dependencies(compose):
+    run = initialize_backup_storage(compose)
     subprocess.run([*compose, "up", "-d", "--wait", "--no-build", "--pull", "never", "db"], check=True)
     return run
 
