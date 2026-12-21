@@ -679,6 +679,7 @@ def test_up_prod_backup_leaves_other_services_alone(
         'echo "$*" >> "$DOCKER_LOG"\n'
         'case "$*" in\n'
         '  *"config --format json") printf "%s\\n" "$COMPOSE_JSON" ;;\n'
+        '  *"config --no-interpolate --services") echo backup ;;\n'
         "  version*) echo linux/arm64 ;;\n"
         f"  image*) echo linux/arm64 {image} ;;\n"
         '  *"ps -q db") [ "$DEPENDENCY" = db ] || echo db-container ;;\n'
@@ -742,9 +743,10 @@ def test_up_prod_backup_leaves_other_services_alone(
         text=True,
     )
     assert stopped.returncode == 0, stopped.stderr
-    assert log.read_text().splitlines()[len(calls) :] == [
-        "compose --project-name tenant-prod stop backup"
-    ]
+    service_config, stop = log.read_text().splitlines()[len(calls) :]
+    assert service_config.endswith(" config --no-interpolate --services")
+    assert str(tmp_path / "missing.env") not in service_config
+    assert stop == "compose --project-name tenant-prod stop backup"
 
 
 def test_resolved_compose_contract_shares_project_scoped_monitor_status() -> None:

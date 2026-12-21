@@ -4,10 +4,18 @@ import argparse
 import subprocess
 from pathlib import Path
 
+from compose_files import compose_command
 from lifecycle_config import load_compose_settings
 
 
 def down(settings, service=None):
+    if service:
+        compose = compose_command(settings, require_manifest=False)
+        services = subprocess.check_output(
+            [*compose, "config", "--no-interpolate", "--services"], text=True
+        ).splitlines()
+        if service not in services:
+            raise ValueError(f"Prepared configuration does not include service {service}")
     command = ["stop", service] if service else ["down", "--remove-orphans"]
     subprocess.run(["docker", "compose", "--project-name", settings.compose_project, *command], check=True)
 
