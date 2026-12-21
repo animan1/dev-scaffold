@@ -31,11 +31,13 @@ def _make(*arguments: str, check: bool = True) -> subprocess.CompletedProcess[st
 @pytest.mark.parametrize("target", ["up-ephemeral", "down-ephemeral", "rm-ephemeral"])
 @pytest.mark.parametrize("environment", ["dev", "prod"])
 def test_ephemeral_refuses_to_mutate_a_persistent_project(
-    target: str, environment: str, tmp_path: Path
+    target: str, environment: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     marker = tmp_path / "compose-ran"
-    compose = tmp_path / "compose.sh"
-    compose.write_text(f'touch "{marker}"\n')
+    docker = tmp_path / "docker"
+    docker.write_text(f'#!/bin/sh\ntouch "{marker}"\n')
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     private = tmp_path / "ephemeral.env"
     private.write_text(f"HOST_INGRESS=0\nCOMPOSE_PROJECT_NAME=existing-{environment}\n")
     development = tmp_path / "dev.env"
@@ -47,7 +49,6 @@ def test_ephemeral_refuses_to_mutate_a_persistent_project(
         f"DEV_ENV_FILE={development}",
         f"PROD_ENV_FILE={production}",
         f"EPHEMERAL_ENV_FILE={private}",
-        f"COMPOSE_EPHEMERAL=sh {compose}",
         check=False,
     )
     assert result.returncode != 0

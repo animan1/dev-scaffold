@@ -1,3 +1,4 @@
+import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -24,3 +25,18 @@ def compose_test_settings(root: Path, *arguments: str) -> Iterator[list[str]]:
             + "".join(f"{key}={value}\n" for key, value in overrides.items())
         )
         yield [f"COMMON_ENV_FILE={common}", *arguments]
+
+
+def read_compose_model(root: Path, checkout: Path, target: str, *arguments: str) -> str:
+    checkout.mkdir()
+    for name in ("deploy", "profiles", "backend", "frontend"):
+        (checkout / name).symlink_to(root / name, target_is_directory=True)
+    with compose_test_settings(root, *arguments) as configured:
+        result = subprocess.run(
+            ["make", "--no-print-directory", "-f", str(root / "Makefile"), target, *configured],
+            cwd=checkout,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    return (checkout / result.stdout.strip()).read_text()

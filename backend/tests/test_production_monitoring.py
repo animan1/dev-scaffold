@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+from compose_test_settings import read_compose_model
 
 
 def _repository_root() -> Path:
@@ -49,6 +51,11 @@ def test_production_monitor_target_follows_service_logs() -> None:
 @pytest.mark.skipif(shutil.which("docker") is None, reason="Needs Docker Compose client")
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 def test_monitoring_config_resolves_without_a_daemon(profile: str, tmp_path: Path) -> None:
+    root = _repository_root()
+    common = tmp_path / "common.env"
+    common.write_text(
+        (root / "deploy/.env.common").read_text().replace("MONITORING=0", "MONITORING=1")
+    )
     manifest = tmp_path / "release.env"
     manifest.write_text(
         "RELEASE_BACKEND_IMAGE=local/backend:test\nRELEASE_WEB_IMAGE=local/web:test\n"
@@ -56,7 +63,8 @@ def test_monitoring_config_resolves_without_a_daemon(profile: str, tmp_path: Pat
     subprocess.run(
         [
             "make",
-            "verify-monitoring-config-ephemeral",
+            "prepare-ephemeral",
+            f"COMMON_ENV_FILE={common}",
             f"SCAFFOLD_PROFILE={profile}",
             "SCAFFOLD_BACKUP_PROFILE=none",
             f"EXTRA_ARGS=--profile {profile} --backup-profile none",
@@ -64,13 +72,24 @@ def test_monitoring_config_resolves_without_a_daemon(profile: str, tmp_path: Pat
             f"EPHEMERAL_ENV_FILE={tmp_path / 'ephemeral.env'}",
             f"RELEASE_FILE={manifest}",
         ],
-        cwd=_repository_root(),
+        cwd=root,
         capture_output=True,
         check=True,
         text=True,
     )
-    command = _make("verify-monitoring-config-ephemeral", f"SCAFFOLD_PROFILE={profile}")
-    assert ("-f deploy/docker-compose.external-monitoring.yml" in command) == (
+    model = json.loads(
+        read_compose_model(
+            root,
+            tmp_path / "checkout",
+            "config-ephemeral",
+            f"COMMON_ENV_FILE={common}",
+            "DOCKER_HOST=unix:///nonexistent",
+            f"EPHEMERAL_ENV_FILE={tmp_path / 'ephemeral.env'}",
+            f"RELEASE_FILE={manifest}",
+        )
+    )
+    monitor = model["services"].get("monitor", {})
+    assert (monitor.get("environment", {}).get("MONITOR_NOTIFICATION_BACKEND") == "external") == (
         profile == "react-vite"
     )
 

@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from compose_test_settings import compose_test_settings
+from compose_test_settings import compose_test_settings, read_compose_model
 
 
 def _repository_root() -> Path:
@@ -284,11 +284,11 @@ def test_release_configuration_resolves_production_project_and_volumes(
         f"EPHEMERAL_ENV_FILE={ephemeral_private}",
     )
     ephemeral = json.loads(
-        _make(
-            profile,
-            "-s",
-            "release-bundle-config",
-            "COMPOSE_PROD=$(COMPOSE_EPHEMERAL)",
+        read_compose_model(
+            _repository_root(),
+            tmp_path / "checkout",
+            "config-ephemeral",
+            f"SCAFFOLD_PROFILE={profile}",
             "SCAFFOLD_BACKUP_PROFILE=none",
             "EPHEMERAL_COMPOSE_PROJECT=tenant-ephemeral",
             f"EPHEMERAL_ENV_FILE={ephemeral_private}",
