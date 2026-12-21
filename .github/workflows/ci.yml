@@ -233,7 +233,10 @@ jobs:
           done
 
       - name: Verify optional monitoring profile
-        run: make verify-monitoring-config-ephemeral
+        run: |
+          make prepare-ephemeral
+          sed -i 's/^MONITORING=.*/MONITORING=1/' .tmp/ephemeral.env
+          make config-ephemeral
 
       - name: Generate backend SPDX SBOM
         uses: anchore/sbom-action@v0

@@ -46,11 +46,6 @@ COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) \
 COMPOSE_PROD = $(COMPOSE_PROD_BASE) --env-file $(RELEASE_FILE)
 COMPOSE_MONITOR = MONITOR_SECRETS_DIR="$(abspath deploy/secrets)" $(COMPOSE_PROD) \
 	-f $(if $(MONITORING_COMPOSE_FILE),$(MONITORING_COMPOSE_FILE),deploy/docker-compose.external-monitoring.yml) --profile monitoring
-COMPOSE_EPHEMERAL_BASE = COMPOSE_PROJECT_NAME=$(EPHEMERAL_COMPOSE_PROJECT) \
-	PROD_ENV_FILE="$(abspath $(EPHEMERAL_ENV_FILE))" docker compose --project-directory $(COMPOSE_PROJECT_DIR) \
-	$(or $(shell $(COMPOSE_FILE_RESOLVER) --env-file "$(EPHEMERAL_ENV_FILE)" --compose-arguments),$(error Unable to resolve ephemeral Compose files)) \
-	--env-file "$(EPHEMERAL_ENV_FILE)"
-COMPOSE_EPHEMERAL = $(COMPOSE_EPHEMERAL_BASE) --env-file $(RELEASE_FILE)
 # Resolve production configuration before a release manifest or its images exist.
 RELEASE_CONFIG_IMAGES = RELEASE_BACKEND_IMAGE=$(RELEASE_BACKEND_TAG) RELEASE_WEB_IMAGE=$(RELEASE_WEB_TAG) \
 	RELEASE_IMAGE_PREFIX=$(RELEASE_IMAGE_PREFIX) RELEASE_REVISION=$(RELEASE_REVISION) \
@@ -436,12 +431,15 @@ logs-prod: ## Follow recent production logs
 .PHONY: down-ephemeral logs-ephemeral
 EPHEMERAL_PROJECT_TARGETS := verify-ephemeral integration-test-ephemeral
 $(EPHEMERAL_PROJECT_TARGETS): check-project
-%-ephemeral: COMPOSE = $(COMPOSE_EPHEMERAL)
-
-.PHONY: verify-monitoring-config-ephemeral
-verify-monitoring-config-ephemeral: ## Validate the optional monitoring Compose profile in ephemeral
-verify-monitoring-config-ephemeral: verify-monitoring-config-%: prepare-%
-	$(COMPOSE) $(if $(MONITORING_COMPOSE_FILE),-f $(MONITORING_COMPOSE_FILE)) --profile monitoring config --quiet
+.PHONY: config-dev config-prod config-ephemeral
+config-dev: ## Write the resolved development Compose configuration
+config-prod: ## Write the resolved production Compose configuration
+config-ephemeral: ## Write the resolved ephemeral Compose configuration
+config-dev: CONFIG_MANIFEST =
+config-prod config-ephemeral: CONFIG_MANIFEST = $(RELEASE_FILE)
+config-dev config-prod config-ephemeral: config-%:
+	@python3 "$(SCAFFOLD_ROOT)scripts/config.py" --common-env-file "$(COMMON_ENV_FILE)" \
+		--env-file "$(ENV_FILE)" $(if $(CONFIG_MANIFEST),--manifest "$(CONFIG_MANIFEST)") $*
 
 .PHONY: integration-test-ephemeral
 integration-test-ephemeral: ## Check database writes and file delivery in the ephemeral release
