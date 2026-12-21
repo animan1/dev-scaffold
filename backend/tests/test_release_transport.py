@@ -344,13 +344,23 @@ def test_download_prepares_the_exact_revision(
 
 @pytest.mark.parametrize("compose_succeeds", [True, False])
 @pytest.mark.parametrize(
-    ("environment", "volumes"), [("dev", False), ("dev", True), ("prod", True), ("ephemeral", True)]
+    ("environment", "volumes", "confirm"),
+    [
+        ("dev", False, "containers"),
+        ("dev", True, "containers volumes caches"),
+        ("prod", False, "containers"),
+        ("prod", True, "volumes containers"),
+        ("prod", False, "containers release-records"),
+        ("prod", True, "rm-prod"),
+        ("ephemeral", True, ""),
+    ],
 )
 def test_remove_environment_clears_only_owned_release_state(
     tmp_path: Path,
     compose_succeeds: bool,
     environment: str,
     volumes: bool,
+    confirm: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     checkout = tmp_path / "checkout"
@@ -397,12 +407,7 @@ def test_remove_environment_clears_only_owned_release_state(
             f"rm-{environment}",
             f"COMMON_ENV_FILE={common}",
             *(f"{name.upper()}_ENV_FILE={path}" for name, path in env_files.items()),
-            *(["CONFIRM=rm-prod"] if environment == "prod" else []),
-            *(
-                ["CONFIRM=containers volumes caches" if volumes else "CONFIRM=containers"]
-                if environment == "dev"
-                else []
-            ),
+            f"CONFIRM={confirm}",
         ],
         cwd=checkout,
         capture_output=True,
@@ -411,10 +416,12 @@ def test_remove_environment_clears_only_owned_release_state(
     assert (result.returncode == 0) == compose_succeeds, result.stderr
     down = "down -v --remove-orphans" if volumes else "down --remove-orphans"
     assert f"compose --project-name tenant-{environment} {down}" in result.stdout
-    assert all(path.exists() == (not volumes or not compose_succeeds) for path in removed)
+    release_records = confirm == "rm-prod" or "release-records" in confirm.split()
     assert all(
-        path.exists() == (environment != "prod" or not compose_succeeds) for path in evidence
+        path.exists() == (not (volumes or release_records) or not compose_succeeds)
+        for path in removed
     )
+    assert all(path.exists() == (not release_records or not compose_succeeds) for path in evidence)
     assert all(path.exists() for path in kept)
     assert all(
         path.exists() == (environment != "dev" or not volumes or not compose_succeeds)
@@ -427,7 +434,7 @@ def test_rm_prod_requires_confirmation_and_uses_production_compose(tmp_path: Pat
         ["make", "rm-prod", "CONFIRM="], cwd=ROOT, capture_output=True, text=True
     )
     assert rejected.returncode != 0
-    assert "make rm-prod CONFIRM=rm-prod" in rejected.stderr
+    assert 'make rm-prod CONFIRM="containers volumes env release-records"' in rejected.stderr
     output = dry_run(
         "react-vite",
         "rm-prod",

@@ -436,7 +436,7 @@ down-prod: ## Stop production services while preserving volumes (append -<servic
 
 .PHONY: rm-dev rm-prod rm-ephemeral check-project
 rm-dev: ## Remove selected development resources listed in CONFIRM
-rm-prod: ## Remove production volumes and local release records; requires CONFIRM=rm-prod
+rm-prod: ## Remove selected production resources listed in CONFIRM
 rm-ephemeral: ## Remove ephemeral services and disposable test volumes
 
 CHECKED_PROJECT = $($(ENV)_COMPOSE_PROJECT)

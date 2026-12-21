@@ -12,34 +12,31 @@ from release_bundle import Rejected
 from validate_prod_config import ConfigurationError
 
 
-ITEMS = ("containers", "volumes", "env", "sqlite", "legacy-backups", "caches")
+DEV_ITEMS = ("containers", "volumes", "env", "sqlite", "legacy-backups", "caches")
+PROD_ITEMS = ("containers", "volumes", "env", "release-records")
 
 
 def cleanup_selections(environment, confirm):
-    if environment == "prod":
-        if confirm != "rm-prod":
-            raise ValueError(
-                "Run make rm-prod CONFIRM=rm-prod to remove production containers, volumes, and local release records."
-            )
+    if environment == "prod" and confirm == "rm-prod":
         return {"containers", "volumes", "release-records"}
     if environment == "ephemeral":
         return {"containers", "volumes"}
     selections = set(confirm.split())
-    if not selections or selections.difference(ITEMS):
+    items = DEV_ITEMS if environment == "dev" else PROD_ITEMS
+    if not selections or selections.difference(items):
         raise ValueError(
-            f'Run make rm-dev CONFIRM="{" ".join(ITEMS)}" or list only the items to remove.'
+            f'Run make rm-{environment} CONFIRM="{" ".join(items)}" or list only the items to remove.'
         )
     if "volumes" in selections and "containers" not in selections:
         raise ValueError("Include containers in CONFIRM when removing volumes.")
     return selections
 
 
-def cleanup(settings, selections):
-    if "containers" in selections:
-        if "volumes" in selections:
-            remove_prepared_environment(settings, "release-records" in selections)
-        else:
-            down(settings)
+def cleanup(settings, selections, environment):
+    if selections.intersection({"volumes", "release-records"}):
+        remove_prepared_environment(settings, selections)
+    elif "containers" in selections:
+        down(settings)
     if "caches" in selections and settings.profile == "react-vite":
         command = [
             "rm",
@@ -65,7 +62,7 @@ def cleanup(settings, selections):
             ],
             check=True,
         )
-    default_env = Path("deploy/.env.dev")
+    default_env = Path(f"deploy/.env.{environment}")
     if (
         "env" in selections
         and settings.private is not None
@@ -88,7 +85,11 @@ def main():
             private is None or not private.is_file()
         ):
             return
-        cleanup(load_compose_settings(options.common_env_file, private), selections)
+        cleanup(
+            load_compose_settings(options.common_env_file, private),
+            selections,
+            options.environment,
+        )
     except (
         ConfigurationError,
         KeyError,

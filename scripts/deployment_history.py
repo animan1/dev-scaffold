@@ -129,11 +129,13 @@ def checkout_release_records():
     return [Path(name) for name in files if re.fullmatch(f"{release_file}|{source_check}", name)]
 
 
-def remove_environment(directory, project, remove_release_records):
-    files = checkout_release_records() if remove_release_records else []
-    subprocess.run(
-        ["docker", "compose", "--project-name", project, "down", "-v", "--remove-orphans"], check=True
-    )
+def remove_environment(directory, project, selections):
+    files = checkout_release_records() if "release-records" in selections else []
+    if "containers" in selections:
+        command = ["docker", "compose", "--project-name", project, "down"]
+        if "volumes" in selections:
+            command.append("-v")
+        subprocess.run([*command, "--remove-orphans"], check=True)
     for path in files:
         path.unlink(missing_ok=True)
     for name in ("deployments", "releases"):
@@ -142,14 +144,14 @@ def remove_environment(directory, project, remove_release_records):
             shutil.rmtree(path)
 
 
-def remove_prepared_environment(settings, remove_release_records):
+def remove_prepared_environment(settings, selections):
     directory = validate_state_path(settings.state_path)
     if not directory.exists():
         ensure_deployment_state(directory)
     verify_deployment_state(directory)
     with (directory / "deployment.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        remove_environment(directory, settings.compose_project, remove_release_records)
+        remove_environment(directory, settings.compose_project, selections)
 
 
 def take_snapshot(settings, tag="", previous_tag=""):
