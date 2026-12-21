@@ -7,7 +7,6 @@ RELEASE_BACKEND_DOCKERFILE := backend/Dockerfile
 RELEASE_WEB_DOCKERFILE := deploy/nginx/Dockerfile
 DEPENDENCY_IMAGE_FILES := backend/Dockerfile deploy/nginx/Dockerfile \
 	deploy/docker-compose.dev.yml deploy/docker-compose.prod.yml
-MONITORING_COMPOSE_FILE := deploy/docker-compose.external-monitoring.yml
 PROD_WEB_SERVICE := nginx
 
 # ---- Paths ----

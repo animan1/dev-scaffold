@@ -44,8 +44,6 @@ COMPOSE_PROD_BASE = COMPOSE_PROJECT_NAME=$(PROD_COMPOSE_PROJECT) \
 	$(or $(shell $(COMPOSE_FILE_RESOLVER) --env-file "$(PROD_ENV_FILE)" --compose-arguments),$(error Unable to resolve production Compose files)) \
 	--env-file $(PROD_ENV_FILE)
 COMPOSE_PROD = $(COMPOSE_PROD_BASE) --env-file $(RELEASE_FILE)
-COMPOSE_MONITOR = MONITOR_SECRETS_DIR="$(abspath deploy/secrets)" $(COMPOSE_PROD) \
-	-f $(if $(MONITORING_COMPOSE_FILE),$(MONITORING_COMPOSE_FILE),deploy/docker-compose.external-monitoring.yml) --profile monitoring
 # Resolve production configuration before a release manifest or its images exist.
 RELEASE_CONFIG_IMAGES = RELEASE_BACKEND_IMAGE=$(RELEASE_BACKEND_TAG) RELEASE_WEB_IMAGE=$(RELEASE_WEB_TAG) \
 	RELEASE_IMAGE_PREFIX=$(RELEASE_IMAGE_PREFIX) RELEASE_REVISION=$(RELEASE_REVISION) \
@@ -239,7 +237,9 @@ monitor-check-prod: ## Run operational checks once and report their state
 	$(COMPOSE_PROD) run --rm $(APPLICATION_SERVICE) python -m app.manage monitor_operational_integrity
 
 monitor-check-external-prod: ## Run checks once through the external monitoring profile
-	$(COMPOSE_MONITOR) run --rm monitor python -m app.manage monitor_operational_integrity
+	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV=PROD
+	@python3 "$(SCAFFOLD_ROOT)scripts/external_monitor_check.py" --common-env-file "$(COMMON_ENV_FILE)" \
+		--env-file "$(PROD_ENV_FILE)" --manifest "$(RELEASE_FILE)"
 
 logs-prod-monitor: ## Follow the unattended production monitor
 	@python3 "$(SCAFFOLD_ROOT)scripts/logs.py" --common-env-file "$(COMMON_ENV_FILE)" \

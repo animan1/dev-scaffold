@@ -8,6 +8,8 @@ from pathlib import Path
 
 from lifecycle_config import load_compose_settings
 
+EXTERNAL_MONITORING_FILE = "deploy/docker-compose.external-monitoring.yml"
+
 
 def compose_files(
     profile, backup_profile, *, development=False, postgres=False,
@@ -44,13 +46,13 @@ def configured_files(settings, development):
     files = compose_files(
         settings.profile, settings.backup_profile, development=development,
         host_ingress=settings.host_ingress, postgres=settings.postgres,
-        monitoring="deploy/docker-compose.external-monitoring.yml" if monitoring else None,
+        monitoring=EXTERNAL_MONITORING_FILE if monitoring else None,
         development_backup="backup" in settings.development_profiles,
     )
     return files, monitoring
 
 
-def compose_command(settings):
+def compose_command(settings, *, external_monitoring=False):
     if settings.private is None or not settings.private.is_file():
         raise ValueError(f"Missing environment settings: {settings.private}. Run make prepare-<env> first.")
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", settings.compose_project):
@@ -66,6 +68,11 @@ def compose_command(settings):
         raise ValueError(f"Missing release manifest {settings.manifest}. Run make build or make download first.")
     files, monitoring = configured_files(settings, development)
     command = ["env", f"COMPOSE_PROJECT_NAME={settings.compose_project}"]
+    if external_monitoring:
+        if EXTERNAL_MONITORING_FILE not in files:
+            files.append(EXTERNAL_MONITORING_FILE)
+        monitoring = True
+        command.append(f"MONITOR_SECRETS_DIR={Path('deploy/secrets').resolve()}")
     if development:
         git_dir = subprocess.check_output(
             ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], text=True
