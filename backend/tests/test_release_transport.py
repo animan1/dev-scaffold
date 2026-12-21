@@ -841,8 +841,8 @@ def test_release_build_targets_platform_and_labels_exact_revision(
     [
         ("help", (), 0),
         ("up-prod", (), 0),
-        ("up-prod-db", (), 1),
-        ("up-prod-backup", (), 1),
+        ("up-prod-db", (), 0),
+        ("up-prod-backup", (), 0),
         ("up-ephemeral", (), 0),
     ],
 )
@@ -1100,7 +1100,6 @@ def test_prod_lifecycle_validates_before_changing_services(
             target,
             "SCAFFOLD_PROFILE=react-vite",
             "SCAFFOLD_BACKUP_PROFILE=none",
-            "COMPOSE_PROD=docker",
             f"DEV_ENV_FILE={dev}",
             f"PROD_ENV_FILE={private}",
             f"RELEASE_FILE={manifest}",
@@ -1116,7 +1115,7 @@ def test_prod_lifecycle_validates_before_changing_services(
     else:
         assert len(calls) == 4
         assert calls[2].endswith(" test/db@" + image)
-        assert calls[3] == "up -d --wait --no-deps --no-build --pull never db"
+        assert calls[3].endswith(" up -d --wait --no-deps --no-build --pull never db")
 
 
 def write_promotion_evidence(

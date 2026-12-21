@@ -203,15 +203,8 @@ snapshots-%: .force-backup-ready
 
 .PHONY: up-prod-backup down-prod-backup
 up-prod-backup: ## Start only the backup worker using the recorded release
-	@set -e -o pipefail; compose() { $(COMPOSE_PROD) "$$@"; }; \
-		$(call RELEASE_RUNTIME_IMAGES,compose) --only-service backup >/dev/null; \
-		db="$$( compose ps -q $(BACKUP_DATABASE_SERVICE) )"; \
-		init="$$( compose ps --all -q backup-init )"; \
-		test -n "$$db" && test "$$(docker container inspect --format '{{.State.Health.Status}}' "$$db")" = healthy || \
-			{ echo 'Start the production database and wait for it to be healthy before starting the backup worker.' >&2; exit 1; }; \
-		test -n "$$init" && test "$$(docker container inspect --format '{{.State.Status}}:{{.State.ExitCode}}' "$$init")" = exited:0 || \
-			{ echo 'Run the full production startup to initialize backup storage before starting the backup worker.' >&2; exit 1; }; \
-		compose up -d --wait --no-deps --no-build --pull never backup
+	@python3 "$(SCAFFOLD_ROOT)scripts/up_service.py" --common-env-file "$(COMMON_ENV_FILE)" \
+		--env-file "$(PROD_ENV_FILE)" --manifest "$(RELEASE_FILE)" backup
 
 down-prod-backup: ## Stop only the backup worker
 	$(COMPOSE_PROD) stop backup
