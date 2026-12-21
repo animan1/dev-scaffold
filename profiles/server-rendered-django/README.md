@@ -15,7 +15,7 @@ future scaffold merges can update both profiles normally.
   CONFIRM="containers volumes"` removes it.
 - The same Make interface for developers and CI: `prepare-prod`, `setup`, `up-dev`, `down-dev`,
   `rm-dev`, `deps-lock`, `format`, `lint`, `typecheck`, `test`, `coverage`,
-  `migrations`, `migrate-dev`, `superuser`, `shell`, `check`, `verify`, `precommit`,
+  `migrations`, `migrate-dev`, `superuser-dev`, `shell`, `check`, `verify`, `precommit`,
   `build`, and `smoke`.
 - Ruff formatting and linting, strict MyPy, pytest, total and changed-line
   coverage, migration-drift checks, Django deployment checks, a multi-stage

@@ -105,18 +105,17 @@ def test_react_profile_exposes_django_migration_commands() -> None:
 
 
 def test_react_profile_exposes_django_development_helpers() -> None:
-    superuser = _make("--dry-run", "superuser").stdout
+    superuser = _make("--dry-run", "superuser-dev").stdout
     console = _make("--dry-run", "console-dev").stdout
 
-    assert superuser.index("scripts/migrate.py") < superuser.index(
-        "python -m app.manage createsuperuser"
-    )
-    assert "python -m app.manage createsuperuser" in superuser
+    assert "scripts/application_shell.py" in superuser
+    assert '--env-file "deploy/.env.dev" superuser' in superuser
+    assert "migrate" not in superuser
     assert "scripts/application_shell.py" in console
     assert '--env-file "deploy/.env.dev" console' in console
 
 
-@pytest.mark.parametrize("command", ["down", "logs", "ps", "restart"])
+@pytest.mark.parametrize("command", ["down", "logs", "ps", "restart", "superuser"])
 def test_runtime_commands_require_an_environment(command: str) -> None:
     result = _make("--dry-run", command, check=False)
     assert result.returncode != 0

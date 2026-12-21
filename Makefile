@@ -482,15 +482,20 @@ prepare-dev prepare-prod prepare-ephemeral: prepare-%:
 .dev-compose-config .prod-compose-config:
 	@$(COMPOSE) config --format json
 
-.PHONY: migrations migrations-check superuser
+.PHONY: migrations migrations-check superuser-dev superuser-prod superuser-ephemeral
 migrations: ## Create migrations for intentional model changes
 	$(DJANGO_DEV_MANAGE) makemigrations
 
 migrations-check: ## Reject model changes without migrations
 	$(call DJANGO_DEV_MANAGE,$(SOURCE_CHECK_ARGS)) makemigrations --check --dry-run
 
-superuser: migrate-dev ## Migrate, then create an interactive Django superuser (development only)
-	$(DJANGO_DEV_MANAGE) createsuperuser
+superuser-dev: ## Create an administrative account in the running development application
+superuser-prod: ## Create an administrative account in the running production application
+superuser-ephemeral: ## Create an administrative account in the running ephemeral application
+superuser-dev superuser-prod superuser-ephemeral: superuser-%:
+	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
+	@python3 "$(SCAFFOLD_ROOT)scripts/application_shell.py" --common-env-file "$(COMMON_ENV_FILE)" \
+		--env-file "$(ENV_FILE)" superuser
 
 ifneq ($(SCAFFOLD_BACKUP_PROFILE),none)
 include $(SCAFFOLD_ROOT)profiles/$(SCAFFOLD_BACKUP_PROFILE)/profile.mk

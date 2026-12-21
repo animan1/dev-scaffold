@@ -293,19 +293,16 @@ def test_development_startup_uses_selected_port_without_migrations(
 
 def test_server_rendered_django_development_helpers_use_docker() -> None:
     help_output = _make("help").stdout
-    superuser = _make("--dry-run", "superuser").stdout
+    superuser = _make("--dry-run", "superuser-dev").stdout
     console = _make("--dry-run", "console-dev").stdout
 
-    assert "superuser" in help_output
+    assert "superuser-dev" in help_output
     assert "console-dev" in help_output
     assert "run-dev-frontend" not in help_output
     assert "run-dev-backend" not in help_output
-    assert "docker compose" in superuser
-    assert "run --rm --workdir /workspace/profiles/server-rendered-django app" in superuser
-    assert superuser.index("scripts/migrate.py") < superuser.index(
-        "python -m app.manage createsuperuser"
-    )
-    assert "python -m app.manage createsuperuser" in superuser
+    assert "scripts/application_shell.py" in superuser
+    assert '--env-file "deploy/.env.dev" superuser' in superuser
+    assert "migrate" not in superuser
     assert "cd backend/src" not in superuser
     assert "scripts/application_shell.py" in console
     assert '--env-file "deploy/.env.dev" console' in console
