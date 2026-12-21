@@ -381,6 +381,10 @@ verify-ephemeral: ## Verify the running ephemeral release in its selected ingres
 %-dev: ENV = DEV
 %-prod: ENV = PROD
 %-ephemeral: ENV = EPHEMERAL
+up-dev-%: ENV = DEV
+up-prod-%: ENV = PROD
+up-ephemeral-%: ENV = EPHEMERAL
+up-dev-% up-prod-% up-ephemeral-%: ENV_FILE = $($(ENV)_ENV_FILE)
 
 restart-dev: ## Restart development services
 restart-prod: ## Restart production services
@@ -475,10 +479,6 @@ logs-ephemeral: ## Follow recent ephemeral logs
 up-dev-db: ## Start only the prepared development database and wait for readiness
 up-prod-db: ## Start only the prepared production database and wait for readiness
 up-ephemeral-db: ## Start only the prepared ephemeral database and wait for readiness
-up-dev-db: ENV = DEV
-up-prod-db: ENV = PROD
-up-ephemeral-db: ENV = EPHEMERAL
-up-dev-db up-prod-db up-ephemeral-db: ENV_FILE = $($(ENV)_ENV_FILE)
 up-dev-db up-prod-db up-ephemeral-db:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/up_service.py" --common-env-file "$(COMMON_ENV_FILE)" \
