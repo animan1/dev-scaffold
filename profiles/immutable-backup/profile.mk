@@ -188,15 +188,10 @@ snapshots-%: .force-backup-ready
 	$(MAKE) backup-storage-ready-$*
 	$(BACKUP_COMPOSE) $(BACKUP_RUN) snapshots
 
-.PHONY: up-prod-backup down-prod-backup
+.PHONY: up-prod-backup
 up-prod-backup: ## Start only the backup worker using the recorded release
 	@python3 "$(SCAFFOLD_ROOT)scripts/up_service.py" --common-env-file "$(COMMON_ENV_FILE)" \
 		--env-file "$(PROD_ENV_FILE)" --manifest "$(RELEASE_FILE)" backup
-
-down-prod-backup: ## Stop only the backup worker
-	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV=PROD
-	@python3 "$(SCAFFOLD_ROOT)scripts/down.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(PROD_ENV_FILE)" backup
 
 .PHONY: logs-prod-backup
 logs-prod-backup: ## Show recent scheduled backup worker logs

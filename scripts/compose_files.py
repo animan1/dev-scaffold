@@ -52,7 +52,7 @@ def configured_files(settings, development):
     return files, monitoring
 
 
-def compose_command(settings, *, external_monitoring=False):
+def compose_command(settings, *, external_monitoring=False, require_manifest=True):
     if settings.private is None or not settings.private.is_file():
         raise ValueError(f"Missing environment settings: {settings.private}. Run make prepare-<env> first.")
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", settings.compose_project):
@@ -62,7 +62,7 @@ def compose_command(settings, *, external_monitoring=False):
     development = settings.application_source == "checkout"
     if development and settings.manifest is not None:
         raise ValueError("APPLICATION_SOURCE=checkout does not accept a release manifest.")
-    if not development and settings.manifest is None:
+    if not development and settings.manifest is None and require_manifest:
         raise ValueError("APPLICATION_SOURCE=release requires a release manifest.")
     if settings.manifest is not None and not settings.manifest.is_file():
         raise ValueError(f"Missing release manifest {settings.manifest}. Run make build or make download first.")

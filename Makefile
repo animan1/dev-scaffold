@@ -381,10 +381,25 @@ verify-ephemeral: ## Verify the running ephemeral release in its selected ingres
 %-dev: ENV = DEV
 %-prod: ENV = PROD
 %-ephemeral: ENV = EPHEMERAL
-up-dev-%: ENV = DEV
-up-prod-%: ENV = PROD
-up-ephemeral-%: ENV = EPHEMERAL
-up-dev-% up-prod-% up-ephemeral-%: ENV_FILE = $($(ENV)_ENV_FILE)
+up-dev-% down-dev-%: ENV = DEV
+up-prod-% down-prod-%: ENV = PROD
+up-ephemeral-% down-ephemeral-%: ENV = EPHEMERAL
+up-dev-% up-prod-% up-ephemeral-% down-dev-% down-prod-% down-ephemeral-%: ENV_FILE = $($(ENV)_ENV_FILE)
+
+define DOWN_SERVICE
+@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
+@python3 "$(SCAFFOLD_ROOT)scripts/down.py" --common-env-file "$(COMMON_ENV_FILE)" \
+	--env-file "$(ENV_FILE)" "$*"
+endef
+
+.PHONY: .force-service-target
+.force-service-target:
+down-dev-%: .force-service-target
+	$(DOWN_SERVICE)
+down-prod-%: .force-service-target
+	$(DOWN_SERVICE)
+down-ephemeral-%: .force-service-target
+	$(DOWN_SERVICE)
 
 restart-dev: ## Restart development services
 restart-prod: ## Restart production services
@@ -409,7 +424,7 @@ up-dev up-prod up-ephemeral: up-%:
 	@python3 "$(SCAFFOLD_ROOT)scripts/up.py" --common-env-file "$(COMMON_ENV_FILE)" \
 		--env-file "$(ENV_FILE)" $(if $(UP_MANIFEST),--manifest "$(UP_MANIFEST)") --check-only
 
-down-dev: ## Stop development services and orphans while preserving volumes
+down-dev: ## Stop development services and orphans while preserving volumes (append -<service> to stop only that service)
 
 logs-dev: ## Follow recent development logs
 
@@ -417,7 +432,7 @@ ps-dev: ## List development containers
 ps-prod: ## List production containers
 ps-ephemeral: ## List ephemeral containers
 
-down-prod: ## Stop production services while preserving volumes
+down-prod: ## Stop production services while preserving volumes (append -<service> to stop only that service)
 
 .PHONY: rm-dev rm-prod rm-ephemeral check-project
 RM_DEV_ITEMS := containers volumes env sqlite legacy-backups caches
@@ -471,7 +486,7 @@ config-dev config-prod config-ephemeral: config-%:
 integration-test-ephemeral: ## Check database writes and file delivery in the ephemeral release
 	@python3 "$(SCAFFOLD_ROOT)scripts/integration_test.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)"
 
-down-ephemeral: ## Stop ephemeral services while preserving test volumes
+down-ephemeral: ## Stop ephemeral services while preserving test volumes (append -<service> to stop only that service)
 
 logs-ephemeral: ## Follow recent ephemeral logs
 
