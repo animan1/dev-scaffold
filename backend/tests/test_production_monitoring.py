@@ -41,7 +41,9 @@ def test_production_operational_check_runs_once(profile: str, application: str) 
 
 
 def test_production_monitor_target_follows_service_logs() -> None:
-    assert "logs -f monitor" in _make("logs-prod-monitor")
+    logs = _make("logs-prod-monitor")
+    assert "scripts/logs.py" in logs
+    assert "--follow monitor" in logs
 
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="Needs Docker Compose client")

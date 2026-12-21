@@ -247,7 +247,8 @@ monitor-check-external-prod: ## Run checks once through the external monitoring 
 	$(COMPOSE_MONITOR) run --rm monitor python -m app.manage monitor_operational_integrity
 
 logs-prod-monitor: ## Follow the unattended production monitor
-	$(COMPOSE_PROD) --profile monitoring logs -f monitor
+	@python3 "$(SCAFFOLD_ROOT)scripts/logs.py" --common-env-file "$(COMMON_ENV_FILE)" \
+		--env-file "$(PROD_ENV_FILE)" --follow monitor
 
 .PHONY: coverage coverage-backend coverage-in-container
 # Source checks use Django's fallback settings without the Compose dev database.
@@ -337,7 +338,7 @@ down-dev down-prod down-ephemeral: down-%:
 
 logs-dev logs-prod logs-ephemeral: logs-%:
 	@python3 "$(SCAFFOLD_ROOT)scripts/logs.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(ENV_FILE)"
+		--env-file "$(ENV_FILE)" --follow --tail 200
 
 ps-dev ps-prod ps-ephemeral: ps-%:
 	@python3 "$(SCAFFOLD_ROOT)scripts/ps.py" --common-env-file "$(COMMON_ENV_FILE)" \
