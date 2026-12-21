@@ -1,0 +1,118 @@
+"""Start one configured production service using its recorded runtime image."""
+
+import argparse
+import json
+import subprocess
+from pathlib import Path
+
+from check_release_images import check_deployment
+from compose_files import compose_command
+from lifecycle_config import load_compose_settings
+from profile_metadata import PROFILES
+from release_bundle import Rejected
+from validate_prod_config import ConfigurationError
+
+
+def require_backup_dependencies(compose):
+    database = subprocess.check_output([*compose, "ps", "-q", "db"], text=True).strip()
+    initializer = subprocess.check_output(
+        [*compose, "ps", "--all", "-q", "backup-init"], text=True
+    ).strip()
+    if (
+        not database
+        or subprocess.check_output(
+            [
+                "docker",
+                "container",
+                "inspect",
+                "--format",
+                "{{.State.Health.Status}}",
+                database,
+            ],
+            text=True,
+        ).strip()
+        != "healthy"
+    ):
+        raise ConfigurationError(
+            "Start the production database and wait for it to be healthy before starting the backup worker."
+        )
+    if (
+        not initializer
+        or subprocess.check_output(
+            [
+                "docker",
+                "container",
+                "inspect",
+                "--format",
+                "{{.State.Status}}:{{.State.ExitCode}}",
+                initializer,
+            ],
+            text=True,
+        ).strip()
+        != "exited:0"
+    ):
+        raise ConfigurationError(
+            "Run the full production startup to initialize backup storage before starting the backup worker."
+        )
+
+
+def up_service(settings, service):
+    compose = compose_command(settings)
+    config = json.loads(
+        subprocess.check_output([*compose, "config", "--format", "json"], text=True)
+    )
+    profile = PROFILES[settings.profile]
+    check_deployment(
+        config,
+        settings.manifest,
+        settings.profile,
+        (profile.application, profile.web),
+        "backup" in config["services"],
+        settings if service == "db" else None,
+        only_service=service,
+    )
+    if service == "backup":
+        require_backup_dependencies(compose)
+    subprocess.run(
+        [
+            *compose,
+            "up",
+            "-d",
+            "--wait",
+            "--no-deps",
+            "--no-build",
+            "--pull",
+            "never",
+            service,
+        ],
+        check=True,
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--common-env-file", type=Path, required=True)
+    parser.add_argument("--env-file", type=Path, required=True)
+    parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("service", choices=("db", "backup"))
+    options = parser.parse_args()
+    try:
+        up_service(
+            load_compose_settings(
+                options.common_env_file, options.env_file, options.manifest
+            ),
+            options.service,
+        )
+    except (
+        ConfigurationError,
+        KeyError,
+        ValueError,
+        OSError,
+        Rejected,
+        subprocess.CalledProcessError,
+    ) as error:
+        parser.exit(1, f"Service startup failed: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

@@ -646,11 +646,11 @@ def test_up_prod_backup_leaves_other_services_alone(
         "#!/bin/sh\n"
         'echo "$*" >> "$DOCKER_LOG"\n'
         'case "$*" in\n'
-        '  "config --format json") printf "%s\\n" "$COMPOSE_JSON" ;;\n'
+        '  *"config --format json") printf "%s\\n" "$COMPOSE_JSON" ;;\n'
         "  version*) echo linux/arm64 ;;\n"
         f"  image*) echo linux/arm64 {image} ;;\n"
-        '  "ps -q db") [ "$DEPENDENCY" = db ] || echo db-container ;;\n'
-        '  "ps --all -q backup-init") [ "$DEPENDENCY" = init ] || echo init-container ;;\n'
+        '  *"ps -q db") [ "$DEPENDENCY" = db ] || echo db-container ;;\n'
+        '  *"ps --all -q backup-init") [ "$DEPENDENCY" = init ] || echo init-container ;;\n'
         "  container*db-container) echo healthy ;;\n"
         "  container*init-container) echo exited:0 ;;\n"
         "esac\n"
@@ -671,13 +671,18 @@ def test_up_prod_backup_leaves_other_services_alone(
             }
         ),
     )
+    private = tmp_path / "prod.env"
+    private.write_text(
+        "COMPOSE_PROJECT_NAME=tenant-prod\nAPPLICATION_SOURCE=release\n"
+        "SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=immutable-backup\n"
+    )
     result = subprocess.run(
         [
             "make",
             "up-prod-backup",
             "SCAFFOLD_PROFILE=react-vite",
             "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
-            "COMPOSE_PROD=docker",
+            f"PROD_ENV_FILE={private}",
             f"RELEASE_FILE={manifest}",
         ],
         cwd=root,
@@ -686,10 +691,13 @@ def test_up_prod_backup_leaves_other_services_alone(
     )
     assert (result.returncode == 0) == (dependency == "ready"), result.stderr
     calls = log.read_text().splitlines()
-    assert [call for call in calls if call.startswith("up ")] == (
+    compose_calls = [
+        call.split(f"--env-file {manifest} ", 1)[1] for call in calls if call.startswith("compose ")
+    ]
+    assert [call for call in compose_calls if call.startswith("up ")] == (
         ["up -d --wait --no-deps --no-build --pull never backup"] if dependency == "ready" else []
     )
-    assert all(not call.startswith(("build ", "run ", "pull ")) for call in calls)
+    assert all(not call.startswith(("build ", "run ", "pull ")) for call in compose_calls)
     assert " stop backup" in _make("down-prod-backup").stdout
 
 

@@ -450,19 +450,10 @@ down-ephemeral: ## Stop ephemeral services while preserving test volumes
 
 logs-ephemeral: ## Follow recent ephemeral logs
 
-RELEASE_RUNTIME_IMAGES = test -f "$(RELEASE_FILE)" || { \
-	printf 'Release manifest missing: %s\nRun make build for this checkout, or set RELEASE_FILE to an existing manifest for this revision.\n' "$(RELEASE_FILE)" >&2; \
-	exit 1; \
-	}; $(1) config --format json | \
-	python3 "$(SCAFFOLD_ROOT)scripts/check_release_images.py" --manifest "$(RELEASE_FILE)" \
-	--profile "$(SCAFFOLD_PROFILE)" $(if $(BACKUP_BUILD_COMMAND),--require-backup) \
-	--deployment-services "$(APPLICATION_SERVICE)" "$(PROD_WEB_SERVICE)"
-PROD_INPUT_CHECK = --validate-config "$(COMMON_ENV_FILE)" "$(PROD_ENV_FILE)"
 .PHONY: up-prod-db
 up-prod-db: ## Start only the prepared production database and wait for readiness
-	set -e -o pipefail; compose() { $(COMPOSE_PROD) "$$@"; }; \
-		$(call RELEASE_RUNTIME_IMAGES,compose) $(PROD_INPUT_CHECK) --only-service db >/dev/null; \
-		compose up -d --wait --no-deps --no-build --pull never db
+	@python3 "$(SCAFFOLD_ROOT)scripts/up_service.py" --common-env-file "$(COMMON_ENV_FILE)" \
+		--env-file "$(PROD_ENV_FILE)" --manifest "$(RELEASE_FILE)" db
 
 .PHONY: history-dev history-prod history-ephemeral
 history-dev: ## List recorded development deployment and migration attempts
