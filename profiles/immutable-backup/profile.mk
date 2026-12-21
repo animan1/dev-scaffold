@@ -213,7 +213,8 @@ down-prod-backup: ## Stop only the backup worker
 
 .PHONY: logs-prod-backup
 logs-prod-backup: ## Show recent scheduled backup worker logs
-	$(COMPOSE_PROD) logs --tail=200 $(BACKUP_SERVICE)
+	@python3 "$(SCAFFOLD_ROOT)scripts/logs.py" --common-env-file "$(COMMON_ENV_FILE)" \
+		--env-file "$(PROD_ENV_FILE)" --tail 200 backup
 
 .PHONY: restore-prod
 .PHONY: .check-rollback-snapshot
