@@ -325,7 +325,7 @@ ENV ?= dev
 %-dev: COMPOSE = $(COMPOSE_DEV)
 %-prod: COMPOSE = $(COMPOSE_PROD)
 
-.PHONY: down-dev down-prod down-ephemeral logs-dev logs-prod logs-ephemeral ps-dev ps-prod ps-ephemeral restart-dev restart-prod wait-dev wait-prod
+.PHONY: down-dev down-prod down-ephemeral logs-dev logs-prod logs-ephemeral ps-dev ps-prod ps-ephemeral restart-dev restart-prod restart-ephemeral wait-dev wait-prod
 down-dev down-prod down-ephemeral: down-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/down.py" --common-env-file "$(COMMON_ENV_FILE)" \
@@ -363,22 +363,23 @@ verify-ephemeral: ## Verify the running ephemeral release in its selected ingres
 
 restart-dev: ## Restart development services
 restart-prod: ## Restart production services
-restart-dev restart-prod: restart-%:
+restart-ephemeral: ## Restart ephemeral release services
+restart-dev restart-prod restart-ephemeral: restart-%:
 	$(MAKE) .check-up-$*
 	$(MAKE) down-$*
 	$(MAKE) up-$*
 
-.PHONY: up-dev up-prod up-ephemeral .check-up-dev .check-up-prod down-dev logs-dev ps-dev down-prod logs-prod
+.PHONY: up-dev up-prod up-ephemeral .check-up-dev .check-up-prod .check-up-ephemeral down-dev logs-dev ps-dev down-prod logs-prod
 up-dev: ## Start prepared development services
 up-prod: ## Deploy the recorded production release using prepared inputs and local images
 up-ephemeral: ## Start the recorded release with test-environment inputs
 up-dev .check-up-dev: UP_MANIFEST =
-up-prod up-ephemeral .check-up-prod: UP_MANIFEST = $(RELEASE_FILE)
+up-prod up-ephemeral .check-up-prod .check-up-ephemeral: UP_MANIFEST = $(RELEASE_FILE)
 up-dev up-prod up-ephemeral: up-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/up.py" --common-env-file "$(COMMON_ENV_FILE)" \
 		--env-file "$(ENV_FILE)" $(if $(UP_MANIFEST),--manifest "$(UP_MANIFEST)")
-.check-up-dev .check-up-prod: .check-up-%:
+.check-up-dev .check-up-prod .check-up-ephemeral: .check-up-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/up.py" --common-env-file "$(COMMON_ENV_FILE)" \
 		--env-file "$(ENV_FILE)" $(if $(UP_MANIFEST),--manifest "$(UP_MANIFEST)") --check-only
