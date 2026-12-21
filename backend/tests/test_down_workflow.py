@@ -17,6 +17,7 @@ import pytest
         ("logs", "logs -f --tail=200"),
         ("shell", "exec {application} bash"),
         ("console", "exec {application} python -m app.manage shell"),
+        ("superuser", "exec {application} python -m app.manage createsuperuser"),
     ],
 )
 def test_project_commands_use_prepared_project_without_a_release_manifest(

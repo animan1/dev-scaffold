@@ -1,4 +1,4 @@
-"""Open a shell or framework console in the running application container."""
+"""Run an interactive command in the running application container."""
 
 import argparse
 import subprocess
@@ -11,6 +11,7 @@ from profile_metadata import PROFILES
 COMMANDS = {
     "shell": ("bash",),
     "console": ("python", "-m", "app.manage", "shell"),
+    "superuser": ("python", "-m", "app.manage", "createsuperuser"),
 }
 
 
@@ -28,7 +29,7 @@ def main():
             check=True,
         )
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        parser.exit(1, f"Application shell failed: {error}\n")
+        parser.exit(1, f"Application command failed: {error}\n")
 
 
 if __name__ == "__main__":
