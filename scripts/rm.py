@@ -12,20 +12,23 @@ from release_bundle import Rejected
 from validate_prod_config import ConfigurationError
 
 
-DEV_ITEMS = ("containers", "volumes", "env", "sqlite", "legacy-backups", "caches")
-PROD_ITEMS = ("containers", "volumes", "env", "release-records")
+ITEMS = (
+    "containers",
+    "volumes",
+    "env",
+    "sqlite",
+    "legacy-backups",
+    "caches",
+    "deployment-state",
+    "release-records",
+)
 
 
 def cleanup_selections(environment, confirm):
-    if environment == "prod" and confirm == "rm-prod":
-        return {"containers", "volumes", "release-records"}
-    if environment == "ephemeral":
-        return {"containers", "volumes"}
     selections = set(confirm.split())
-    items = DEV_ITEMS if environment == "dev" else PROD_ITEMS
-    if not selections or selections.difference(items):
+    if not selections or selections.difference(ITEMS):
         raise ValueError(
-            f'Run make rm-{environment} CONFIRM="{" ".join(items)}" or list only the items to remove.'
+            f'Run make rm-{environment} CONFIRM="{" ".join(ITEMS)}" or list only the items to remove.'
         )
     if "volumes" in selections and "containers" not in selections:
         raise ValueError("Include containers in CONFIRM when removing volumes.")
@@ -33,7 +36,7 @@ def cleanup_selections(environment, confirm):
 
 
 def cleanup(settings, selections, environment):
-    if selections.intersection({"volumes", "release-records"}):
+    if selections.intersection({"volumes", "deployment-state", "release-records"}):
         remove_prepared_environment(settings, selections)
     elif "containers" in selections:
         down(settings)
@@ -56,13 +59,17 @@ def cleanup(settings, selections, environment):
                 "rm",
                 "-rf",
                 "--",
-                ".local/backups-dev",
-                ".local/backups-dev.password",
-                ".local/recovery-dev.env",
+                f".local/backups-{environment}",
+                f".local/backups-{environment}.password",
+                f".local/recovery-{environment}.env",
             ],
             check=True,
         )
-    default_env = Path(f"deploy/.env.{environment}")
+    default_env = Path(
+        ".tmp/ephemeral.env"
+        if environment == "ephemeral"
+        else f"deploy/.env.{environment}"
+    )
     if (
         "env" in selections
         and settings.private is not None
@@ -84,7 +91,9 @@ def main():
         if options.environment == "ephemeral" and (
             private is None or not private.is_file()
         ):
-            return
+            selections.difference_update({"containers", "volumes", "deployment-state"})
+            if not selections:
+                return
         cleanup(
             load_compose_settings(options.common_env_file, private),
             selections,

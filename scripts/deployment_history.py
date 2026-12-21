@@ -13,6 +13,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from backup import backup
+from down import down
 from lifecycle_config import load_compose_settings
 from release_bundle import Rejected, image_id, manifest_values, revision, write_json_atomic
 from validate_prod_config import (
@@ -129,19 +130,17 @@ def checkout_release_records():
     return [Path(name) for name in files if re.fullmatch(f"{release_file}|{source_check}", name)]
 
 
-def remove_environment(directory, project, selections):
+def remove_environment(directory, settings, selections):
     files = checkout_release_records() if "release-records" in selections else []
     if "containers" in selections:
-        command = ["docker", "compose", "--project-name", project, "down"]
-        if "volumes" in selections:
-            command.append("-v")
-        subprocess.run([*command, "--remove-orphans"], check=True)
+        down(settings, volumes="volumes" in selections)
     for path in files:
         path.unlink(missing_ok=True)
-    for name in ("deployments", "releases"):
-        path = directory / name
-        if path.exists():
-            shutil.rmtree(path)
+    if "deployment-state" in selections:
+        for name in ("deployments", "releases"):
+            path = directory / name
+            if path.exists():
+                shutil.rmtree(path)
 
 
 def remove_prepared_environment(settings, selections):
@@ -151,7 +150,7 @@ def remove_prepared_environment(settings, selections):
     verify_deployment_state(directory)
     with (directory / "deployment.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        remove_environment(directory, settings.compose_project, selections)
+        remove_environment(directory, settings, selections)
 
 
 def take_snapshot(settings, tag="", previous_tag=""):

@@ -347,12 +347,13 @@ def test_download_prepares_the_exact_revision(
     ("environment", "volumes", "confirm"),
     [
         ("dev", False, "containers"),
-        ("dev", True, "containers volumes caches"),
+        ("dev", True, "containers volumes"),
+        ("dev", False, "containers release-records"),
         ("prod", False, "containers"),
         ("prod", True, "volumes containers"),
         ("prod", False, "containers release-records"),
-        ("prod", True, "rm-prod"),
-        ("ephemeral", True, ""),
+        ("prod", True, "containers volumes deployment-state release-records"),
+        ("ephemeral", True, "containers volumes deployment-state"),
     ],
 )
 def test_remove_environment_clears_only_owned_release_state(
@@ -416,17 +417,14 @@ def test_remove_environment_clears_only_owned_release_state(
     assert (result.returncode == 0) == compose_succeeds, result.stderr
     down = "down -v --remove-orphans" if volumes else "down --remove-orphans"
     assert f"compose --project-name tenant-{environment} {down}" in result.stdout
-    release_records = confirm == "rm-prod" or "release-records" in confirm.split()
+    release_records = "release-records" in confirm.split()
     assert all(
-        path.exists() == (not (volumes or release_records) or not compose_succeeds)
+        path.exists() == ("deployment-state" not in confirm.split() or not compose_succeeds)
         for path in removed
     )
     assert all(path.exists() == (not release_records or not compose_succeeds) for path in evidence)
     assert all(path.exists() for path in kept)
-    assert all(
-        path.exists() == (environment != "dev" or not volumes or not compose_succeeds)
-        for path in caches
-    )
+    assert all(path.exists() for path in caches)
 
 
 def test_rm_prod_requires_confirmation_and_uses_production_compose(tmp_path: Path) -> None:
@@ -434,18 +432,18 @@ def test_rm_prod_requires_confirmation_and_uses_production_compose(tmp_path: Pat
         ["make", "rm-prod", "CONFIRM="], cwd=ROOT, capture_output=True, text=True
     )
     assert rejected.returncode != 0
-    assert 'make rm-prod CONFIRM="containers volumes env release-records"' in rejected.stderr
+    assert "make rm-prod CONFIRM=" in rejected.stderr
     output = dry_run(
         "react-vite",
         "rm-prod",
-        "CONFIRM=rm-prod",
+        "CONFIRM=volumes containers",
         "PROJECT_NAME=tenant",
         f"PROD_ENV_FILE={tmp_path / 'prod.env'}",
         "RELEASE_FILE=/nonexistent/release.env",
     )
     assert "scripts/rm.py" in output
     assert f'--env-file "{tmp_path / "prod.env"}"' in output
-    assert '--confirm "rm-prod" prod' in output
+    assert '--confirm "volumes containers" prod' in output
     assert "/nonexistent/release.env" not in output
 
 
@@ -465,6 +463,7 @@ def test_rm_ephemeral_checks_the_prepared_project_despite_legacy_override(
         [
             "make",
             "rm-ephemeral",
+            "CONFIRM=containers volumes deployment-state",
             f"DEV_ENV_FILE={development}",
             f"EPHEMERAL_ENV_FILE={ephemeral}",
             "EPHEMERAL_COMPOSE_PROJECT=unrelated",

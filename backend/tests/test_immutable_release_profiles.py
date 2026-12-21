@@ -178,7 +178,13 @@ def test_environment_namespaces_do_not_inherit_global_compose_project(
     missing_release = "RELEASE_FILE=/nonexistent/current-release.env"
     stopped_prod = _make(profile, "--dry-run", "down-prod", missing_release)
     stopped = _make(profile, "--dry-run", "down-ephemeral", missing_release)
-    removed = _make(profile, "--dry-run", "rm-ephemeral", missing_release)
+    removed = _make(
+        profile,
+        "--dry-run",
+        "rm-ephemeral",
+        "CONFIRM=containers volumes deployment-state",
+        missing_release,
+    )
     assert "scripts/rm.py" in removed
     assert '" ephemeral' in removed
     for cleanup in (stopped_prod, stopped):

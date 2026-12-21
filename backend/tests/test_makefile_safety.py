@@ -46,6 +46,7 @@ def test_ephemeral_refuses_to_mutate_a_persistent_project(
     production.write_text("COMPOSE_PROJECT_NAME=existing-prod\n")
     result = _make(
         target,
+        "CONFIRM=containers volumes deployment-state",
         f"DEV_ENV_FILE={development}",
         f"PROD_ENV_FILE={production}",
         f"EPHEMERAL_ENV_FILE={private}",
@@ -68,7 +69,7 @@ def test_prod_requires_a_distinct_project(target: str, environment: str, tmp_pat
     ephemeral.write_text("COMPOSE_PROJECT_NAME=existing-ephemeral\n")
     result = _make(
         target,
-        "CONFIRM=rm-prod",
+        "CONFIRM=containers volumes deployment-state",
         f"DEV_ENV_FILE={development}",
         f"EPHEMERAL_ENV_FILE={ephemeral}",
         f"PROD_ENV_FILE={production}",
@@ -128,14 +129,18 @@ def test_down_preserves_development_volumes() -> None:
     assert "down -v" not in output
 
 
-def test_rm_dev_requires_explicit_confirmation() -> None:
-    result = _make("rm-dev", check=False)
+@pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
+def test_rm_requires_explicit_confirmation(environment: str) -> None:
+    target = f"rm-{environment}"
+    result = _make(target, check=False)
     assert result.returncode != 0
     assert (
-        'make rm-dev CONFIRM="containers volumes env sqlite legacy-backups caches"' in result.stderr
+        f'make rm-{environment} CONFIRM="containers volumes env sqlite legacy-backups caches deployment-state release-records"'
+        in result.stderr
     )
-    assert _make("rm-dev", "CONFIRM=volumes", check=False).returncode != 0
-    assert _make("rm-dev", "CONFIRM=containers typo", check=False).returncode != 0
+    assert _make(target, "CONFIRM=volumes", check=False).returncode != 0
+    assert _make(target, "CONFIRM=containers typo", check=False).returncode != 0
+    assert _make(target, f"CONFIRM={target}", check=False).returncode != 0
 
 
 def test_confirmed_rm_dev_removes_development_volumes_and_cache() -> None:
@@ -148,7 +153,7 @@ def test_confirmed_rm_dev_removes_development_volumes_and_cache() -> None:
 
 @pytest.mark.parametrize("custom", [False, True])
 @pytest.mark.parametrize("linked", [False, True])
-@pytest.mark.parametrize("environment", ["dev", "prod"])
+@pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
 def test_rm_clears_checkout_state_and_preserves_custom_config(
     tmp_path: Path, custom: bool, linked: bool, environment: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -156,7 +161,9 @@ def test_rm_clears_checkout_state_and_preserves_custom_config(
     checkout.mkdir()
     common = tmp_path / "common.env"
     common.write_text("SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=immutable-backup\n")
-    default_env = checkout / f"deploy/.env.{environment}"
+    default_env = checkout / (
+        ".tmp/ephemeral.env" if environment == "ephemeral" else f"deploy/.env.{environment}"
+    )
     custom_env = tmp_path / "custom.env"
     local = checkout / ".local"
     if linked:
@@ -167,7 +174,14 @@ def test_rm_clears_checkout_state_and_preserves_custom_config(
         checkout / f"backend/src/app/db.sqlite3{suffix}"
         for suffix in ("", "-journal", "-wal", "-shm")
     ]
-    backups = [local / name for name in ("backups-dev", "backups-dev.password", "recovery-dev.env")]
+    backups = [
+        local / name
+        for name in (
+            f"backups-{environment}",
+            f"backups-{environment}.password",
+            f"recovery-{environment}.env",
+        )
+    ]
     cache = checkout / "frontend/node_modules"
     for path in (default_env, custom_env, *sqlite, *backups, cache):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -184,7 +198,7 @@ def test_rm_clears_checkout_state_and_preserves_custom_config(
             "-f",
             str(_repository_root() / "Makefile"),
             f"rm-{environment}",
-            "CONFIRM=env sqlite legacy-backups" if environment == "dev" else "CONFIRM=env",
+            "CONFIRM=env sqlite legacy-backups caches",
             f"COMMON_ENV_FILE={common}",
             f"{environment.upper()}_ENV_FILE={custom_env if custom else default_env}",
         ],
@@ -194,6 +208,6 @@ def test_rm_clears_checkout_state_and_preserves_custom_config(
     )
     assert result.returncode == 0, result.stderr
     assert default_env.exists() == custom
-    assert custom_env.exists() and cache.exists()
-    assert all(path.exists() == (environment == "prod") for path in sqlite)
-    assert all(path.exists() == (linked or environment == "prod") for path in backups)
+    assert custom_env.exists() and not cache.exists()
+    assert all(not path.exists() for path in sqlite)
+    assert all(path.exists() == linked for path in backups)
