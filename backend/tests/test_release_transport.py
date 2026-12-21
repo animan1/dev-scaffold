@@ -33,7 +33,9 @@ def test_rollback_validates_pair_before_database_restore(
     directory = state / "saved-tenant/prod"
     directory.mkdir(parents=True, mode=0o700)
     private = tmp_path / "runtime.env"
-    private.write_text(f"COMPOSE_PROJECT_NAME=tenant-prod\nDEPLOYMENT_STATE_PATH={directory}\n")
+    private.write_text(
+        f"COMPOSE_PROJECT_NAME=tenant-prod\nDEPLOYMENT_STATE_PATH={directory}\nAPPLICATION_SOURCE=release\n"
+    )
     artifacts = "releases/" + "d" * 32
     retained = directory / artifacts
     retained.mkdir(parents=True)
@@ -59,17 +61,26 @@ def test_rollback_validates_pair_before_database_restore(
     make.write_text(
         '#!/bin/sh\necho "$1" >> "$ROLLBACK_LOG"\n'
         'case " $* " in *" SCAFFOLD_PROFILE=server-rendered-django "*) ;; *) exit 2 ;; esac\n'
-        'if [ "$1" = .check-rollback-snapshot ]; then\n'
-        '  case " $* " in *" RELEASE_FILE=$RETAINED_MANIFEST "*) ;; *) exit 2 ;; esac\n'
-        "fi\n"
-        'case "$1:$FAILURE" in .check-rollback-snapshot:snapshot|download:download) exit 1 ;; esac\n'
+        'case "$1:$FAILURE" in download:download) exit 1 ;; esac\n'
+    )
+    docker = tmp_path / "docker"
+    docker.write_text(
+        '#!/bin/sh\necho snapshot-check >> "$ROLLBACK_LOG"\n'
+        '[ "$COMPOSE_PROJECT_NAME" = tenant-prod ] || exit 2\n'
+        'case " $* " in *" --env-file $RETAINED_MANIFEST "*) ;; *) exit 2 ;; esac\n'
+        'case " $* " in *" -f profiles/server-rendered-django/release.compose.yml "*) ;; *) exit 2 ;; esac\n'
+        'case " $* " in *" BACKUP_RESTORE_SNAPSHOT=$SNAPSHOT "*) ;; *) exit 2 ;; esac\n'
+        'case " $* " in *" run --rm --no-deps --pull never --entrypoint sh "*) ;; *) exit 2 ;; esac\n'
+        '[ "$FAILURE" != snapshot ]\n'
     )
     git.chmod(0o755)
     make.chmod(0o755)
+    docker.chmod(0o755)
     log = tmp_path / "rollback.log"
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     monkeypatch.setenv("ROLLBACK_LOG", str(log))
     monkeypatch.setenv("RETAINED_MANIFEST", str(retained / "release.env"))
+    monkeypatch.setenv("SNAPSHOT", snapshot)
     monkeypatch.setenv("FAILURE", failure)
     confirm = "" if failure == "confirmation" else "rollback-prod"
     result = subprocess.run(
@@ -91,10 +102,10 @@ def test_rollback_validates_pair_before_database_restore(
     assert (result.returncode == 0) == (not failure), result.stderr
     expected = {
         "confirmation": [],
-        "snapshot": [".check-rollback-snapshot"],
-        "download": [".check-rollback-snapshot", "switch", "download"],
+        "snapshot": ["snapshot-check"],
+        "download": ["snapshot-check", "switch", "download"],
         "": [
-            ".check-rollback-snapshot",
+            "snapshot-check",
             "switch",
             "download",
             "image-check",
