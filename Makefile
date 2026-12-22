@@ -253,6 +253,15 @@ backup-test-dev backup-test-prod backup-test-ephemeral: backup-test-%:
 	@python3 "$(SCAFFOLD_ROOT)scripts/backup_test.py" --common-env-file "$(COMMON_ENV_FILE)" \
 		--env-file "$(ENV_FILE)" $(if $(BACKUP_MANIFEST),--manifest "$(BACKUP_MANIFEST)")
 
+.PHONY: snapshots-dev snapshots-prod snapshots-ephemeral
+snapshots-dev: ## List restorable development database snapshots
+snapshots-prod: ## List restorable production database snapshots
+snapshots-ephemeral: ## List restorable ephemeral database snapshots
+snapshots-dev snapshots-prod snapshots-ephemeral: snapshots-%:
+	@python3 "$(SCAFFOLD_ROOT)scripts/snapshots.py" "$(MAKE_COMMAND)" \
+		--common-env-file "$(COMMON_ENV_FILE)" --env-file "$($(ENV)_ENV_FILE)" \
+		--select "$(SELECT)" $(if $(filter command,$(origin ENV_FILE)),--output "$(ENV_FILE)") $*
+
 .PHONY: inspect-backup-prod
 inspect-backup-prod: ## Refresh backup freshness from the existing repository
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"

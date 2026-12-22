@@ -41,8 +41,9 @@ def snapshot_id(output):
     return snapshots[0]
 
 
-def backup_runtime(settings):
-    compose = compose_command(settings)
+def backup_runtime(settings, *, compose=None):
+    if compose is None:
+        compose = compose_command(settings)
     config = json.loads(subprocess.check_output([*compose, "config", "--format", "json"], text=True))
     if "backup" not in config["services"]:
         return None
