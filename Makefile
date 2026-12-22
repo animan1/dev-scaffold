@@ -226,8 +226,8 @@ migrate-dev migrate-prod migrate-ephemeral: migrate-%:
 backup-dev: ## Back up the development database
 backup-prod: ## Back up the production database
 backup-ephemeral: ## Back up the ephemeral database
-backup-dev backup-test-dev: BACKUP_MANIFEST =
-backup-prod backup-ephemeral backup-test-prod backup-test-ephemeral: BACKUP_MANIFEST = $(RELEASE_FILE)
+backup-dev backup-test-dev restore-dev inspect-backup-dev: BACKUP_MANIFEST =
+backup-prod backup-ephemeral backup-test-prod backup-test-ephemeral restore-prod restore-ephemeral inspect-backup-prod inspect-backup-ephemeral: BACKUP_MANIFEST = $(RELEASE_FILE)
 backup-dev backup-prod backup-ephemeral: backup-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/backup.py" --common-env-file "$(COMMON_ENV_FILE)" \
@@ -237,8 +237,6 @@ backup-dev backup-prod backup-ephemeral: backup-%:
 restore-dev: ## Replace the development database from an explicit backup snapshot
 restore-prod: ## Replace the production database from an explicit backup snapshot
 restore-ephemeral: ## Replace the ephemeral database from an explicit backup snapshot
-restore-dev: BACKUP_MANIFEST =
-restore-prod restore-ephemeral: BACKUP_MANIFEST = $(RELEASE_FILE)
 restore-dev restore-prod restore-ephemeral: restore-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/restore.py" --common-env-file "$(COMMON_ENV_FILE)" \
@@ -262,11 +260,14 @@ snapshots-dev snapshots-prod snapshots-ephemeral: snapshots-%:
 		--common-env-file "$(COMMON_ENV_FILE)" --env-file "$($(ENV)_ENV_FILE)" \
 		--select "$(SELECT)" $(if $(filter command,$(origin ENV_FILE)),--output "$(ENV_FILE)") $*
 
-.PHONY: inspect-backup-prod
-inspect-backup-prod: ## Refresh backup freshness from the existing repository
+.PHONY: inspect-backup-dev inspect-backup-prod inspect-backup-ephemeral
+inspect-backup-dev: ## Refresh development backup freshness from the existing repository
+inspect-backup-prod: ## Refresh production backup freshness from the existing repository
+inspect-backup-ephemeral: ## Refresh ephemeral backup freshness from the existing repository
+inspect-backup-dev inspect-backup-prod inspect-backup-ephemeral: inspect-backup-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/inspect_backup.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(ENV_FILE)" --manifest "$(RELEASE_FILE)"
+		--env-file "$(ENV_FILE)" $(if $(BACKUP_MANIFEST),--manifest "$(BACKUP_MANIFEST)")
 
 monitor-check-dev: ## Run development operational checks once and report their state
 monitor-check-prod: ## Run production operational checks once and report their state

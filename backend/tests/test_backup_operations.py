@@ -498,7 +498,9 @@ def test_snapshots_read_prepared_repository_and_select_newest(
         ("dev", "backup-test"),
         ("prod", "backup-test"),
         ("ephemeral", "backup-test"),
+        ("dev", "inspect-backup"),
         ("prod", "inspect-backup"),
+        ("ephemeral", "inspect-backup"),
     ],
 )
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
@@ -572,6 +574,7 @@ def test_backup_uses_prepared_runtime(
     assert (result.returncode == 0) == (enabled or command == "backup"), result.stderr
     calls = log.read_text()
     assert f"backup-test-{environment} compose " in calls
+    assert (str(manifest) in calls) == (environment != "dev")
     if enabled:
         operation = {
             "backup": "backup once",
