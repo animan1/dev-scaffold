@@ -19,18 +19,14 @@ BACKUP_DATABASE_SERVICE ?= db
 export BACKUP_DATABASE_BACKEND
 export BACKUP_PUBLICATION_REPOSITORY
 BACKUP_SERVICE ?= backup
-BACKUP_SNAPSHOT ?= latest
-BACKUP_RESTORE_CONFIRM_VALUE := restore-production-database
 BACKUP_BUILD ?= $(MAKE) build-backup-image
 
 ifeq ($(SCAFFOLD_PROFILE),react-vite)
 BACKUP_COMPOSE_CONTRACT_FILES = -f deploy/docker-compose.prod.yml $(BACKUP_PROD_FILES)
 BACKUP_COMPOSE_CONTRACT_PROJECT_DIRECTORY =
-BACKUP_WRITER_SERVICES ?= backend monitor backup
 else ifeq ($(SCAFFOLD_PROFILE),server-rendered-django)
 BACKUP_COMPOSE_CONTRACT_FILES = -f $(RELEASE_COMPOSE_FILE) $(BACKUP_PROD_FILES)
 BACKUP_COMPOSE_CONTRACT_PROJECT_DIRECTORY = --project-directory .
-BACKUP_WRITER_SERVICES ?= app monitor backup
 else
 $(error The immutable-backup profile needs a production Compose contract for SCAFFOLD_PROFILE=$(SCAFFOLD_PROFILE))
 endif
@@ -197,20 +193,3 @@ up-prod-backup: ## Start only the backup worker using the recorded release
 logs-prod-backup: ## Show recent scheduled backup worker logs
 	@python3 "$(SCAFFOLD_ROOT)scripts/logs.py" --common-env-file "$(COMMON_ENV_FILE)" \
 		--env-file "$(PROD_ENV_FILE)" --tail 200 backup
-
-.PHONY: restore-prod
-restore-prod: ## Replace the configured database from BACKUP_SNAPSHOT; requires CONFIRM=restore-prod
-	@if [[ "$(CONFIRM)" != "restore-prod" ]]; then \
-		echo "Refusing to replace the configured database."; \
-		echo "Run: make restore-prod CONFIRM=restore-prod BACKUP_SNAPSHOT=$(BACKUP_SNAPSHOT)"; \
-		exit 1; \
-	fi
-	$(BACKUP_BUILD)
-	$(MAKE) backup-storage-ready-prod
-	set -e; compose() { $(COMPOSE_PROD) "$$@"; }; \
-		compose stop $(BACKUP_WRITER_SERVICES); \
-		"$(MAKE_COMMAND)" backup-database-ready-prod; \
-		compose run --rm --no-deps \
-		-e BACKUP_RESTORE_CONFIRMATION=$(BACKUP_RESTORE_CONFIRM_VALUE) \
-		-e BACKUP_RESTORE_SNAPSHOT=$(BACKUP_SNAPSHOT) $(BACKUP_SERVICE) restore
-	@echo "Database restore complete; run the consuming project's migration, startup, and smoke procedures."

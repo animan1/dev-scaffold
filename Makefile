@@ -233,6 +233,18 @@ backup-dev backup-prod backup-ephemeral: backup-%:
 	@python3 "$(SCAFFOLD_ROOT)scripts/backup.py" --common-env-file "$(COMMON_ENV_FILE)" \
 		--env-file "$(ENV_FILE)" $(if $(BACKUP_MANIFEST),--manifest "$(BACKUP_MANIFEST)")
 
+.PHONY: restore-dev restore-prod restore-ephemeral
+restore-dev: ## Replace the development database from an explicit backup snapshot
+restore-prod: ## Replace the production database from an explicit backup snapshot
+restore-ephemeral: ## Replace the ephemeral database from an explicit backup snapshot
+restore-dev: BACKUP_MANIFEST =
+restore-prod restore-ephemeral: BACKUP_MANIFEST = $(RELEASE_FILE)
+restore-dev restore-prod restore-ephemeral: restore-%:
+	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
+	@python3 "$(SCAFFOLD_ROOT)scripts/restore.py" --common-env-file "$(COMMON_ENV_FILE)" \
+		--env-file "$(ENV_FILE)" $(if $(BACKUP_MANIFEST),--manifest "$(BACKUP_MANIFEST)") \
+		--snapshot "$(BACKUP_SNAPSHOT)" --confirm "$(CONFIRM)" $*
+
 backup-test-dev: ## Restore the latest development backup into an isolated temporary database
 backup-test-prod: ## Restore the latest production backup into an isolated temporary database
 backup-test-ephemeral: ## Restore the latest ephemeral backup into an isolated temporary database

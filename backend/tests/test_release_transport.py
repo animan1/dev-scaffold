@@ -1183,6 +1183,116 @@ def test_database_only_startup_rejects_unconfigured_database(
     assert len(calls) == 1 and calls[0].endswith("config --format json")
 
 
+@pytest.mark.parametrize(
+    ("environment", "profile", "failure"),
+    [
+        ("dev", "react-vite", ""),
+        ("prod", "server-rendered-django", ""),
+        ("ephemeral", "react-vite", ""),
+        ("dev", "server-rendered-django", "confirmation"),
+        ("prod", "react-vite", "snapshot"),
+        ("prod", "react-vite", "stop"),
+        ("ephemeral", "server-rendered-django", "database"),
+    ],
+)
+def test_restore_uses_prepared_runtime_and_stops_writers(
+    environment: str, profile: str, failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    image = "sha256:" + "a" * 64
+    manifest = tmp_path / "release.env"
+    manifest.write_text(
+        f"SCAFFOLD_PROFILE={profile}\nRELEASE_REVISION={revision}\n"
+        + "".join(f"RELEASE_{role}_IMAGE={image}\n" for role in ("BACKEND", "WEB", "BACKUP"))
+    )
+    application = "backend" if profile == "react-vite" else "app"
+    config = json.loads(
+        prepared_prod_config(
+            {
+                "backend": {"image": image},
+                "nginx": {"image": image},
+                "db": {"image": "test/db@" + image},
+                "backup": {"image": image},
+                "backup-init": {"image": image},
+            },
+            revision,
+        )
+    )
+    if profile == "server-rendered-django":
+        config["services"]["app"] = config["services"].pop("backend")
+        config["services"]["web"] = config["services"].pop("nginx")
+    if environment == "prod":
+        config["services"]["monitor"] = {"image": image}
+    private = tmp_path / f"{environment}.env"
+    private.write_text(
+        f"COMPOSE_PROJECT_NAME=tenant-{environment}\n"
+        f"APPLICATION_SOURCE={'checkout' if environment == 'dev' else 'release'}\n"
+        f"SCAFFOLD_PROFILE={profile}\nSCAFFOLD_BACKUP_PROFILE=immutable-backup\n"
+        "DATABASE_URL=postgresql://app:fake@db:5432/app\n"
+        f"HOST_INGRESS={int(environment != 'dev')}\nDEV_COMPOSE_PROFILES=--profile backup\n"
+    )
+    docker = tmp_path / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        'echo "$*" >> "$DOCKER_LOG"\n'
+        'case "$*" in\n'
+        '  *"config --format json") printf "%s\\n" "$COMPOSE_JSON" ;;\n'
+        '  *"config --services"|*"config --no-interpolate --services") printf "%s\\n" "$COMPOSE_SERVICES" ;;\n'
+        "  version*) echo linux/arm64 ;;\n"
+        f"  image*) echo linux/arm64 {image} ;;\n"
+        '  *"stop backup") [ "$FAILURE" != stop ] ;;\n'
+        '  *"up -d --wait"*) [ "$FAILURE" != database ] ;;\n'
+        "esac\n"
+    )
+    docker.chmod(0o755)
+    log = tmp_path / "docker.log"
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("DOCKER_LOG", str(log))
+    monkeypatch.setenv("COMPOSE_JSON", json.dumps(config))
+    monkeypatch.setenv("COMPOSE_SERVICES", "\n".join(config["services"]))
+    monkeypatch.setenv("FAILURE", failure)
+    monkeypatch.delenv("DOCKER_DEFAULT_PLATFORM", raising=False)
+    snapshot = "b" * 64
+    result = subprocess.run(
+        [
+            "make",
+            f"restore-{environment}",
+            f"{environment.upper()}_ENV_FILE={private}",
+            f"RELEASE_FILE={manifest}",
+            f"CONFIRM={'wrong' if failure == 'confirmation' else f'restore-{environment}'}",
+            f"BACKUP_SNAPSHOT={'latest' if failure == 'snapshot' else snapshot}",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode == 0) == (not failure), result.stderr
+    if failure in ("confirmation", "snapshot"):
+        assert not log.exists()
+        return
+    calls = log.read_text().splitlines()
+    mutations = [
+        call for call in calls if " run --rm " in call or " stop " in call or " up -d " in call
+    ]
+    writers = [application, *(["monitor"] if environment == "prod" else []), "backup"]
+    assert mutations[0].endswith("run --rm --no-deps --pull never backup-init")
+    assert mutations[1 : 1 + len(writers)] == [
+        f"compose --project-name tenant-{environment} stop {writer}" for writer in writers
+    ]
+    if failure == "stop":
+        assert len(mutations) == 1 + len(writers)
+        return
+    assert mutations[1 + len(writers)].endswith("up -d --wait --no-deps --no-build --pull never db")
+    if failure == "database":
+        assert len(mutations) == 2 + len(writers)
+        return
+    assert mutations[-1].endswith(
+        f"--pull never -e BACKUP_RESTORE_CONFIRMATION=restore-production-database "
+        f"-e BACKUP_RESTORE_SNAPSHOT={snapshot} backup restore"
+    )
+    assert len(mutations) == 3 + len(writers)
+
+
 def write_promotion_evidence(
     manifest: Path, revision: str, images: dict[str, str], scenario: str
 ) -> None:
