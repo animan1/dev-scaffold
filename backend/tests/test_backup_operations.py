@@ -764,16 +764,16 @@ def test_resolved_compose_contract_shares_project_scoped_monitor_status() -> Non
     assert '$project + "_backup_status"' in output
 
 
-def test_restore_stops_configured_writers_before_destructive_container() -> None:
+def test_restore_dispatches_to_shared_workflow() -> None:
     output = _make(
         "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
         "restore-prod",
         "CONFIRM=restore-prod",
-        "BACKUP_WRITER_SERVICES=writer worker backup",
+        "BACKUP_SNAPSHOT=abcdef01",
     ).stdout
 
-    assert output.index("stop writer worker backup") < output.index("backup restore")
-    assert "BACKUP_RESTORE_CONFIRMATION=restore-production-database" in output
+    assert "scripts/restore.py" in output
+    assert '--snapshot "abcdef01" --confirm "restore-prod" prod' in output
 
 
 def test_backup_configuration_boundaries_remain_project_owned() -> None:
