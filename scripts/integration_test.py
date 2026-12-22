@@ -1,4 +1,4 @@
-"""Check database writes and file delivery for the running ephemeral release."""
+"""Check database writes in the running application and recorded-release delivery."""
 
 import argparse
 import subprocess
@@ -11,22 +11,21 @@ from record_runtime_check import record_running
 from release_bundle import Rejected
 
 
-def integration_test(settings):
-    if settings.route != "origin":
-        raise ValueError("Integration checks require the disposable release origin")
-    profile = PROFILES[settings.profile]
+def verify_release_delivery(settings, profile, compose, client):
     service = profile.application
-    compose = ["docker", "compose", "--project-name", settings.project]
-    client = HttpClient.from_settings(settings)
-    client.wait()
-    subprocess.run(
-        [*compose, "exec", "-T", service, "python", "-m", "app.manage", "test_deployment"],
-        check=True,
-    )
     if profile.media_probe:
         subprocess.run(
-            [*compose, "exec", "-T", service, "sh", "-c",
-             'printf "MEDIA_OK\\n" > "$1"', "sh", profile.media_probe],
+            [
+                *compose,
+                "exec",
+                "-T",
+                service,
+                "sh",
+                "-c",
+                'printf "MEDIA_OK\\n" > "$1"',
+                "sh",
+                profile.media_probe,
+            ],
             check=True,
         )
 
@@ -41,6 +40,28 @@ def integration_test(settings):
     record_running(settings, profile, "integration-check")
 
 
+def integration_test(settings):
+    profile = PROFILES[settings.profile]
+    compose = ["docker", "compose", "--project-name", settings.project]
+    client = HttpClient.from_settings(settings)
+    client.wait()
+    subprocess.run(
+        [
+            *compose,
+            "exec",
+            "-T",
+            profile.application,
+            "python",
+            "-m",
+            "app.manage",
+            "test_deployment",
+        ],
+        check=True,
+    )
+    if settings.route == "origin":
+        verify_release_delivery(settings, profile, compose, client)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("common", type=Path)
@@ -49,7 +70,13 @@ def main():
     try:
         settings = load_verification_settings(options.common, options.private)
         integration_test(settings)
-    except (ValueError, KeyError, OSError, Rejected, subprocess.CalledProcessError) as error:
+    except (
+        ValueError,
+        KeyError,
+        OSError,
+        Rejected,
+        subprocess.CalledProcessError,
+    ) as error:
         parser.exit(1, f"Integration check failed: {error}\n")
 
 

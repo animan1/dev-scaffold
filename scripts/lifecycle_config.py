@@ -52,11 +52,11 @@ def require_input(values, key, *paths):
     return value
 
 
-def load_profile(common, *, manifest=None):
+def load_profile(common, private, *, manifest=None):
     key = "SCAFFOLD_PROFILE"
     if manifest is not None:
         return require_input(manifest_values(manifest), key, manifest)
-    return require_input(read_inputs(common, (key,)), key, common)
+    return require_input(load_inputs(common, private, (key,)), key, common, private)
 
 
 @dataclass(frozen=True)
@@ -198,7 +198,7 @@ class VerificationSettings:
     @property
     def profile(self):
         manifest = self.manifest if self.route == "origin" else None
-        return load_profile(self.common, manifest=manifest)
+        return load_profile(self.common, self.private, manifest=manifest)
 
     @property
     def host(self):
