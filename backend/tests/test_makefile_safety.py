@@ -129,13 +129,24 @@ def test_down_preserves_development_volumes() -> None:
     assert "down -v" not in output
 
 
-@pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
-def test_rm_requires_explicit_confirmation(environment: str) -> None:
+@pytest.mark.parametrize(
+    ("environment", "suggested"),
+    [
+        (
+            "dev",
+            "containers volumes env sqlite legacy-backups caches deployment-state release-records",
+        ),
+        ("prod", "containers deployment-state release-records env"),
+        ("ephemeral", "containers volumes deployment-state"),
+    ],
+)
+def test_rm_requires_explicit_confirmation(environment: str, suggested: str) -> None:
     target = f"rm-{environment}"
     result = _make(target, check=False)
     assert result.returncode != 0
+    assert f'make rm-{environment} CONFIRM="{suggested}"' in result.stderr
     assert (
-        f'make rm-{environment} CONFIRM="containers volumes env sqlite legacy-backups caches deployment-state release-records"'
+        "https://github.com/animan1/dev-scaffold/blob/main/docs/makefile-design.md#command-results"
         in result.stderr
     )
     assert _make(target, "CONFIRM=volumes", check=False).returncode != 0

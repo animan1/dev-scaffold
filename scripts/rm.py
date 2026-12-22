@@ -22,13 +22,20 @@ ITEMS = (
     "deployment-state",
     "release-records",
 )
+SUGGESTED_ITEMS = {
+    "dev": " ".join(ITEMS),
+    "prod": "containers deployment-state release-records env",
+    "ephemeral": "containers volumes deployment-state",
+}
+COMMAND_CONTRACT = "https://github.com/animan1/dev-scaffold/blob/main/docs/makefile-design.md#command-results"
 
 
 def cleanup_selections(environment, confirm):
     selections = set(confirm.split())
     if not selections or selections.difference(ITEMS):
         raise ValueError(
-            f'Run make rm-{environment} CONFIRM="{" ".join(ITEMS)}" or list only the items to remove.'
+            f'Run make rm-{environment} CONFIRM="{SUGGESTED_ITEMS[environment]}" or list only the items to remove.\n'
+            f"See {COMMAND_CONTRACT} for the full list."
         )
     if "volumes" in selections and "containers" not in selections:
         raise ValueError("Include containers in CONFIRM when removing volumes.")
