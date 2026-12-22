@@ -344,13 +344,24 @@ def test_download_prepares_the_exact_revision(
 
 @pytest.mark.parametrize("compose_succeeds", [True, False])
 @pytest.mark.parametrize(
-    ("environment", "volumes"), [("dev", False), ("dev", True), ("prod", True), ("ephemeral", True)]
+    ("environment", "volumes", "confirm"),
+    [
+        ("dev", False, "containers"),
+        ("dev", True, "containers volumes"),
+        ("dev", False, "containers release-records"),
+        ("prod", False, "containers"),
+        ("prod", True, "volumes containers"),
+        ("prod", False, "containers release-records"),
+        ("prod", True, "containers volumes deployment-state release-records"),
+        ("ephemeral", True, "containers volumes deployment-state"),
+    ],
 )
 def test_remove_environment_clears_only_owned_release_state(
     tmp_path: Path,
     compose_succeeds: bool,
     environment: str,
     volumes: bool,
+    confirm: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     checkout = tmp_path / "checkout"
@@ -373,7 +384,8 @@ def test_remove_environment_clears_only_owned_release_state(
         checkout / "backups/snapshot",
         state / "other/prod/deployments/attempt.json",
     )
-    for path in (*evidence, *removed, *kept):
+    caches = (checkout / "frontend/node_modules/cache", checkout / "frontend/coverage/report")
+    for path in (*evidence, *removed, *kept, *caches):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("fixture")
     directory.chmod(0o700)
@@ -396,12 +408,7 @@ def test_remove_environment_clears_only_owned_release_state(
             f"rm-{environment}",
             f"COMMON_ENV_FILE={common}",
             *(f"{name.upper()}_ENV_FILE={path}" for name, path in env_files.items()),
-            *(["CONFIRM=rm-prod"] if environment == "prod" else []),
-            *(
-                ["CONFIRM=containers volumes" if volumes else "CONFIRM=containers"]
-                if environment == "dev"
-                else []
-            ),
+            f"CONFIRM={confirm}",
         ],
         cwd=checkout,
         capture_output=True,
@@ -410,11 +417,14 @@ def test_remove_environment_clears_only_owned_release_state(
     assert (result.returncode == 0) == compose_succeeds, result.stderr
     down = "down -v --remove-orphans" if volumes else "down --remove-orphans"
     assert f"compose --project-name tenant-{environment} {down}" in result.stdout
-    assert all(path.exists() == (not volumes or not compose_succeeds) for path in removed)
+    release_records = "release-records" in confirm.split()
     assert all(
-        path.exists() == (environment != "prod" or not compose_succeeds) for path in evidence
+        path.exists() == ("deployment-state" not in confirm.split() or not compose_succeeds)
+        for path in removed
     )
+    assert all(path.exists() == (not release_records or not compose_succeeds) for path in evidence)
     assert all(path.exists() for path in kept)
+    assert all(path.exists() for path in caches)
 
 
 def test_rm_prod_requires_confirmation_and_uses_production_compose(tmp_path: Path) -> None:
@@ -422,18 +432,18 @@ def test_rm_prod_requires_confirmation_and_uses_production_compose(tmp_path: Pat
         ["make", "rm-prod", "CONFIRM="], cwd=ROOT, capture_output=True, text=True
     )
     assert rejected.returncode != 0
-    assert "make rm-prod CONFIRM=rm-prod" in rejected.stderr
+    assert "make rm-prod CONFIRM=" in rejected.stderr
     output = dry_run(
         "react-vite",
         "rm-prod",
-        "CONFIRM=rm-prod",
+        "CONFIRM=volumes containers",
         "PROJECT_NAME=tenant",
         f"PROD_ENV_FILE={tmp_path / 'prod.env'}",
         "RELEASE_FILE=/nonexistent/release.env",
     )
-    assert "scripts/deployment_history.py" in output
+    assert "scripts/rm.py" in output
     assert f'--env-file "{tmp_path / "prod.env"}"' in output
-    assert "--remove-release-records" in output
+    assert '--confirm "volumes containers" prod' in output
     assert "/nonexistent/release.env" not in output
 
 
@@ -453,6 +463,7 @@ def test_rm_ephemeral_checks_the_prepared_project_despite_legacy_override(
         [
             "make",
             "rm-ephemeral",
+            "CONFIRM=containers volumes deployment-state",
             f"DEV_ENV_FILE={development}",
             f"EPHEMERAL_ENV_FILE={ephemeral}",
             "EPHEMERAL_COMPOSE_PROJECT=unrelated",

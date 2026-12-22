@@ -131,7 +131,7 @@ ci-ephemeral: ## Check source and exercise the recorded release in disposable Co
 	$(MAKE) check
 	$(MAKE) build
 	$(MAKE) image-check
-	@trap 'status=$$?; $(MAKE) rm-ephemeral || { if [ "$$status" -eq 0 ]; then exit 1; fi; }; exit "$$status"' EXIT; \
+	@trap 'status=$$?; $(MAKE) rm-ephemeral CONFIRM="containers volumes deployment-state" || { if [ "$$status" -eq 0 ]; then exit 1; fi; }; exit "$$status"' EXIT; \
 		$(MAKE) prepare-ephemeral EXTRA_ARGS="--profile $(SCAFFOLD_PROFILE) --backup-profile $(SCAFFOLD_BACKUP_PROFILE) --host-ingress 0" && \
 		$(MAKE) up-ephemeral && \
 		$(MAKE) integration-test-ephemeral && \
@@ -435,25 +435,9 @@ ps-ephemeral: ## List ephemeral containers
 down-prod: ## Stop production services while preserving volumes (append -<service> to stop only that service)
 
 .PHONY: rm-dev rm-prod rm-ephemeral check-project
-RM_DEV_ITEMS := containers volumes env sqlite legacy-backups caches
 rm-dev: ## Remove selected development resources listed in CONFIRM
-	@$(if $(and $(strip $(CONFIRM)),$(if $(filter-out $(RM_DEV_ITEMS),$(CONFIRM)),,yes)),true,echo 'Run make rm-dev CONFIRM="$(RM_DEV_ITEMS)" or list only the items to remove.' >&2; exit 1)
-	@$(if $(and $(filter volumes,$(CONFIRM)),$(if $(filter containers,$(CONFIRM)),,yes)),echo 'Include containers in CONFIRM when removing volumes.' >&2; exit 1,true)
-	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
-	@$(if $(filter containers,$(CONFIRM)),$(if $(filter volumes,$(CONFIRM)),$(RM_STATE_WRAPPER),python3 "$(SCAFFOLD_ROOT)scripts/down.py" --common-env-file "$(COMMON_ENV_FILE)" --env-file "$(ENV_FILE)"))
-	@$(if $(filter caches,$(CONFIRM)),$(RM_DEPENDENCY_CACHE))
-	@$(if $(filter sqlite,$(CONFIRM)),rm -f -- backend/src/app/db.sqlite3 backend/src/app/db.sqlite3-journal backend/src/app/db.sqlite3-wal backend/src/app/db.sqlite3-shm)
-	@$(if $(filter legacy-backups,$(CONFIRM)),if [ ! -L .local ]; then rm -rf -- .local/backups-dev .local/backups-dev.password .local/recovery-dev.env; fi)
-	@$(if $(and $(filter env,$(CONFIRM)),$(filter $(abspath deploy/.env.dev),$(abspath $(DEV_ENV_FILE)))),rm -f -- deploy/.env.dev)
-
-rm-dev rm-ephemeral: RM_RELEASE_RECORDS = 0
-rm-prod: RM_RELEASE_RECORDS = 1
-rm-dev rm-prod rm-ephemeral: RM_STATE_WRAPPER = python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" --common-env-file "$(COMMON_ENV_FILE)" --env-file "$(ENV_FILE)" $(if $(filter 1,$(RM_RELEASE_RECORDS)),--remove-release-records) --remove
-rm-prod: RM_PRECHECK = test "$(CONFIRM)" = rm-prod || { echo 'Run make rm-prod CONFIRM=rm-prod to remove production containers, volumes, and local release records.' >&2; exit 1; };
-rm-prod: ## Remove production volumes and local release records; requires CONFIRM=rm-prod
-
-rm-ephemeral: RM_PRECHECK = test -f "$(EPHEMERAL_ENV_FILE)" || exit 0;
-rm-ephemeral: ## Remove ephemeral services and disposable test volumes
+rm-prod: ## Remove selected production resources listed in CONFIRM
+rm-ephemeral: ## Remove selected ephemeral resources listed in CONFIRM
 
 CHECKED_PROJECT = $($(ENV)_COMPOSE_PROJECT)
 OTHER_ENVIRONMENTS = $(filter-out $(ENV),PROD DEV EPHEMERAL)
@@ -463,9 +447,10 @@ check-project:
 	@test -n "$(CHECKED_PROJECT)" || { echo 'Select a Compose project to check.' >&2; exit 1; }
 	@$(if $(filter $(CHECKED_PROJECT),$(OTHER_PROJECTS)),echo 'The Compose project must be distinct from both $(firstword $(OTHER_ENVIRONMENTS)) and $(lastword $(OTHER_ENVIRONMENTS)).' | tr '[:upper:]' '[:lower:]' >&2; exit 1,true)
 
-rm-prod rm-ephemeral:
+rm-dev rm-prod rm-ephemeral: rm-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
-	@$(RM_PRECHECK) $(RM_STATE_WRAPPER)
+	@python3 "$(SCAFFOLD_ROOT)scripts/rm.py" --common-env-file "$(COMMON_ENV_FILE)" \
+		--env-file "$(ENV_FILE)" --confirm "$(CONFIRM)" $*
 
 logs-prod: ## Follow recent production logs
 

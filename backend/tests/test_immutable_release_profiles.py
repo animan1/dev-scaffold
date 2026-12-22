@@ -178,9 +178,15 @@ def test_environment_namespaces_do_not_inherit_global_compose_project(
     missing_release = "RELEASE_FILE=/nonexistent/current-release.env"
     stopped_prod = _make(profile, "--dry-run", "down-prod", missing_release)
     stopped = _make(profile, "--dry-run", "down-ephemeral", missing_release)
-    removed = _make(profile, "--dry-run", "rm-ephemeral", missing_release)
-    assert "scripts/deployment_history.py" in removed
-    assert "--remove" in removed
+    removed = _make(
+        profile,
+        "--dry-run",
+        "rm-ephemeral",
+        "CONFIRM=containers volumes deployment-state",
+        missing_release,
+    )
+    assert "scripts/rm.py" in removed
+    assert '" ephemeral' in removed
     for cleanup in (stopped_prod, stopped):
         assert "/nonexistent/current-release.env" not in cleanup
         assert "scripts/down.py" in cleanup
@@ -189,7 +195,6 @@ def test_environment_namespaces_do_not_inherit_global_compose_project(
     assert "/nonexistent/current-release.env" not in removed
     assert "RELEASE_BACKEND_IMAGE=" not in removed
     assert "RELEASE_BACKUP_IMAGE=" not in removed
-    assert "--remove-release-records" not in removed
 
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="Needs Docker Compose client")

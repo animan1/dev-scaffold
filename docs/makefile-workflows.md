@@ -139,7 +139,7 @@ make prepare-ephemeral
 make up-ephemeral
 make integration-test-ephemeral
 make verify-ephemeral
-make rm-ephemeral
+make rm-ephemeral CONFIRM="containers volumes deployment-state"
 make up-prod
 make verify-prod
 ```
@@ -166,7 +166,7 @@ make prepare-ephemeral
 make up-ephemeral
 make integration-test-ephemeral
 make verify-ephemeral
-make rm-ephemeral
+make rm-ephemeral CONFIRM="containers volumes deployment-state"
 make publish
 ```
 
@@ -186,7 +186,7 @@ rebuild, substitute tags, or repeat writable tests against production data.
 Stopping and starting prod uses the same commands as workflow 2.
 
 For either production workflow, a failed ephemeral test stops promotion; use
-`make rm-ephemeral` for cleanup. A production migration failure stops startup and
+`make rm-ephemeral CONFIRM="containers volumes deployment-state"` for cleanup. A production migration failure stops startup and
 does not imply database changes can be reversed. Remote orchestration belongs
 to infra; these commands operate on their current host.
 
@@ -223,13 +223,16 @@ source the app was running.
 Recorded-image backups use the running application's revision and image ID.
 If no running release identity is available, the backup is captured without
 release tags.
-`make rm-dev CONFIRM="containers volumes env sqlite legacy-backups caches"`
+`make rm-dev CONFIRM="containers volumes env sqlite legacy-backups caches deployment-state release-records"`
 removes the entire development stack and its checkout-local state. List only
 the items you want to remove. `volumes` requires `containers` and includes
 the Compose database and working backup repository. `env` removes the
 default `deploy/.env.dev`. `sqlite`, `legacy-backups`, and `caches` remove
 the checkout SQLite files, legacy backup artifacts, and generated dependency
-caches respectively. Save the env file with any dev repository you keep for
+caches respectively. All environments accept the same selections. `deployment-state`
+removes the selected environment's deployment history and retained releases;
+`release-records` removes generated release manifests and validation evidence
+shared across environments. Save the env file with any dev repository you keep for
 recovery. Custom env files and host publication repositories are preserved.
 
 The configured backup worker periodically creates a backup and runs the same
@@ -254,7 +257,7 @@ make prepare-ephemeral
 make restore-ephemeral BACKUP_SNAPSHOT=SNAPSHOT_ID CONFIRM=restore-ephemeral
 make up-ephemeral
 make verify-ephemeral
-make rm-ephemeral
+make rm-ephemeral CONFIRM="containers volumes deployment-state"
 ```
 
 For an intentional replacement of the application's database:

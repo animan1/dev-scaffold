@@ -91,7 +91,7 @@ make prepare-prod
 make build     # build once and record this commit's images
 make prepare-ephemeral
 make up-ephemeral
-make rm-ephemeral
+make rm-ephemeral CONFIRM="containers volumes deployment-state"
 make up-prod     # start from the recorded images already on this host
 make verify-prod # verify TLS, health, static, and homepage
 make down-prod   # stop stack

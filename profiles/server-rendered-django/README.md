@@ -98,7 +98,7 @@ In a downstream repository that selects this profile, the equivalent commands
 are `make prepare-ephemeral EXTRA_ARGS='--host-ingress 0'` followed by
 `make up-ephemeral`, `make verify-ephemeral`, and `make down-ephemeral`.
 These use standalone ingress with disposable certificates and separate ports.
-`make rm-ephemeral` removes disposable test volumes.
+`make rm-ephemeral CONFIRM="containers volumes deployment-state"` removes disposable test volumes and deployment state.
 `make up-prod` uses the same recorded deployment with production configuration.
 
 ## Select the profile
