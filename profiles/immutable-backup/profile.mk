@@ -179,8 +179,3 @@ backup-storage-ready-%: prepare-% .force-backup-ready
 up-prod-backup: ## Start only the backup worker using the recorded release
 	@python3 "$(SCAFFOLD_ROOT)scripts/up_service.py" --common-env-file "$(COMMON_ENV_FILE)" \
 		--env-file "$(PROD_ENV_FILE)" --manifest "$(RELEASE_FILE)" backup
-
-.PHONY: logs-prod-backup
-logs-prod-backup: ## Show recent scheduled backup worker logs
-	@python3 "$(SCAFFOLD_ROOT)scripts/logs.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(PROD_ENV_FILE)" --tail 200 backup

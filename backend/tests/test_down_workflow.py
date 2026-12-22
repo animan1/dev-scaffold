@@ -65,17 +65,27 @@ def test_project_commands_use_prepared_project_without_a_release_manifest(
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
+@pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
 @pytest.mark.parametrize(
-    ("target", "arguments"),
-    [("logs-prod-backup", "logs --tail=200 backup"), ("logs-prod-monitor", "logs -f monitor")],
+    ("service", "arguments"),
+    [
+        ("backup", "logs --tail=200 backup"),
+        ("monitor", "logs -f monitor"),
+        ("custom-service", "logs -f --tail=200 custom-service"),
+    ],
 )
 def test_service_logs_preserve_the_requested_service_and_streaming(
-    profile: str, target: str, arguments: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    profile: str,
+    environment: str,
+    service: str,
+    arguments: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     root = Path(os.getenv("REPO_DIR", Path(__file__).resolve().parents[2]))
-    private = tmp_path / "prod.env"
+    private = tmp_path / f"{environment}.env"
     private.write_text(
-        f"COMPOSE_PROJECT_NAME=custom-prod\nSCAFFOLD_PROFILE={profile}\n"
+        f"COMPOSE_PROJECT_NAME=custom-{environment}\nSCAFFOLD_PROFILE={profile}\n"
         "SCAFFOLD_BACKUP_PROFILE=immutable-backup\n"
     )
     log = tmp_path / "docker.log"
@@ -85,13 +95,20 @@ def test_service_logs_preserve_the_requested_service_and_streaming(
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     monkeypatch.setenv("DOCKER_LOG", str(log))
     result = subprocess.run(
-        ["make", target, f"PROD_ENV_FILE={private}", f"RELEASE_FILE={tmp_path / 'missing.env'}"],
+        [
+            "make",
+            f"logs-{environment}-{service}",
+            f"{environment.upper()}_ENV_FILE={private}",
+            f"RELEASE_FILE={tmp_path / 'missing.env'}",
+        ],
         cwd=root,
         capture_output=True,
         text=True,
     )
     assert result.returncode == 0, result.stderr
-    assert log.read_text().splitlines() == [f"compose --project-name custom-prod {arguments}"]
+    assert log.read_text().splitlines() == [
+        f"compose --project-name custom-{environment} {arguments}"
+    ]
 
 
 @pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])

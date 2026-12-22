@@ -195,7 +195,7 @@ rollback-prod: ## Restore the previous production release and snapshot; requires
 		$(if $(filter command environment,$(origin RELEASE_REVISION)),--revision "$(RELEASE_REVISION)") \
 		$(if $(filter command environment,$(origin BACKUP_SNAPSHOT)),--snapshot "$(BACKUP_SNAPSHOT)")
 
-.PHONY: shell-dev shell-prod shell-ephemeral monitor-check-dev monitor-check-prod monitor-check-ephemeral monitor-check-external-prod logs-prod-monitor
+.PHONY: shell-dev shell-prod shell-ephemeral monitor-check-dev monitor-check-prod monitor-check-ephemeral monitor-check-external-prod
 shell-dev: ## Shell into the development application container
 shell-prod: ## Shell into the production application container
 shell-ephemeral: ## Shell into the ephemeral application container
@@ -283,10 +283,6 @@ monitor-check-external-prod: ## Run checks once through the external monitoring 
 	@python3 "$(SCAFFOLD_ROOT)scripts/external_monitor_check.py" --common-env-file "$(COMMON_ENV_FILE)" \
 		--env-file "$(PROD_ENV_FILE)" --manifest "$(RELEASE_FILE)"
 
-logs-prod-monitor: ## Follow the unattended production monitor
-	@python3 "$(SCAFFOLD_ROOT)scripts/logs.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(PROD_ENV_FILE)" --follow monitor
-
 .PHONY: coverage coverage-backend coverage-in-container
 # Source checks use Django's fallback settings without the Compose dev database.
 SOURCE_CHECK_ARGS := --no-deps --env DATABASE_URL=
@@ -373,9 +369,16 @@ down-dev down-prod down-ephemeral: down-%:
 	@python3 "$(SCAFFOLD_ROOT)scripts/down.py" --common-env-file "$(COMMON_ENV_FILE)" \
 		--env-file "$(ENV_FILE)"
 
+LOG_OPTIONS = --follow --tail 200
+logs-dev-backup logs-prod-backup logs-ephemeral-backup: LOG_OPTIONS = --tail 200
+logs-dev-monitor logs-prod-monitor logs-ephemeral-monitor: LOG_OPTIONS = --follow
+define LOG_COMMAND
+@python3 "$(SCAFFOLD_ROOT)scripts/logs.py" --common-env-file "$(COMMON_ENV_FILE)" \
+	--env-file "$(ENV_FILE)" $(LOG_OPTIONS)
+endef
+
 logs-dev logs-prod logs-ephemeral: logs-%:
-	@python3 "$(SCAFFOLD_ROOT)scripts/logs.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(ENV_FILE)" --follow --tail 200
+	$(LOG_COMMAND)
 
 ps-dev ps-prod ps-ephemeral: ps-%:
 	@python3 "$(SCAFFOLD_ROOT)scripts/ps.py" --common-env-file "$(COMMON_ENV_FILE)" \
@@ -402,10 +405,10 @@ verify-ephemeral: ## Verify the running ephemeral release in its selected ingres
 %-dev: ENV = DEV
 %-prod: ENV = PROD
 %-ephemeral: ENV = EPHEMERAL
-up-dev-% down-dev-%: ENV = DEV
-up-prod-% down-prod-%: ENV = PROD
-up-ephemeral-% down-ephemeral-%: ENV = EPHEMERAL
-up-dev-% up-prod-% up-ephemeral-% down-dev-% down-prod-% down-ephemeral-%: ENV_FILE = $($(ENV)_ENV_FILE)
+up-dev-% down-dev-% logs-dev-%: ENV = DEV
+up-prod-% down-prod-% logs-prod-%: ENV = PROD
+up-ephemeral-% down-ephemeral-% logs-ephemeral-%: ENV = EPHEMERAL
+up-dev-% up-prod-% up-ephemeral-% down-dev-% down-prod-% down-ephemeral-% logs-dev-% logs-prod-% logs-ephemeral-%: ENV_FILE = $($(ENV)_ENV_FILE)
 
 define DOWN_SERVICE
 @$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
@@ -421,6 +424,13 @@ down-prod-%: .force-service-target
 	$(DOWN_SERVICE)
 down-ephemeral-%: .force-service-target
 	$(DOWN_SERVICE)
+
+logs-dev-%: .force-service-target
+	$(LOG_COMMAND) "$*"
+logs-prod-%: .force-service-target
+	$(LOG_COMMAND) "$*"
+logs-ephemeral-%: .force-service-target
+	$(LOG_COMMAND) "$*"
 
 restart-dev: ## Restart development services
 restart-prod: ## Restart production services
@@ -447,7 +457,7 @@ up-dev up-prod up-ephemeral: up-%:
 
 down-dev: ## Stop development services and orphans while preserving volumes (append -<service> to stop only that service)
 
-logs-dev: ## Follow recent development logs
+logs-dev: ## Follow development logs (append -<service> to select one service)
 
 ps-dev: ## List development containers
 ps-prod: ## List production containers
@@ -473,7 +483,7 @@ rm-dev rm-prod rm-ephemeral: rm-%:
 	@python3 "$(SCAFFOLD_ROOT)scripts/rm.py" --common-env-file "$(COMMON_ENV_FILE)" \
 		--env-file "$(ENV_FILE)" --confirm "$(CONFIRM)" $*
 
-logs-prod: ## Follow recent production logs
+logs-prod: ## Follow production logs (append -<service> to select one service)
 
 .PHONY: down-ephemeral logs-ephemeral
 EPHEMERAL_PROJECT_TARGETS := verify-ephemeral integration-test-ephemeral
@@ -494,7 +504,7 @@ integration-test-ephemeral: ## Check database writes and file delivery in the ep
 
 down-ephemeral: ## Stop ephemeral services while preserving test volumes (append -<service> to stop only that service)
 
-logs-ephemeral: ## Follow recent ephemeral logs
+logs-ephemeral: ## Follow ephemeral logs (append -<service> to select one service)
 
 .PHONY: up-dev-db up-prod-db up-ephemeral-db
 up-dev-db: ## Start only the prepared development database and wait for readiness
