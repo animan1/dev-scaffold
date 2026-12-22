@@ -219,20 +219,22 @@ def test_ci_cleans_up_release_validation_and_reports_failure(
 
 
 @pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
+@pytest.mark.parametrize("service", ["", "-db", "-backup"])
 @pytest.mark.parametrize("failure", ["", ".check-up", "down", "up"])
 def test_restart_runs_preflight_down_and_up_in_order(
-    environment: str, failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    environment: str, service: str, failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     make = tmp_path / "record-make"
     log = tmp_path / "calls"
     make.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$CALL_LOG"\n[ "$1" != "$FAIL_TARGET" ]\n')
     make.chmod(0o755)
     monkeypatch.setenv("CALL_LOG", str(log))
-    failed_target = f"{failure}-{environment}" if failure else ""
+    selector = f"{environment}{service}"
+    failed_target = f"{failure}-{selector}" if failure else ""
     monkeypatch.setenv("FAIL_TARGET", failed_target)
-    result = _make(f"MAKE={make}", f"restart-{environment}", check=False)
+    result = _make(f"MAKE={make}", f"restart-{selector}", check=False)
 
-    expected = [f"{command}-{environment}" for command in (".check-up", "down", "up")]
+    expected = [f"{command}-{selector}" for command in (".check-up", "down", "up")]
     if failed_target:
         expected = expected[: expected.index(failed_target) + 1]
     assert log.read_text().splitlines() == expected
@@ -240,16 +242,21 @@ def test_restart_runs_preflight_down_and_up_in_order(
 
 
 @pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
-def test_restart_preflight_uses_prepared_startup_inputs(environment: str, tmp_path: Path) -> None:
+@pytest.mark.parametrize("service", ["", "-db", "-backup"])
+def test_restart_preflight_uses_prepared_startup_inputs(
+    environment: str, service: str, tmp_path: Path
+) -> None:
     private = tmp_path / f"{environment}.env"
     manifest = tmp_path / "release.env"
     output = _make(
         "--dry-run",
-        f".check-up-{environment}",
+        f".check-up-{environment}{service}",
         f"{environment.upper()}_ENV_FILE={private}",
         f"RELEASE_FILE={manifest}",
     ).stdout
-    assert "scripts/up.py" in output
+    assert ("scripts/up_service.py" if service else "scripts/up.py") in output
+    if service:
+        assert f'"{service[1:]}" --check-only' in output
     assert f'--env-file "{private}"' in output
     assert "--check-only" in output
     assert (f'--manifest "{manifest}"' in output) == (environment != "dev")

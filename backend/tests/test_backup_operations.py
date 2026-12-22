@@ -792,8 +792,13 @@ def test_react_can_use_postgres_without_backups(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("dependency", ["ready", "db", "init"])
 @pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
+@pytest.mark.parametrize("operation", ["up", "restart"])
 def test_up_backup_leaves_other_services_alone(
-    dependency: str, environment: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    dependency: str,
+    environment: str,
+    operation: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     root = _repository_root()
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
@@ -869,7 +874,7 @@ def test_up_backup_leaves_other_services_alone(
     result = subprocess.run(
         [
             "make",
-            f"up-{environment}-backup",
+            f"{operation}-{environment}-backup",
             "SCAFFOLD_PROFILE=react-vite",
             "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
             f"{environment.upper()}_ENV_FILE={private}",
@@ -883,12 +888,22 @@ def test_up_backup_leaves_other_services_alone(
     calls = log.read_text().splitlines()
     last_env = private if environment == "dev" else manifest
     compose_calls = [
-        call.split(f"--env-file {last_env} ", 1)[1] for call in calls if call.startswith("compose ")
+        call.split(f"--env-file {last_env} ", 1)[1]
+        for call in calls
+        if call.startswith("compose ") and f"--env-file {last_env} " in call
     ]
     assert [call for call in compose_calls if call.startswith("up ")] == (
         ["up -d --wait --no-deps --no-build --pull never backup"] if dependency == "ready" else []
     )
     assert all(not call.startswith(("build ", "run ", "pull ")) for call in compose_calls)
+    stop_command = f"compose --project-name tenant-{environment} stop backup"
+    if operation == "restart" and dependency == "ready":
+        assert calls.count(stop_command) == 1
+        assert calls.index(stop_command) < next(
+            index for index, call in enumerate(calls) if " up -d --wait " in call
+        )
+    else:
+        assert not any(" stop " in call for call in calls)
     assert any(call.startswith("image inspect ") and call.endswith(backup_image) for call in calls)
     stopped = subprocess.run(
         [
