@@ -308,10 +308,7 @@ def test_worker_schedules_backup_verification_and_repository_inspection() -> Non
 
 
 def test_active_make_targets_dispatch_through_selected_backup_container() -> None:
-    for primary_profile, primary_compose in (
-        ("react-vite", "deploy/docker-compose.prod.yml"),
-        ("server-rendered-django", "profiles/server-rendered-django/release.compose.yml"),
-    ):
+    for primary_profile in ("react-vite", "server-rendered-django"):
         common = (
             f"SCAFFOLD_PROFILE={primary_profile}",
             "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
@@ -320,9 +317,7 @@ def test_active_make_targets_dispatch_through_selected_backup_container() -> Non
         verification = _make(*common, "backup-test-prod").stdout
         snapshots = _make(*common, "snapshots-prod").stdout
 
-        assert primary_compose in snapshots
-        assert "profiles/immutable-backup/compose.yml" in snapshots
-        assert "run --rm --no-deps backup" in snapshots
+        assert "scripts/snapshots.py" in snapshots
         assert "scripts/backup.py" in backup
         assert "--manifest" in backup
         assert "build-backup-image" not in backup
@@ -330,7 +325,6 @@ def test_active_make_targets_dispatch_through_selected_backup_container() -> Non
         assert "scripts/backup_test.py" in verification
         assert "--manifest" in verification
         assert "build-backup-image" not in verification
-        assert "backup snapshots" in snapshots
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
@@ -347,16 +341,152 @@ def test_development_backup_uses_shared_worker_and_separate_store(
         "backup-dev",
         "snapshots-dev",
     ).stdout
-    assert "COMPOSE_PROJECT_NAME=dev-scaffold-dev" in result
-    assert "profiles/immutable-backup/development.compose.yml" in result
-    assert f' --env-file "{env_file}"' in result
+    assert f'--env-file "{env_file}"' in result
     assert "BACKUP_PASSWORD=test-only" not in result
-    assert "profiles/immutable-backup/publication.compose.yml" in result
-    assert ".build-backup-image-dev" in result
-    assert "backup-storage-ready-dev" in result
+    assert "scripts/snapshots.py" in result
     assert "scripts/backup.py" in result
-    assert "backup snapshots" in result
     assert "COMPOSE_PROJECT_NAME=dev-scaffold-prod" not in result
+
+
+@pytest.mark.parametrize(
+    ("environment", "selection", "failure"),
+    [
+        ("dev", False, ""),
+        ("prod", False, ""),
+        ("ephemeral", False, ""),
+        ("prod", True, ""),
+        ("prod", True, "untagged"),
+        ("prod", True, "conflicting"),
+        ("prod", True, "repository"),
+        ("prod", True, "empty"),
+        ("prod", True, "project"),
+    ],
+)
+def test_snapshots_read_prepared_repository_and_select_newest(
+    environment: str, selection: bool, failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    private = tmp_path / f"{environment}.env"
+    private.write_text(
+        f"COMPOSE_PROJECT_NAME=tenant-{environment}\n"
+        f"APPLICATION_SOURCE={'checkout' if environment == 'dev' else 'release'}\n"
+        "SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=immutable-backup\n"
+        "DATABASE_URL=postgresql://app:fake@db:5432/app\nDEV_COMPOSE_PROFILES=--profile backup\n"
+    )
+    dev = tmp_path / "dev.env" if environment == "dev" else tmp_path / "other-dev.env"
+    if failure == "project":
+        dev.write_text(f"COMPOSE_PROJECT_NAME=tenant-{environment}\n")
+    records = [
+        {
+            "id": "a" * 64,
+            "time": "2026-01-02T12:00:00+03:00",
+            "tags": [
+                "release-revision:" + "c" * 40,
+                "release-identity:" + "d" * 64,
+            ],
+        },
+        {
+            "id": "b" * 64,
+            "time": "2026-01-02T10:00:00Z",
+            "tags": [
+                "release-revision:" + "e" * 40,
+                "release-identity:" + "f" * 64,
+            ],
+        },
+    ]
+    if failure == "untagged":
+        records[1]["tags"] = []
+    if failure == "conflicting":
+        records[1]["tags"] = [
+            "release-revision:" + "e" * 40,
+            "release-identity:" + "f" * 64,
+            "release-revision:" + "c" * 40,
+        ]
+    if failure == "empty":
+        records = []
+    log = tmp_path / "calls"
+    docker = tmp_path / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        'echo "$COMPOSE_PROJECT_NAME $*" >> "$CALL_LOG"\n'
+        'case "$*" in\n'
+        '  *"config --format json") printf "%s\\n" "$COMPOSE_JSON" ;;\n'
+        '  *"restic snapshots --no-lock --json"*) [ "$FAILURE" != repository ] && printf "%s\\n" "$SNAPSHOTS" ;;\n'
+        "  *) exit 1 ;;\n"
+        "esac\n"
+    )
+    docker.chmod(0o755)
+    make = tmp_path / "record-make"
+    make.write_text(
+        "#!/bin/sh\n"
+        'if [ "$3" = build-backup-image ]; then shift 2; printf "%s\\n" "$*" >> "$CALL_LOG"; else exec make "$@"; fi\n'
+    )
+    make.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("CALL_LOG", str(log))
+    monkeypatch.setenv("FAILURE", failure)
+    monkeypatch.setenv("SNAPSHOTS", json.dumps(records))
+    monkeypatch.setenv(
+        "COMPOSE_JSON",
+        json.dumps(
+            {
+                "services": {
+                    "backup": {
+                        "user": "10001:20",
+                        "environment": {
+                            "POSTGRES_USER": "app",
+                            "POSTGRES_DB": "app",
+                            "POSTGRES_PASSWORD": "fake",
+                            "RESTIC_REPOSITORY": "/backups",
+                            "RESTIC_PASSWORD": "fake",
+                        },
+                    }
+                }
+            }
+        ),
+    )
+    output = tmp_path / "recovery.env"
+    output.write_text("stale")
+    result = subprocess.run(
+        [
+            "make",
+            f"snapshots-{environment}",
+            f"MAKE_COMMAND={make}",
+            f"DEV_ENV_FILE={dev}",
+            f"{environment.upper()}_ENV_FILE={private}",
+            f"RELEASE_FILE={tmp_path / 'missing-release.env'}",
+            *(["SELECT=newest", f"ENV_FILE={output}"] if selection else []),
+        ],
+        cwd=_repository_root(),
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode == 0) == (not failure), result.stderr
+    if failure == "project":
+        assert not log.exists() and not output.exists()
+        return
+    calls = log.read_text().splitlines()
+    assert len(calls) == 3
+    assert calls[0].startswith(f"tenant-{environment} compose ")
+    assert calls[1].startswith("build-backup-image ")
+    assert (
+        "run --rm --no-deps --pull never --entrypoint sh backup -ec restic snapshots --no-lock --json"
+        in calls[2]
+    )
+    assert str(private) in calls[2]
+    assert "missing-release.env" not in calls[2]
+    if selection:
+        if failure:
+            assert not output.exists()
+        else:
+            assert (
+                output.read_text()
+                == f"export BACKUP_SNAPSHOT={'b' * 64}\nexport RELEASE_REVISION={'e' * 40}\n"
+            )
+            assert output.stat().st_mode & 0o777 == 0o600
+    else:
+        assert "a" * 64 in result.stdout and "b" * 64 in result.stdout
+        assert "e" * 40 in result.stdout
+        assert output.read_text() == "stale"
 
 
 @pytest.mark.parametrize(
@@ -835,7 +965,8 @@ def test_non_root_storage_is_prepared_without_initializing_restic() -> None:
     assert 'user: "0:0"' in initialization
     assert "install -d" in initialization
     assert "restic init" not in initialization
-    assert snapshots.index("backup-init") < snapshots.index("backup snapshots")
+    assert "scripts/snapshots.py" in snapshots
+    assert "backup-init" not in snapshots
 
 
 def test_make_exercises_real_backup_and_isolated_restore_entrypoints() -> None:

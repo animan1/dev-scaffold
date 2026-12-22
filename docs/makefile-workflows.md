@@ -333,7 +333,8 @@ any application-specific non-database persistent data through its own procedure.
 Keep traffic and writers on the old host fenced off before cutover.
 
 Select the newest backup once and use its recorded revision, not the latest
-published release. Run in order, stopping at the first failure:
+published release. Snapshot listing builds the checkout's backup tool image
+without requiring a release manifest. Run in order, stopping at the first failure:
 
 ```sh
 make snapshots-prod SELECT=newest ENV_FILE=.local/recovery.env

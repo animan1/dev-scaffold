@@ -43,7 +43,6 @@ BACKUP_COMPOSE_CONTRACT = COMPOSE_PROJECT_NAME=$(BACKUP_COMPOSE_CONTRACT_PROJECT
 	$(BACKUP_COMPOSE_CONTRACT_FILES) --env-file $(BACKUP_COMPOSE_CONTRACT_ENV_FILE) \
 	--profile monitoring
 
-BACKUP_RUN = run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) $(BACKUP_SERVICE)
 BACKUP_EXERCISE_COMPOSE = COMPOSE_PROJECT_NAME=$(BACKUP_EXERCISE_PROJECT) \
 	RELEASE_BACKUP_IMAGE=$(RELEASE_BACKUP_IMAGE) BACKUP_LOCAL_PATH=$(BACKUP_EXERCISE_ROOT)/repository \
 	BACKUP_PUBLICATION_PATH=$(BACKUP_EXERCISE_ROOT)/publication \
@@ -151,7 +150,7 @@ backup-image-versions: build-backup-image ## Print the exact tools installed in 
 	docker run --rm --entrypoint sh $(RELEASE_BACKUP_IMAGE) -c \
 		'pg_dump --version; restic version; rclone version'
 
-backup-database-ready-prod backup-storage-ready-prod snapshots-prod: BACKUP_COMPOSE = $(COMPOSE_PROD)
+backup-database-ready-prod backup-storage-ready-prod: BACKUP_COMPOSE = $(COMPOSE_PROD)
 
 ifneq ($(filter backup,$(DEV_COMPOSE_PROFILES)),)
 .setup-images: .build-backup-image-dev
@@ -159,9 +158,7 @@ endif
 .PHONY: .build-backup-image-dev
 .build-backup-image-dev: RELEASE_BACKUP_IMAGE = local/$(DEV_COMPOSE_PROJECT)-backup:dev
 .build-backup-image-dev: build-backup-image
-backup-database-ready-dev backup-storage-ready-dev snapshots-dev: BACKUP_COMPOSE = $(COMPOSE_DEV)
-snapshots-dev: BACKUP_BUILD = $(MAKE) .build-backup-image-dev
-snapshots-dev: ## List snapshots in the development backup repository
+backup-database-ready-dev backup-storage-ready-dev: BACKUP_COMPOSE = $(COMPOSE_DEV)
 
 .PHONY: .check-dev-backups
 backup-storage-ready-dev: .check-dev-backups
@@ -177,12 +174,6 @@ backup-database-ready-%: .force-backup-ready
 
 backup-storage-ready-%: prepare-% .force-backup-ready
 	$(BACKUP_COMPOSE) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) backup-init
-
-snapshots-prod: ## List restorable database snapshots without creating a repository
-snapshots-%: .force-backup-ready
-	$(BACKUP_BUILD)
-	$(MAKE) backup-storage-ready-$*
-	$(BACKUP_COMPOSE) $(BACKUP_RUN) snapshots
 
 .PHONY: up-prod-backup
 up-prod-backup: ## Start only the backup worker using the recorded release
