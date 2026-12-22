@@ -402,10 +402,10 @@ verify-ephemeral: ## Verify the running ephemeral release in its selected ingres
 %-dev: ENV = DEV
 %-prod: ENV = PROD
 %-ephemeral: ENV = EPHEMERAL
-up-dev-% down-dev-% logs-dev-%: ENV = DEV
-up-prod-% down-prod-% logs-prod-%: ENV = PROD
-up-ephemeral-% down-ephemeral-% logs-ephemeral-%: ENV = EPHEMERAL
-up-dev-% up-prod-% up-ephemeral-% down-dev-% down-prod-% down-ephemeral-% logs-dev-% logs-prod-% logs-ephemeral-%: ENV_FILE = $($(ENV)_ENV_FILE)
+up-dev-% .check-up-dev-% down-dev-% logs-dev-%: ENV = DEV
+up-prod-% .check-up-prod-% down-prod-% logs-prod-%: ENV = PROD
+up-ephemeral-% .check-up-ephemeral-% down-ephemeral-% logs-ephemeral-%: ENV = EPHEMERAL
+up-dev-% up-prod-% up-ephemeral-% .check-up-dev-% .check-up-prod-% .check-up-ephemeral-% down-dev-% down-prod-% down-ephemeral-% logs-dev-% logs-prod-% logs-ephemeral-%: ENV_FILE = $($(ENV)_ENV_FILE)
 
 define DOWN_SERVICE
 @$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
@@ -429,10 +429,11 @@ logs-prod-%: .force-service-target
 logs-ephemeral-%: .force-service-target
 	$(LOG_COMMAND) "$*"
 
-restart-dev: ## Restart development services
-restart-prod: ## Restart production services
-restart-ephemeral: ## Restart ephemeral release services
-restart-dev restart-prod restart-ephemeral: restart-%:
+.PHONY: restart-dev-db restart-prod-db restart-ephemeral-db restart-dev-backup restart-prod-backup restart-ephemeral-backup
+restart-dev: ## Restart development services (append -db or -backup to select one)
+restart-prod: ## Restart production services (append -db or -backup to select one)
+restart-ephemeral: ## Restart ephemeral services (append -db or -backup to select one)
+restart-dev restart-prod restart-ephemeral restart-dev-db restart-prod-db restart-ephemeral-db restart-dev-backup restart-prod-backup restart-ephemeral-backup: restart-%:
 	$(MAKE) .check-up-$*
 	$(MAKE) down-$*
 	$(MAKE) up-$*
@@ -443,8 +444,8 @@ up-prod: ## Deploy the recorded production release using prepared inputs and loc
 up-ephemeral: ## Start the recorded release with test-environment inputs
 up-dev .check-up-dev: UP_MANIFEST =
 up-prod up-ephemeral .check-up-prod .check-up-ephemeral: UP_MANIFEST = $(RELEASE_FILE)
-up-dev-%: UP_MANIFEST =
-up-prod-% up-ephemeral-%: UP_MANIFEST = $(RELEASE_FILE)
+up-dev-% .check-up-dev-%: UP_MANIFEST =
+up-prod-% up-ephemeral-% .check-up-prod-% .check-up-ephemeral-%: UP_MANIFEST = $(RELEASE_FILE)
 up-dev up-prod up-ephemeral: up-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/up.py" --common-env-file "$(COMMON_ENV_FILE)" \
@@ -525,6 +526,14 @@ up-prod-db up-prod-backup: up-prod-%:
 	$(UP_SERVICE)
 up-ephemeral-db up-ephemeral-backup: up-ephemeral-%:
 	$(UP_SERVICE)
+
+.PHONY: .check-up-dev-db .check-up-prod-db .check-up-ephemeral-db .check-up-dev-backup .check-up-prod-backup .check-up-ephemeral-backup
+.check-up-dev-db .check-up-dev-backup: .check-up-dev-%:
+	$(UP_SERVICE) --check-only
+.check-up-prod-db .check-up-prod-backup: .check-up-prod-%:
+	$(UP_SERVICE) --check-only
+.check-up-ephemeral-db .check-up-ephemeral-backup: .check-up-ephemeral-%:
+	$(UP_SERVICE) --check-only
 
 .PHONY: history-dev history-prod history-ephemeral
 history-dev: ## List recorded development deployment and migration attempts

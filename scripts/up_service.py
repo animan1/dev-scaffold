@@ -56,7 +56,7 @@ def require_backup_dependencies(compose):
         )
 
 
-def up_service(settings, service):
+def up_service(settings, service, *, check_only=False):
     compose = compose_command(settings)
     config = json.loads(
         subprocess.check_output([*compose, "config", "--format", "json"], text=True)
@@ -83,6 +83,8 @@ def up_service(settings, service):
         runtime_inventory({service: services[service]}, require_pinned=service != "backup")
     if service == "backup":
         require_backup_dependencies(compose)
+    if check_only:
+        return
     subprocess.run(
         [
             *compose,
@@ -104,6 +106,7 @@ def main():
     parser.add_argument("--common-env-file", type=Path, required=True)
     parser.add_argument("--env-file", type=Path, required=True)
     parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--check-only", action="store_true")
     parser.add_argument("service", choices=("db", "backup"))
     options = parser.parse_args()
     try:
@@ -112,6 +115,7 @@ def main():
                 options.common_env_file, options.env_file, options.manifest
             ),
             options.service,
+            check_only=options.check_only,
         )
     except (
         ConfigurationError,

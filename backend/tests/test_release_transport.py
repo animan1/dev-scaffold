@@ -1077,6 +1077,7 @@ def test_standalone_migration_respects_backup_configuration(
         ("up-ephemeral-db", False),
         ("up-ephemeral-db", True),
         ("restart-prod", True),
+        ("restart-prod-db", True),
     ],
 )
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
