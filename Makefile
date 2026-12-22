@@ -493,13 +493,11 @@ rm-dev: ## Remove selected development resources listed in CONFIRM
 rm-prod: ## Remove selected production resources listed in CONFIRM
 rm-ephemeral: ## Remove selected ephemeral resources listed in CONFIRM
 
-CHECKED_PROJECT = $($(ENV)_COMPOSE_PROJECT)
-OTHER_ENVIRONMENTS = $(filter-out $(ENV),PROD DEV EPHEMERAL)
-OTHER_PROJECTS = $(foreach environment,$(OTHER_ENVIRONMENTS),$($(environment)_COMPOSE_PROJECT))
-
 check-project:
-	@test -n "$(CHECKED_PROJECT)" || { echo 'Select a Compose project to check.' >&2; exit 1; }
-	@$(if $(filter $(CHECKED_PROJECT),$(OTHER_PROJECTS)),echo 'The Compose project must be distinct from both $(firstword $(OTHER_ENVIRONMENTS)) and $(lastword $(OTHER_ENVIRONMENTS)).' | tr '[:upper:]' '[:lower:]' >&2; exit 1,true)
+	@python3 "$(SCAFFOLD_ROOT)scripts/check_project.py" "$(ENV)" \
+		--dev "$(DEV_ENV_FILE)" "$(DEV_COMPOSE_PROJECT)" \
+		--prod "$(PROD_ENV_FILE)" "$(PROD_COMPOSE_PROJECT)" \
+		--ephemeral "$(EPHEMERAL_ENV_FILE)" "$(EPHEMERAL_COMPOSE_PROJECT)"
 
 rm-dev rm-prod rm-ephemeral: rm-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
