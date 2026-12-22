@@ -518,11 +518,10 @@ config-dev config-prod config-ephemeral: config-%:
 	@python3 "$(SCAFFOLD_ROOT)scripts/config.py" --common-env-file "$(COMMON_ENV_FILE)" \
 		--env-file "$(ENV_FILE)" $(if $(CONFIG_MANIFEST),--manifest "$(CONFIG_MANIFEST)") $*
 
-.PHONY: integration-test-dev integration-test-prod integration-test-ephemeral
+.PHONY: integration-test-dev integration-test-ephemeral
 integration-test-dev: ## Check database writes and reads in the development application
-integration-test-prod: ## Check database writes and reads in the production application
 integration-test-ephemeral: ## Check database writes and file delivery in the ephemeral release
-integration-test-dev integration-test-prod integration-test-ephemeral: integration-test-%:
+integration-test-dev integration-test-ephemeral: integration-test-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/integration_test.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)"
 

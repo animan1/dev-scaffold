@@ -41,6 +41,10 @@ def verify_release_delivery(settings, profile, compose, client):
 
 
 def integration_test(settings):
+    if settings.route not in ("local-http", "origin"):
+        raise ValueError(
+            "Integration checks are supported only in development and ephemeral environments."
+        )
     profile = PROFILES[settings.profile]
     compose = ["docker", "compose", "--project-name", settings.project]
     client = HttpClient.from_settings(settings)

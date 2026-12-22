@@ -658,6 +658,24 @@ def test_integration_uses_prepared_application_and_keeps_services_running(
         capture_output=True,
         text=True,
     )
+    if environment == "prod":
+        assert result.returncode != 0
+        assert "No rule to make target" in result.stderr
+        rejected = subprocess.run(
+            [
+                "python3",
+                str(_repository_root() / "scripts/integration_test.py"),
+                str(common),
+                str(private),
+            ],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+        )
+        assert rejected.returncode != 0
+        assert "only in development and ephemeral" in rejected.stderr
+        assert not log.exists()
+        return
     assert (result.returncode == 0) == writes_succeed, result.stderr
     base = "http://127.0.0.1:18080" if environment == "dev" else "https://prod.example"
     assert log.read_text().splitlines() == [
