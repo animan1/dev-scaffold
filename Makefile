@@ -444,8 +444,10 @@ restart-dev restart-prod restart-ephemeral: restart-%:
 up-dev: ## Start prepared development services
 up-prod: ## Deploy the recorded production release using prepared inputs and local images
 up-ephemeral: ## Start the recorded release with test-environment inputs
-up-dev .check-up-dev up-dev-db: UP_MANIFEST =
-up-prod up-ephemeral .check-up-prod .check-up-ephemeral up-prod-db up-ephemeral-db: UP_MANIFEST = $(RELEASE_FILE)
+up-dev .check-up-dev: UP_MANIFEST =
+up-prod up-ephemeral .check-up-prod .check-up-ephemeral: UP_MANIFEST = $(RELEASE_FILE)
+up-dev-%: UP_MANIFEST =
+up-prod-% up-ephemeral-%: UP_MANIFEST = $(RELEASE_FILE)
 up-dev up-prod up-ephemeral: up-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/up.py" --common-env-file "$(COMMON_ENV_FILE)" \
@@ -506,14 +508,26 @@ down-ephemeral: ## Stop ephemeral services while preserving test volumes (append
 
 logs-ephemeral: ## Follow ephemeral logs (append -<service> to select one service)
 
-.PHONY: up-dev-db up-prod-db up-ephemeral-db
+.PHONY: up-dev-db up-prod-db up-ephemeral-db up-dev-backup up-prod-backup up-ephemeral-backup
 up-dev-db: ## Start only the prepared development database and wait for readiness
 up-prod-db: ## Start only the prepared production database and wait for readiness
 up-ephemeral-db: ## Start only the prepared ephemeral database and wait for readiness
-up-dev-db up-prod-db up-ephemeral-db:
-	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
-	@python3 "$(SCAFFOLD_ROOT)scripts/up_service.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(ENV_FILE)" $(if $(UP_MANIFEST),--manifest "$(UP_MANIFEST)") db
+up-dev-backup: ## Start only the prepared development backup worker
+up-prod-backup: ## Start only the prepared production backup worker
+up-ephemeral-backup: ## Start only the prepared ephemeral backup worker
+
+define UP_SERVICE
+@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
+@python3 "$(SCAFFOLD_ROOT)scripts/up_service.py" --common-env-file "$(COMMON_ENV_FILE)" \
+	--env-file "$(ENV_FILE)" $(if $(UP_MANIFEST),--manifest "$(UP_MANIFEST)") "$*"
+endef
+
+up-dev-db up-dev-backup: up-dev-%:
+	$(UP_SERVICE)
+up-prod-db up-prod-backup: up-prod-%:
+	$(UP_SERVICE)
+up-ephemeral-db up-ephemeral-backup: up-ephemeral-%:
+	$(UP_SERVICE)
 
 .PHONY: history-dev history-prod history-ephemeral
 history-dev: ## List recorded development deployment and migration attempts

@@ -174,8 +174,3 @@ backup-database-ready-%: .force-backup-ready
 
 backup-storage-ready-%: prepare-% .force-backup-ready
 	$(BACKUP_COMPOSE) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) backup-init
-
-.PHONY: up-prod-backup
-up-prod-backup: ## Start only the backup worker using the recorded release
-	@python3 "$(SCAFFOLD_ROOT)scripts/up_service.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(PROD_ENV_FILE)" --manifest "$(RELEASE_FILE)" backup

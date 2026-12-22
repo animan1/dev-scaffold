@@ -34,7 +34,7 @@ def require_backup_dependencies(compose):
         != "healthy"
     ):
         raise ConfigurationError(
-            "Start the production database and wait for it to be healthy before starting the backup worker."
+            "Start the database and wait for it to be healthy before starting the backup worker."
         )
     if (
         not initializer
@@ -52,7 +52,7 @@ def require_backup_dependencies(compose):
         != "exited:0"
     ):
         raise ConfigurationError(
-            "Run the full production startup to initialize backup storage before starting the backup worker."
+            "Run the full environment startup to initialize backup storage before starting the backup worker."
         )
 
 
@@ -79,7 +79,8 @@ def up_service(settings, service):
                 f"Prepared configuration does not include service {service}"
             )
         validate_runtime(config, settings, profile.application)
-        runtime_inventory({service: services[service]})
+        # The development backup tool is built locally by setup; the database image remains pinned.
+        runtime_inventory({service: services[service]}, require_pinned=service != "backup")
     if service == "backup":
         require_backup_dependencies(compose)
     subprocess.run(
