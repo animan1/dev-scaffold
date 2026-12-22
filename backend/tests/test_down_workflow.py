@@ -67,22 +67,28 @@ def test_project_commands_use_prepared_project_without_a_release_manifest(
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 @pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
 @pytest.mark.parametrize(
-    ("service", "arguments"),
+    ("command", "service", "arguments"),
     [
-        ("backup", "logs --tail=200 backup"),
-        ("monitor", "logs -f monitor"),
-        ("custom-service", "logs -f --tail=200 custom-service"),
+        ("logs", "backup", "logs --tail=200 backup"),
+        ("logs", "monitor", "logs -f monitor"),
+        ("logs", "custom-service", "logs -f --tail=200 custom-service"),
+        ("ps", "custom-service", "ps custom-service"),
+        ("shell", "{application}", "exec {application} bash"),
+        ("shell", "custom-service", "exec custom-service sh"),
     ],
 )
-def test_service_logs_preserve_the_requested_service_and_streaming(
+def test_service_commands_preserve_the_requested_service(
     profile: str,
     environment: str,
+    command: str,
     service: str,
     arguments: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     root = Path(os.getenv("REPO_DIR", Path(__file__).resolve().parents[2]))
+    application = "app" if profile == "server-rendered-django" else "backend"
+    selected = service.format(application=application)
     private = tmp_path / f"{environment}.env"
     private.write_text(
         f"COMPOSE_PROJECT_NAME=custom-{environment}\nSCAFFOLD_PROFILE={profile}\n"
@@ -97,7 +103,7 @@ def test_service_logs_preserve_the_requested_service_and_streaming(
     result = subprocess.run(
         [
             "make",
-            f"logs-{environment}-{service}",
+            f"{command}-{environment}-{selected}",
             f"{environment.upper()}_ENV_FILE={private}",
             f"RELEASE_FILE={tmp_path / 'missing.env'}",
         ],
@@ -107,7 +113,7 @@ def test_service_logs_preserve_the_requested_service_and_streaming(
     )
     assert result.returncode == 0, result.stderr
     assert log.read_text().splitlines() == [
-        f"compose --project-name custom-{environment} {arguments}"
+        f"compose --project-name custom-{environment} {arguments.format(application=application)}"
     ]
 
 

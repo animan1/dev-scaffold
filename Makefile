@@ -196,12 +196,16 @@ rollback-prod: ## Restore the previous production release and snapshot; requires
 		$(if $(filter command environment,$(origin BACKUP_SNAPSHOT)),--snapshot "$(BACKUP_SNAPSHOT)")
 
 .PHONY: shell-dev shell-prod shell-ephemeral monitor-check-dev monitor-check-prod monitor-check-ephemeral monitor-check-external-prod
-shell-dev: ## Shell into the development application container
-shell-prod: ## Shell into the production application container
-shell-ephemeral: ## Shell into the ephemeral application container
+shell-dev: ## Shell into the development application (append -<service> to select another service)
+shell-prod: ## Shell into the production application (append -<service> to select another service)
+shell-ephemeral: ## Shell into the ephemeral application (append -<service> to select another service)
+define SHELL_COMMAND
+@python3 "$(SCAFFOLD_ROOT)scripts/application_shell.py" --common-env-file "$(COMMON_ENV_FILE)" \
+	--env-file "$(ENV_FILE)" shell
+endef
+
 shell-dev shell-prod shell-ephemeral: shell-%:
-	@python3 "$(SCAFFOLD_ROOT)scripts/application_shell.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(ENV_FILE)" shell
+	$(SHELL_COMMAND)
 
 .PHONY: console-dev console-prod console-ephemeral
 console-dev: ## Open the development Django console
@@ -378,9 +382,13 @@ endef
 logs-dev logs-prod logs-ephemeral: logs-%:
 	$(LOG_COMMAND)
 
+define PS_COMMAND
+@python3 "$(SCAFFOLD_ROOT)scripts/ps.py" --common-env-file "$(COMMON_ENV_FILE)" \
+	--env-file "$(ENV_FILE)"
+endef
+
 ps-dev ps-prod ps-ephemeral: ps-%:
-	@python3 "$(SCAFFOLD_ROOT)scripts/ps.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(ENV_FILE)"
+	$(PS_COMMAND)
 
 wait-dev: ## Wait for development health
 wait-prod: ## Wait for production health
@@ -403,10 +411,10 @@ verify-ephemeral: ## Verify the running ephemeral release in its selected ingres
 %-dev: ENV = DEV
 %-prod: ENV = PROD
 %-ephemeral: ENV = EPHEMERAL
-up-dev-% .check-up-dev-% down-dev-% logs-dev-%: ENV = DEV
-up-prod-% .check-up-prod-% down-prod-% logs-prod-%: ENV = PROD
-up-ephemeral-% .check-up-ephemeral-% down-ephemeral-% logs-ephemeral-%: ENV = EPHEMERAL
-up-dev-% up-prod-% up-ephemeral-% .check-up-dev-% .check-up-prod-% .check-up-ephemeral-% down-dev-% down-prod-% down-ephemeral-% logs-dev-% logs-prod-% logs-ephemeral-%: ENV_FILE = $($(ENV)_ENV_FILE)
+up-dev-% .check-up-dev-% down-dev-% logs-dev-% ps-dev-% shell-dev-%: ENV = DEV
+up-prod-% .check-up-prod-% down-prod-% logs-prod-% ps-prod-% shell-prod-%: ENV = PROD
+up-ephemeral-% .check-up-ephemeral-% down-ephemeral-% logs-ephemeral-% ps-ephemeral-% shell-ephemeral-%: ENV = EPHEMERAL
+up-dev-% up-prod-% up-ephemeral-% .check-up-dev-% .check-up-prod-% .check-up-ephemeral-% down-dev-% down-prod-% down-ephemeral-% logs-dev-% logs-prod-% logs-ephemeral-% ps-dev-% ps-prod-% ps-ephemeral-% shell-dev-% shell-prod-% shell-ephemeral-%: ENV_FILE = $($(ENV)_ENV_FILE)
 
 define DOWN_SERVICE
 @$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
@@ -429,6 +437,20 @@ logs-prod-%: .force-service-target
 	$(LOG_COMMAND) "$*"
 logs-ephemeral-%: .force-service-target
 	$(LOG_COMMAND) "$*"
+
+ps-dev-%: .force-service-target
+	$(PS_COMMAND) "$*"
+ps-prod-%: .force-service-target
+	$(PS_COMMAND) "$*"
+ps-ephemeral-%: .force-service-target
+	$(PS_COMMAND) "$*"
+
+shell-dev-%: .force-service-target
+	$(SHELL_COMMAND) "$*"
+shell-prod-%: .force-service-target
+	$(SHELL_COMMAND) "$*"
+shell-ephemeral-%: .force-service-target
+	$(SHELL_COMMAND) "$*"
 
 .PHONY: restart-dev-db restart-prod-db restart-ephemeral-db restart-dev-backup restart-prod-backup restart-ephemeral-backup
 restart-dev: ## Restart development services (append -db or -backup to select one)
@@ -460,9 +482,9 @@ down-dev: ## Stop development services and orphans while preserving volumes (app
 
 logs-dev: ## Follow development logs (append -<service> to select one service)
 
-ps-dev: ## List development containers
-ps-prod: ## List production containers
-ps-ephemeral: ## List ephemeral containers
+ps-dev: ## List development containers (append -<service> to select one service)
+ps-prod: ## List production containers (append -<service> to select one service)
+ps-ephemeral: ## List ephemeral containers (append -<service> to select one service)
 
 down-prod: ## Stop production services while preserving volumes (append -<service> to stop only that service)
 
