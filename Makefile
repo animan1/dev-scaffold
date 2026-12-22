@@ -358,10 +358,7 @@ deps-lock: ## Refresh the selected package locks and image digest pins
 	python3 scripts/lock_dependencies.py --python-project $(PYTHON_PROJECT_DIR) \
 		$(if $(FRONTEND_DIR),--frontend $(FRONTEND_DIR)) Makefile $(DEPENDENCY_IMAGE_FILES)
 
-COMPOSE ?= $(COMPOSE_DEV)
 ENV ?= dev
-%-dev: COMPOSE = $(COMPOSE_DEV)
-%-prod: COMPOSE = $(COMPOSE_PROD)
 
 .PHONY: down-dev down-prod down-ephemeral logs-dev logs-prod logs-ephemeral ps-dev ps-prod ps-ephemeral restart-dev restart-prod restart-ephemeral wait-dev wait-prod
 down-dev down-prod down-ephemeral: down-%:

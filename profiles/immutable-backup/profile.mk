@@ -19,7 +19,6 @@ BACKUP_DATABASE_SERVICE ?= db
 export BACKUP_DATABASE_BACKEND
 export BACKUP_PUBLICATION_REPOSITORY
 BACKUP_SERVICE ?= backup
-BACKUP_BUILD ?= $(MAKE) build-backup-image
 
 ifeq ($(SCAFFOLD_PROFILE),react-vite)
 BACKUP_COMPOSE_CONTRACT_FILES = -f deploy/docker-compose.prod.yml $(BACKUP_PROD_FILES)
@@ -150,27 +149,9 @@ backup-image-versions: build-backup-image ## Print the exact tools installed in 
 	docker run --rm --entrypoint sh $(RELEASE_BACKUP_IMAGE) -c \
 		'pg_dump --version; restic version; rclone version'
 
-backup-database-ready-prod backup-storage-ready-prod: BACKUP_COMPOSE = $(COMPOSE_PROD)
-
 ifneq ($(filter backup,$(DEV_COMPOSE_PROFILES)),)
 .setup-images: .build-backup-image-dev
 endif
 .PHONY: .build-backup-image-dev
 .build-backup-image-dev: RELEASE_BACKUP_IMAGE = local/$(DEV_COMPOSE_PROJECT)-backup:dev
 .build-backup-image-dev: build-backup-image
-backup-database-ready-dev backup-storage-ready-dev: BACKUP_COMPOSE = $(COMPOSE_DEV)
-
-.PHONY: .check-dev-backups
-backup-storage-ready-dev: .check-dev-backups
-.check-dev-backups:
-	@test -n "$(filter backup,$(DEV_COMPOSE_PROFILES))" || \
-		{ echo 'Set DEV_COMPOSE_PROFILES=--profile backup in $(DEV_ENV_FILE) to enable development backups.' >&2; exit 1; }
-
-.PHONY: .force-backup-ready
-.force-backup-ready:
-
-backup-database-ready-%: .force-backup-ready
-	$(BACKUP_COMPOSE) up -d --wait$(if $(RELEASE_START_FLAGS), --no-build $(RELEASE_START_FLAGS)) $(BACKUP_DATABASE_SERVICE)
-
-backup-storage-ready-%: prepare-% .force-backup-ready
-	$(BACKUP_COMPOSE) run --rm --no-deps$(if $(RELEASE_START_FLAGS), $(RELEASE_START_FLAGS)) backup-init
