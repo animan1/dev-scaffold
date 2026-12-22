@@ -162,15 +162,13 @@ def test_environment_namespaces_do_not_inherit_global_compose_project(
         f"{env.upper()}_ENV_FILE={tmp_path / f'{env}.env'}" for env in ("dev", "prod", "ephemeral")
     ]
     for suffix in ("dev", "prod", "ephemeral"):
-        output = _make(
+        _make(
             profile,
             "PROJECT_NAME=tenant",
-            "--dry-run",
             *unprepared,
             "check-project",
             f"ENV={suffix.upper()}",
         )
-        assert f'test -n "tenant-{suffix}"' in output
     verification = _make(profile, "--dry-run", "verify-ephemeral", "HOST_INGRESS=0")
     assert "scripts/verify.py" in verification
     assert "docker compose" not in verification

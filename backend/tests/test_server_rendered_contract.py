@@ -124,7 +124,7 @@ def test_prod_and_ephemeral_use_the_same_recorded_release_workflow(tmp_path: Pat
         assert "scripts/up.py" in output
         assert f'--env-file "{env_file}"' in output
         assert "--manifest" in output
-    assert "deploy/.env.prod" not in ephemeral
+    assert '--env-file "deploy/.env.prod"' not in ephemeral
 
     down = _make("--dry-run", "down-prod", prod_config).stdout
     assert "scripts/down.py" in down

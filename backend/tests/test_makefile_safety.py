@@ -79,6 +79,30 @@ def test_prod_requires_a_distinct_project(target: str, environment: str, tmp_pat
     assert "must be distinct from both dev and ephemeral" in result.stderr
 
 
+@pytest.mark.parametrize("prepared", [False, True])
+def test_project_check_uses_prepared_names_or_preparation_defaults(
+    tmp_path: Path, prepared: bool
+) -> None:
+    development = tmp_path / "dev.env"
+    production = tmp_path / "prod.env"
+    ephemeral = tmp_path / "ephemeral.env"
+    if prepared:
+        development.write_text("COMPOSE_PROJECT_NAME='shared-project'\n")
+        production.write_text("COMPOSE_PROJECT_NAME=shared-project\n")
+    result = _make(
+        "check-project",
+        "ENV=PROD",
+        f"DEV_ENV_FILE={development}",
+        f"PROD_ENV_FILE={production}",
+        f"EPHEMERAL_ENV_FILE={ephemeral}",
+        f"DEV_COMPOSE_PROJECT={'different-dev' if prepared else 'shared-project'}",
+        f"PROD_COMPOSE_PROJECT={'different-prod' if prepared else 'shared-project'}",
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "must be distinct from both dev and ephemeral" in result.stderr
+
+
 def test_precommit_runs_as_a_recipe() -> None:
     output = _make("--dry-run", "precommit").stdout
     assert "uv run --project /app --no-sync pre-commit run" in output
