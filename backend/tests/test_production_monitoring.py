@@ -133,7 +133,7 @@ def test_monitor_check_uses_prepared_runtime_without_starting_dependencies(
 def test_production_monitor_target_follows_service_logs() -> None:
     logs = _make("logs-prod-monitor")
     assert "scripts/logs.py" in logs
-    assert "--follow monitor" in logs
+    assert '--follow "monitor"' in logs
 
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="Needs Docker Compose client")
