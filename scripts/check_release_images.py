@@ -160,12 +160,12 @@ def check_deployment(config, manifest, profile, deployment_services, require_bac
     return runtime_inventory(services)
 
 
-def runtime_inventory(services):
+def runtime_inventory(services, *, require_pinned=True):
     default_platform = os.environ.get("DOCKER_DEFAULT_PLATFORM") or engine_platform()
     runtime_images = {}
     for name, service in services.items():
         reference = service.get("image", "")
-        if not PINNED_IMAGE.fullmatch(reference):
+        if require_pinned and not PINNED_IMAGE.fullmatch(reference):
             raise ValueError(f"{name} runtime image must have a pinned ID or digest")
         expected = service.get("platform") or default_platform
         try:

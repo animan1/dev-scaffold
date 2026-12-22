@@ -791,8 +791,9 @@ def test_react_can_use_postgres_without_backups(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("dependency", ["ready", "db", "init"])
-def test_up_prod_backup_leaves_other_services_alone(
-    dependency: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
+def test_up_backup_leaves_other_services_alone(
+    dependency: str, environment: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = _repository_root()
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
@@ -823,29 +824,55 @@ def test_up_prod_backup_leaves_other_services_alone(
     monkeypatch.setenv("DOCKER_LOG", str(log))
     monkeypatch.setenv("DEPENDENCY", dependency)
     monkeypatch.delenv("DOCKER_DEFAULT_PLATFORM", raising=False)
+    backup_image = f"local/tenant-{environment}-backup:dev" if environment == "dev" else image
+    database = {"POSTGRES_USER": "app", "POSTGRES_PASSWORD": "fake", "POSTGRES_DB": "app"}
     monkeypatch.setenv(
         "COMPOSE_JSON",
         json.dumps(
             {
                 "services": {
-                    "backend": {"image": image, "environment": {"RELEASE_REVISION": revision}},
-                    **dict.fromkeys(("nginx", "backup", "backup-init"), {"image": image}),
+                    "backend": {
+                        "image": image,
+                        "environment": {
+                            "RELEASE_REVISION": revision,
+                            "DJANGO_SECRET_KEY": "test-key",
+                            "DJANGO_ALLOWED_HOSTS": "127.0.0.1",
+                            "DATABASE_URL": "postgresql://app:fake@db:5432/app",
+                        },
+                    },
+                    "nginx": {
+                        "image": image,
+                        "ports": [{"host_ip": "127.0.0.1", "published": "18080"}],
+                    },
+                    "db": {"image": "test/db@" + image, "environment": database},
+                    "backup": {
+                        "image": backup_image,
+                        "user": "10001:20",
+                        "environment": {
+                            **database,
+                            "RESTIC_REPOSITORY": "/backups",
+                            "RESTIC_PASSWORD": "fake",
+                        },
+                    },
+                    "backup-init": {"image": backup_image},
                 }
             }
         ),
     )
-    private = tmp_path / "prod.env"
+    private = tmp_path / f"{environment}.env"
     private.write_text(
-        "COMPOSE_PROJECT_NAME=tenant-prod\nAPPLICATION_SOURCE=release\n"
+        f"COMPOSE_PROJECT_NAME=tenant-{environment}\n"
+        f"APPLICATION_SOURCE={'checkout' if environment == 'dev' else 'release'}\n"
         "SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=immutable-backup\n"
+        "DATABASE_URL=postgresql://app:fake@db:5432/app\nDEV_COMPOSE_PROFILES=--profile backup\n"
     )
     result = subprocess.run(
         [
             "make",
-            "up-prod-backup",
+            f"up-{environment}-backup",
             "SCAFFOLD_PROFILE=react-vite",
             "SCAFFOLD_BACKUP_PROFILE=immutable-backup",
-            f"PROD_ENV_FILE={private}",
+            f"{environment.upper()}_ENV_FILE={private}",
             f"RELEASE_FILE={manifest}",
         ],
         cwd=root,
@@ -854,18 +881,20 @@ def test_up_prod_backup_leaves_other_services_alone(
     )
     assert (result.returncode == 0) == (dependency == "ready"), result.stderr
     calls = log.read_text().splitlines()
+    last_env = private if environment == "dev" else manifest
     compose_calls = [
-        call.split(f"--env-file {manifest} ", 1)[1] for call in calls if call.startswith("compose ")
+        call.split(f"--env-file {last_env} ", 1)[1] for call in calls if call.startswith("compose ")
     ]
     assert [call for call in compose_calls if call.startswith("up ")] == (
         ["up -d --wait --no-deps --no-build --pull never backup"] if dependency == "ready" else []
     )
     assert all(not call.startswith(("build ", "run ", "pull ")) for call in compose_calls)
+    assert any(call.startswith("image inspect ") and call.endswith(backup_image) for call in calls)
     stopped = subprocess.run(
         [
             "make",
-            "down-prod-backup",
-            f"PROD_ENV_FILE={private}",
+            f"down-{environment}-backup",
+            f"{environment.upper()}_ENV_FILE={private}",
             f"RELEASE_FILE={tmp_path / 'missing.env'}",
         ],
         cwd=root,
@@ -876,7 +905,7 @@ def test_up_prod_backup_leaves_other_services_alone(
     service_config, stop = log.read_text().splitlines()[len(calls) :]
     assert service_config.endswith(" config --no-interpolate --services")
     assert str(tmp_path / "missing.env") not in service_config
-    assert stop == "compose --project-name tenant-prod stop backup"
+    assert stop == f"compose --project-name tenant-{environment} stop backup"
 
 
 def test_resolved_compose_contract_shares_project_scoped_monitor_status() -> None:
