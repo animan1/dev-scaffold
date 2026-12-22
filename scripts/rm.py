@@ -24,7 +24,7 @@ ITEMS = (
 )
 SUGGESTED_ITEMS = {
     "dev": " ".join(ITEMS),
-    "prod": "containers deployment-state release-records env",
+    "prod": "containers deployment-state release-records",
     "ephemeral": "containers volumes deployment-state",
 }
 COMMAND_CONTRACT = "https://github.com/animan1/dev-scaffold/blob/main/docs/makefile-design.md#command-results"

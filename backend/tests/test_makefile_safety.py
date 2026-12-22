@@ -136,7 +136,7 @@ def test_down_preserves_development_volumes() -> None:
             "dev",
             "containers volumes env sqlite legacy-backups caches deployment-state release-records",
         ),
-        ("prod", "containers deployment-state release-records env"),
+        ("prod", "containers deployment-state release-records"),
         ("ephemeral", "containers volumes deployment-state"),
     ],
 )
