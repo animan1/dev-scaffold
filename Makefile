@@ -365,7 +365,7 @@ deps-lock: ## Refresh the selected package locks and image digest pins
 
 ENV ?= dev
 
-.PHONY: down-dev down-prod down-ephemeral logs-dev logs-prod logs-ephemeral ps-dev ps-prod ps-ephemeral restart-dev restart-prod restart-ephemeral wait-dev wait-prod
+.PHONY: down-dev down-prod down-ephemeral logs-dev logs-prod logs-ephemeral ps-dev ps-prod ps-ephemeral wait-dev wait-prod
 down-dev down-prod down-ephemeral: down-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/down.py" --common-env-file "$(COMMON_ENV_FILE)" \
@@ -452,19 +452,18 @@ shell-prod-%: .force-service-target
 shell-ephemeral-%: .force-service-target
 	$(SHELL_COMMAND) "$*"
 
-.PHONY: restart-dev-db restart-prod-db restart-ephemeral-db restart-dev-backup restart-prod-backup restart-ephemeral-backup
-restart-dev: ## Restart development services (append -db or -backup to select one)
-restart-prod: ## Restart production services (append -db or -backup to select one)
-restart-ephemeral: ## Restart ephemeral services (append -db or -backup to select one)
-restart-dev restart-prod restart-ephemeral restart-dev-db restart-prod-db restart-ephemeral-db restart-dev-backup restart-prod-backup restart-ephemeral-backup: restart-%:
+restart-dev: ## Restart development services (append -<service> to select one)
+restart-prod: ## Restart production services (append -<service> to select one)
+restart-ephemeral: ## Restart ephemeral services (append -<service> to select one)
+restart-%: .force-service-target
 	$(MAKE) .check-up-$*
 	$(MAKE) down-$*
 	$(MAKE) up-$*
 
 .PHONY: up-dev up-prod up-ephemeral .check-up-dev .check-up-prod .check-up-ephemeral down-dev logs-dev ps-dev down-prod logs-prod
-up-dev: ## Start prepared development services
-up-prod: ## Deploy the recorded production release using prepared inputs and local images
-up-ephemeral: ## Start the recorded release with test-environment inputs
+up-dev: ## Start prepared development services (append -<service> to select one)
+up-prod: ## Deploy the recorded production release (append -<service> to select one)
+up-ephemeral: ## Start the recorded release with test inputs (append -<service> to select one)
 up-dev .check-up-dev: UP_MANIFEST =
 up-prod up-ephemeral .check-up-prod .check-up-ephemeral: UP_MANIFEST = $(RELEASE_FILE)
 up-dev-% .check-up-dev-%: UP_MANIFEST =
@@ -527,7 +526,6 @@ down-ephemeral: ## Stop ephemeral services while preserving test volumes (append
 
 logs-ephemeral: ## Follow ephemeral logs (append -<service> to select one service)
 
-.PHONY: up-dev-db up-prod-db up-ephemeral-db up-dev-backup up-prod-backup up-ephemeral-backup
 up-dev-db: ## Start only the prepared development database and wait for readiness
 up-prod-db: ## Start only the prepared production database and wait for readiness
 up-ephemeral-db: ## Start only the prepared ephemeral database and wait for readiness
@@ -541,19 +539,18 @@ define UP_SERVICE
 	--env-file "$(ENV_FILE)" $(if $(UP_MANIFEST),--manifest "$(UP_MANIFEST)") "$*"
 endef
 
-up-dev-db up-dev-backup: up-dev-%:
+up-dev-%: .force-service-target
 	$(UP_SERVICE)
-up-prod-db up-prod-backup: up-prod-%:
+up-prod-%: .force-service-target
 	$(UP_SERVICE)
-up-ephemeral-db up-ephemeral-backup: up-ephemeral-%:
+up-ephemeral-%: .force-service-target
 	$(UP_SERVICE)
 
-.PHONY: .check-up-dev-db .check-up-prod-db .check-up-ephemeral-db .check-up-dev-backup .check-up-prod-backup .check-up-ephemeral-backup
-.check-up-dev-db .check-up-dev-backup: .check-up-dev-%:
+.check-up-dev-%: .force-service-target
 	$(UP_SERVICE) --check-only
-.check-up-prod-db .check-up-prod-backup: .check-up-prod-%:
+.check-up-prod-%: .force-service-target
 	$(UP_SERVICE) --check-only
-.check-up-ephemeral-db .check-up-ephemeral-backup: .check-up-ephemeral-%:
+.check-up-ephemeral-%: .force-service-target
 	$(UP_SERVICE) --check-only
 
 .PHONY: history-dev history-prod history-ephemeral

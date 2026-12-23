@@ -1313,6 +1313,125 @@ def write_promotion_evidence(
         )
 
 
+@pytest.mark.parametrize(
+    ("environment", "profile", "selection", "failure"),
+    [
+        ("dev", "server-rendered-django", "application", ""),
+        ("prod", "react-vite", "application", ""),
+        ("ephemeral", "react-vite", "application", ""),
+        ("dev", "react-vite", "application", "migration"),
+        ("prod", "react-vite", "application", "source-check"),
+        ("dev", "react-vite", "custom-service", ""),
+        ("prod", "react-vite", "nginx", ""),
+        ("ephemeral", "react-vite", "nginx", ""),
+        ("dev", "react-vite", "unknown-service", "unknown"),
+    ],
+)
+def test_selected_startup_uses_normal_application_or_service_workflow(
+    environment: str,
+    profile: str,
+    selection: str,
+    failure: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    image = "sha256:" + "a" * 64
+    manifest = tmp_path / "release.env"
+    manifest.write_text(
+        f"SCAFFOLD_PROFILE={profile}\nRELEASE_REVISION={revision}\n"
+        f"RELEASE_BACKEND_IMAGE={image}\nRELEASE_WEB_IMAGE={image}\n"
+    )
+    write_promotion_evidence(manifest, revision, {"backend": image, "web": image}, failure)
+    state = tmp_path / "state"
+    state.mkdir(mode=0o700)
+    private = tmp_path / f"{environment}.env"
+    private.write_text(
+        f"COMPOSE_PROJECT_NAME=tenant-{environment}\nDEPLOYMENT_STATE_PATH={state}\n"
+        f"APPLICATION_SOURCE={'checkout' if environment == 'dev' else 'release'}\n"
+        f"SCAFFOLD_PROFILE={profile}\nSCAFFOLD_BACKUP_PROFILE=none\n"
+        f"HOST_INGRESS={int(environment != 'dev')}\nREQUIRE_RELEASE_VALIDATION={int(environment == 'prod')}\n"
+    )
+    config = json.loads(
+        prepared_prod_config(
+            {
+                "backend": {"image": image},
+                "nginx": {"image": image},
+                "db": {"image": "test/db@" + image},
+            },
+            revision,
+        )
+    )
+    application = "app" if profile == "server-rendered-django" else "backend"
+    if profile == "server-rendered-django":
+        config["services"]["app"] = config["services"].pop("backend")
+        config["services"]["web"] = config["services"].pop("nginx")
+    if environment == "dev":
+        config["services"]["custom-service"] = {"build": {"context": "."}}
+    service = application if selection == "application" else selection
+    log = tmp_path / "docker.log"
+    docker = tmp_path / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        'echo "$*" >> "$DOCKER_LOG"\n'
+        'case "$*" in\n'
+        '  *"config --format json") printf "%s\\n" "$COMPOSE_JSON" ;;\n'
+        '  *"config --images custom-service") echo local/custom:dev ;;\n'
+        f'  *"config --images") echo {image} ;;\n'
+        "  version*) echo linux/arm64 ;;\n"
+        f"  image*) echo linux/arm64 {image} ;;\n"
+        '  *"app.manage migrate") [ "$FAILURE" != migration ] ;;\n'
+        "esac\n"
+    )
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("DOCKER_LOG", str(log))
+    monkeypatch.setenv("COMPOSE_JSON", json.dumps(config))
+    monkeypatch.setenv("FAILURE", failure)
+    monkeypatch.delenv("DOCKER_DEFAULT_PLATFORM", raising=False)
+    result = subprocess.run(
+        [
+            "make",
+            f"{'restart' if failure == 'source-check' else 'up'}-{environment}-{service}",
+            f"{environment.upper()}_ENV_FILE={private}",
+            f"RELEASE_FILE={manifest}",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode == 0) == (not failure), result.stderr
+    calls = log.read_text().splitlines()
+    mutations = [
+        call for call in calls if " up -d " in call or " run --rm " in call or " stop " in call
+    ]
+    if failure in ("source-check", "unknown"):
+        assert not mutations
+    elif selection == "application":
+        assert any(call.endswith("up -d --wait --no-build --pull never db") for call in mutations)
+        assert any(
+            call.endswith(f"{application} python -m app.manage migrate") for call in mutations
+        )
+        if failure == "migration":
+            assert mutations[-1].endswith("app.manage migrate")
+        else:
+            assert mutations[-1].endswith(f"up -d --no-deps --no-build --pull never {application}")
+        records = list((state / "deployments").glob("*.json"))
+        assert len(records) == 1
+        assert json.loads(records[0].read_text())["outcome"] == (
+            "failed" if failure else "succeeded"
+        )
+    else:
+        assert len(mutations) == 1
+        assert mutations[0].endswith(f"up -d --wait --no-deps --no-build --pull never {service}")
+    if selection == "custom-service":
+        assert any(call.endswith("config --images custom-service") for call in calls)
+        assert any(
+            call.startswith("image inspect ") and call.endswith("local/custom:dev")
+            for call in calls
+        )
+
+
 def assert_same_release_starts_without_evidence(
     command: list[str], manifest: Path, revision: str, scenario: str
 ) -> None:

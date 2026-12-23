@@ -23,7 +23,7 @@ def check_local_images(compose):
             raise ConfigurationError(f"Missing runtime image {image}. Run make setup first.")
 
 
-def up(settings, *, check_only=False):
+def up(settings, *, check_only=False, service=None):
     compose = compose_command(settings)
     directory = validate_state_path(settings.state_path)
     verify_deployment_state(directory)
@@ -47,7 +47,13 @@ def up(settings, *, check_only=False):
             commands.append(application_command(compose, settings, "migrate"))
             if any(mount.get("target") == "/static" for mount in services[profile.application].get("volumes", ())):
                 commands.append(application_command(compose, settings, "collectstatic", "--noinput", "--clear"))
-            commands.append([*compose, "up", "-d", "--no-build", "--pull", "never"])
+            command = [*compose, "up", "-d"]
+            if service:
+                command.append("--no-deps")
+            command.extend(("--no-build", "--pull", "never"))
+            if service:
+                command.append(service)
+            commands.append(command)
         return deploy(
             directory, settings, commands, "backup" in services, runtime, False,
             (profile.application, profile.web) if promotion else None,

@@ -10,6 +10,7 @@ from compose_files import compose_command
 from lifecycle_config import load_compose_settings
 from profile_metadata import PROFILES
 from release_bundle import Rejected
+from up import up
 from validate_prod_config import ConfigurationError, validate_runtime
 
 
@@ -57,11 +58,13 @@ def require_backup_dependencies(compose):
 
 
 def up_service(settings, service, *, check_only=False):
+    profile = PROFILES[settings.profile]
+    if service == profile.application:
+        return up(settings, check_only=check_only, service=service)
     compose = compose_command(settings)
     config = json.loads(
         subprocess.check_output([*compose, "config", "--format", "json"], text=True)
     )
-    profile = PROFILES[settings.profile]
     services = config["services"]
     if settings.manifest:
         check_deployment(
@@ -79,8 +82,14 @@ def up_service(settings, service, *, check_only=False):
                 f"Prepared configuration does not include service {service}"
             )
         validate_runtime(config, settings, profile.application)
-        # The development backup tool is built locally by setup; the database image remains pinned.
-        runtime_inventory({service: services[service]}, require_pinned=service != "backup")
+        selected = services[service]
+        if not selected.get("image"):
+            images = subprocess.check_output([*compose, "config", "--images", service], text=True).splitlines()
+            if len(images) != 1:
+                raise ConfigurationError(f"Unable to resolve the runtime image for {service}")
+            selected = {**selected, "image": images[0]}
+        # Development services can use locally built images; the database remains pinned.
+        runtime_inventory({service: selected}, require_pinned=service == "db")
     if service == "backup":
         require_backup_dependencies(compose)
     if check_only:
@@ -107,7 +116,7 @@ def main():
     parser.add_argument("--env-file", type=Path, required=True)
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--check-only", action="store_true")
-    parser.add_argument("service", choices=("db", "backup"))
+    parser.add_argument("service")
     options = parser.parse_args()
     try:
         up_service(
