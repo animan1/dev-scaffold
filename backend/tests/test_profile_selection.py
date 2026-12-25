@@ -219,7 +219,7 @@ def test_ci_cleans_up_release_validation_and_reports_failure(
 
 
 @pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
-@pytest.mark.parametrize("service", ["", "-db", "-backup"])
+@pytest.mark.parametrize("service", ["", "-db", "-backup", "-custom-service"])
 @pytest.mark.parametrize("failure", ["", ".check-up", "down", "up"])
 def test_restart_runs_preflight_down_and_up_in_order(
     environment: str, service: str, failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -242,7 +242,7 @@ def test_restart_runs_preflight_down_and_up_in_order(
 
 
 @pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
-@pytest.mark.parametrize("service", ["", "-db", "-backup"])
+@pytest.mark.parametrize("service", ["", "-db", "-backup", "-custom-service"])
 def test_restart_preflight_uses_prepared_startup_inputs(
     environment: str, service: str, tmp_path: Path
 ) -> None:
