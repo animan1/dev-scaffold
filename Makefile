@@ -201,7 +201,7 @@ shell-prod: ## Shell into the production application (append -<service> to selec
 shell-ephemeral: ## Shell into the ephemeral application (append -<service> to select another service)
 define SHELL_COMMAND
 @python3 "$(SCAFFOLD_ROOT)scripts/application_shell.py" --common-env-file "$(COMMON_ENV_FILE)" \
-	--env-file "$(ENV_FILE)" shell
+	--env-file "$($(ENV)_ENV_FILE)" shell
 endef
 
 shell-dev shell-prod shell-ephemeral: shell-%:
@@ -213,7 +213,7 @@ console-prod: ## Open the production Django console
 console-ephemeral: ## Open the ephemeral Django console
 console-dev console-prod console-ephemeral: console-%:
 	@python3 "$(SCAFFOLD_ROOT)scripts/application_shell.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(ENV_FILE)" console
+		--env-file "$($(ENV)_ENV_FILE)" console
 
 .PHONY: migrate-dev migrate-prod migrate-ephemeral
 migrate-dev: ## Apply development database migrations
@@ -224,7 +224,7 @@ migrate-prod migrate-ephemeral: MIGRATION_MANIFEST = $(RELEASE_FILE)
 migrate-dev migrate-prod migrate-ephemeral: migrate-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/migrate.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(ENV_FILE)" $(if $(MIGRATION_MANIFEST),--manifest "$(MIGRATION_MANIFEST)")
+		--env-file "$($(ENV)_ENV_FILE)" $(if $(MIGRATION_MANIFEST),--manifest "$(MIGRATION_MANIFEST)")
 
 .PHONY: backup-dev backup-prod backup-ephemeral backup-test-dev backup-test-prod backup-test-ephemeral
 backup-dev: ## Back up the development database
@@ -235,7 +235,7 @@ backup-prod backup-ephemeral backup-test-prod backup-test-ephemeral restore-prod
 backup-dev backup-prod backup-ephemeral: backup-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/backup.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(ENV_FILE)" $(if $(BACKUP_MANIFEST),--manifest "$(BACKUP_MANIFEST)")
+		--env-file "$($(ENV)_ENV_FILE)" $(if $(BACKUP_MANIFEST),--manifest "$(BACKUP_MANIFEST)")
 
 .PHONY: restore-dev restore-prod restore-ephemeral
 restore-dev: ## Replace the development database from an explicit backup snapshot
@@ -244,7 +244,7 @@ restore-ephemeral: ## Replace the ephemeral database from an explicit backup sna
 restore-dev restore-prod restore-ephemeral: restore-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/restore.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(ENV_FILE)" $(if $(BACKUP_MANIFEST),--manifest "$(BACKUP_MANIFEST)") \
+		--env-file "$($(ENV)_ENV_FILE)" $(if $(BACKUP_MANIFEST),--manifest "$(BACKUP_MANIFEST)") \
 		--snapshot "$(BACKUP_SNAPSHOT)" --confirm "$(CONFIRM)" $*
 
 backup-test-dev: ## Restore the latest development backup into an isolated temporary database
@@ -253,7 +253,7 @@ backup-test-ephemeral: ## Restore the latest ephemeral backup into an isolated t
 backup-test-dev backup-test-prod backup-test-ephemeral: backup-test-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/backup_test.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(ENV_FILE)" $(if $(BACKUP_MANIFEST),--manifest "$(BACKUP_MANIFEST)")
+		--env-file "$($(ENV)_ENV_FILE)" $(if $(BACKUP_MANIFEST),--manifest "$(BACKUP_MANIFEST)")
 
 .PHONY: snapshots-dev snapshots-prod snapshots-ephemeral
 snapshots-dev: ## List restorable development database snapshots
@@ -271,7 +271,7 @@ inspect-backup-ephemeral: ## Refresh ephemeral backup freshness from the existin
 inspect-backup-dev inspect-backup-prod inspect-backup-ephemeral: inspect-backup-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/inspect_backup.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(ENV_FILE)" $(if $(BACKUP_MANIFEST),--manifest "$(BACKUP_MANIFEST)")
+		--env-file "$($(ENV)_ENV_FILE)" $(if $(BACKUP_MANIFEST),--manifest "$(BACKUP_MANIFEST)")
 
 monitor-check-dev: ## Run development operational checks once and report their state
 monitor-check-prod: ## Run production operational checks once and report their state
@@ -281,7 +281,7 @@ monitor-check-prod monitor-check-ephemeral: MONITOR_MANIFEST = $(RELEASE_FILE)
 monitor-check-dev monitor-check-prod monitor-check-ephemeral: monitor-check-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/monitor_check.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(ENV_FILE)" $(if $(MONITOR_MANIFEST),--manifest "$(MONITOR_MANIFEST)")
+		--env-file "$($(ENV)_ENV_FILE)" $(if $(MONITOR_MANIFEST),--manifest "$(MONITOR_MANIFEST)")
 
 monitor-check-external-prod: ## Run checks once through the external monitoring profile
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV=PROD
@@ -369,14 +369,14 @@ ENV ?= dev
 down-dev down-prod down-ephemeral: down-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/down.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(ENV_FILE)"
+		--env-file "$($(ENV)_ENV_FILE)"
 
 LOG_OPTIONS = --follow --tail 200
 logs-dev-backup logs-prod-backup logs-ephemeral-backup: LOG_OPTIONS = --tail 200
 logs-dev-monitor logs-prod-monitor logs-ephemeral-monitor: LOG_OPTIONS = --follow
 define LOG_COMMAND
 @python3 "$(SCAFFOLD_ROOT)scripts/logs.py" --common-env-file "$(COMMON_ENV_FILE)" \
-	--env-file "$(ENV_FILE)" $(LOG_OPTIONS)
+	--env-file "$($(ENV)_ENV_FILE)" $(LOG_OPTIONS)
 endef
 
 logs-dev logs-prod logs-ephemeral: logs-%:
@@ -384,7 +384,7 @@ logs-dev logs-prod logs-ephemeral: logs-%:
 
 define PS_COMMAND
 @python3 "$(SCAFFOLD_ROOT)scripts/ps.py" --common-env-file "$(COMMON_ENV_FILE)" \
-	--env-file "$(ENV_FILE)"
+	--env-file "$($(ENV)_ENV_FILE)"
 endef
 
 ps-dev ps-prod ps-ephemeral: ps-%:
@@ -395,31 +395,27 @@ wait-prod: ## Wait for production health
 .PHONY: wait-ephemeral
 wait-ephemeral: ## Wait for ephemeral release health
 wait-dev wait-prod wait-ephemeral: wait-%:
-	@python3 "$(SCAFFOLD_ROOT)scripts/wait_for_health.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)"
+	@python3 "$(SCAFFOLD_ROOT)scripts/wait_for_health.py" "$(COMMON_ENV_FILE)" "$($(ENV)_ENV_FILE)"
 
 .PHONY: verify-dev verify-prod verify-ephemeral
 verify-dev: ## Check development health, static delivery, and homepage
 verify-dev verify-prod verify-ephemeral: verify-%:
-	@python3 "$(SCAFFOLD_ROOT)scripts/verify.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)"
+	@python3 "$(SCAFFOLD_ROOT)scripts/verify.py" "$(COMMON_ENV_FILE)" "$($(ENV)_ENV_FILE)"
 
 verify-prod: ## Check production health, static delivery, and homepage over HTTPS
 verify-ephemeral: ## Verify the running ephemeral release in its selected ingress mode
 
-%-dev: ENV_FILE = $(DEV_ENV_FILE)
-%-prod: ENV_FILE = $(PROD_ENV_FILE)
-%-ephemeral: ENV_FILE = $(EPHEMERAL_ENV_FILE)
-%-dev: ENV = DEV
-%-prod: ENV = PROD
-%-ephemeral: ENV = EPHEMERAL
-up-dev-% .check-up-dev-% down-dev-% logs-dev-% ps-dev-% shell-dev-%: ENV = DEV
-up-prod-% .check-up-prod-% down-prod-% logs-prod-% ps-prod-% shell-prod-%: ENV = PROD
-up-ephemeral-% .check-up-ephemeral-% down-ephemeral-% logs-ephemeral-% ps-ephemeral-% shell-ephemeral-%: ENV = EPHEMERAL
-up-dev-% up-prod-% up-ephemeral-% .check-up-dev-% .check-up-prod-% .check-up-ephemeral-% down-dev-% down-prod-% down-ephemeral-% logs-dev-% logs-prod-% logs-ephemeral-% ps-dev-% ps-prod-% ps-ephemeral-% shell-dev-% shell-prod-% shell-ephemeral-%: ENV_FILE = $($(ENV)_ENV_FILE)
+%-dev: override ENV = DEV
+%-prod: override ENV = PROD
+%-ephemeral: override ENV = EPHEMERAL
+up-dev-% .check-up-dev-% down-dev-% logs-dev-% ps-dev-% shell-dev-%: override ENV = DEV
+up-prod-% .check-up-prod-% down-prod-% logs-prod-% ps-prod-% shell-prod-%: override ENV = PROD
+up-ephemeral-% .check-up-ephemeral-% down-ephemeral-% logs-ephemeral-% ps-ephemeral-% shell-ephemeral-%: override ENV = EPHEMERAL
 
 define DOWN_SERVICE
 @$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 @python3 "$(SCAFFOLD_ROOT)scripts/down.py" --common-env-file "$(COMMON_ENV_FILE)" \
-	--env-file "$(ENV_FILE)" "$*"
+	--env-file "$($(ENV)_ENV_FILE)" "$*"
 endef
 
 .PHONY: .force-service-target
@@ -471,11 +467,11 @@ up-prod-% up-ephemeral-% .check-up-prod-% .check-up-ephemeral-%: UP_MANIFEST = $
 up-dev up-prod up-ephemeral: up-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/up.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(ENV_FILE)" $(if $(UP_MANIFEST),--manifest "$(UP_MANIFEST)")
+		--env-file "$($(ENV)_ENV_FILE)" $(if $(UP_MANIFEST),--manifest "$(UP_MANIFEST)")
 .check-up-dev .check-up-prod .check-up-ephemeral: .check-up-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/up.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(ENV_FILE)" $(if $(UP_MANIFEST),--manifest "$(UP_MANIFEST)") --check-only
+		--env-file "$($(ENV)_ENV_FILE)" $(if $(UP_MANIFEST),--manifest "$(UP_MANIFEST)") --check-only
 
 down-dev: ## Stop development services and orphans while preserving volumes (append -<service> to stop only that service)
 
@@ -501,7 +497,7 @@ check-project:
 rm-dev rm-prod rm-ephemeral: rm-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/rm.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(ENV_FILE)" --confirm "$(CONFIRM)" $*
+		--env-file "$($(ENV)_ENV_FILE)" --confirm "$(CONFIRM)" $*
 
 logs-prod: ## Follow production logs (append -<service> to select one service)
 
@@ -515,14 +511,14 @@ config-dev: CONFIG_MANIFEST =
 config-prod config-ephemeral: CONFIG_MANIFEST = $(RELEASE_FILE)
 config-dev config-prod config-ephemeral: config-%:
 	@python3 "$(SCAFFOLD_ROOT)scripts/config.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(ENV_FILE)" $(if $(CONFIG_MANIFEST),--manifest "$(CONFIG_MANIFEST)") $*
+		--env-file "$($(ENV)_ENV_FILE)" $(if $(CONFIG_MANIFEST),--manifest "$(CONFIG_MANIFEST)") $*
 
 .PHONY: integration-test-dev integration-test-ephemeral
 integration-test-dev: ## Check database writes and reads in the development application
 integration-test-ephemeral: ## Check database writes and file delivery in the ephemeral release
 integration-test-dev integration-test-ephemeral: integration-test-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
-	@python3 "$(SCAFFOLD_ROOT)scripts/integration_test.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)"
+	@python3 "$(SCAFFOLD_ROOT)scripts/integration_test.py" "$(COMMON_ENV_FILE)" "$($(ENV)_ENV_FILE)"
 
 down-ephemeral: ## Stop ephemeral services while preserving test volumes (append -<service> to stop only that service)
 
@@ -538,7 +534,7 @@ up-ephemeral-backup: ## Start only the prepared ephemeral backup worker
 define UP_SERVICE
 @$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 @python3 "$(SCAFFOLD_ROOT)scripts/up_service.py" --common-env-file "$(COMMON_ENV_FILE)" \
-	--env-file "$(ENV_FILE)" $(if $(UP_MANIFEST),--manifest "$(UP_MANIFEST)") "$*"
+	--env-file "$($(ENV)_ENV_FILE)" $(if $(UP_MANIFEST),--manifest "$(UP_MANIFEST)") "$*"
 endef
 
 up-dev-%: .force-service-target
@@ -560,7 +556,7 @@ history-dev: ## List recorded development deployment and migration attempts
 history-prod: ## List recorded production deployments
 history-ephemeral: ## List recorded ephemeral deployment and migration attempts
 history-dev history-prod history-ephemeral: history-%:
-	@python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" --common-env-file "$(COMMON_ENV_FILE)" --env-file "$(ENV_FILE)"
+	@python3 "$(SCAFFOLD_ROOT)scripts/deployment_history.py" --common-env-file "$(COMMON_ENV_FILE)" --env-file "$($(ENV)_ENV_FILE)"
 
 .PHONY: prepare-dev prepare-prod prepare-ephemeral
 prepare-dev: ## Prepare and validate private development inputs without starting services
@@ -573,7 +569,7 @@ prepare-ephemeral: PREPARE_MODE = fixture
 PREPARE_EXAMPLE ?= $(SCAFFOLD_ROOT)deploy/.env.$*.example
 prepare-dev prepare-prod prepare-ephemeral: prepare-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
-	@python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --env-file "$(ENV_FILE)" \
+	@python3 "$(SCAFFOLD_ROOT)scripts/validate_prod_config.py" --env-file "$($(ENV)_ENV_FILE)" \
 		--mode "$(PREPARE_MODE)" --example-env-file "$(PREPARE_EXAMPLE)" \
 		--common-env-file "$(COMMON_ENV_FILE)" --project-name "$($(ENV)_COMPOSE_PROJECT)" $(PREPARE_ENV_ARGS) $(EXTRA_ARGS)
 
@@ -596,7 +592,7 @@ superuser-ephemeral: ## Create an administrative account in the running ephemera
 superuser-dev superuser-prod superuser-ephemeral: superuser-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/application_shell.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$(ENV_FILE)" superuser
+		--env-file "$($(ENV)_ENV_FILE)" superuser
 
 ifneq ($(SCAFFOLD_BACKUP_PROFILE),none)
 include $(SCAFFOLD_ROOT)profiles/$(SCAFFOLD_BACKUP_PROFILE)/profile.mk
