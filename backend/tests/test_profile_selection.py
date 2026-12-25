@@ -165,15 +165,11 @@ def test_ci_checks_source_without_starting_dev_services(profile: str) -> None:
     assert "coverage-in-container" in output
     assert ("diff-cover coverage/lcov.info" in output) == (profile == "react-vite")
     assert ("frontend corepack pnpm fmt-check" in output) == (profile == "react-vite")
-    assert f'prepare-ephemeral EXTRA_ARGS="--profile {profile} --backup-profile' in output
-    assert '--host-ingress 0"' in output
-    assert '--host-ingress 1"' in output
+    assert "scripts/ci_ephemeral.py" in output
     for target in ("setup", "check", "build", "image-check"):
         assert f"make {target}\n" in output
     assert "up-ephemeral HOST_INGRESS=" not in output
     assert "verify-ephemeral HOST_INGRESS=" not in output
-    assert "scripts/rm.py" in output
-    assert 'rm-ephemeral CONFIRM="containers volumes deployment-state"' in output
 
 
 @pytest.mark.parametrize(
@@ -182,6 +178,9 @@ def test_ci_checks_source_without_starting_dev_services(profile: str) -> None:
         "",
         "check",
         "image-check",
+        "prepare-ephemeral",
+        "down-ephemeral",
+        "cancel",
         "up-ephemeral",
         "verify-ephemeral",
         "integration-test-ephemeral",
@@ -193,27 +192,47 @@ def test_ci_cleans_up_release_validation_and_reports_failure(
 ) -> None:
     make = tmp_path / "record-make"
     log = tmp_path / "calls"
-    make.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$CALL_LOG"\n[ "$1" != "$FAIL_TARGET" ]\n')
+    make.write_text(
+        '#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALL_LOG"\n'
+        'if [ "$FAIL_TARGET" = cancel ] && [ "$1" = up-ephemeral ]; then kill -TERM "$PPID"; fi\n'
+        '[ "$1" != "$FAIL_TARGET" ]\n'
+    )
     make.chmod(0o755)
     monkeypatch.setenv("CALL_LOG", str(log))
     monkeypatch.setenv("FAIL_TARGET", failure)
 
-    result = _make(f"MAKE={make}", "ci-ephemeral", check=False)
-
-    expected = ["setup", "check"]
-    if failure != "check":
-        expected += ["build", "image-check"]
-    if failure not in ("check", "image-check"):
-        expected.extend(["prepare-ephemeral", "up-ephemeral"])
-        if failure != "up-ephemeral":
-            expected.append("integration-test-ephemeral")
-            if failure != "integration-test-ephemeral":
-                expected.append("verify-ephemeral")
-                if failure != "verify-ephemeral":
-                    expected.extend(
-                        ["down-ephemeral", "prepare-ephemeral", "up-ephemeral", "verify-ephemeral"]
-                    )
-        expected.append("rm-ephemeral")
+    private = tmp_path / "dev.env"
+    private.write_text("SCAFFOLD_PROFILE=server-rendered-django\nSCAFFOLD_BACKUP_PROFILE=none\n")
+    result = _make(
+        f"MAKE={make}",
+        f"MAKE_COMMAND={make}",
+        f"DEV_ENV_FILE={private}",
+        "ci-ephemeral",
+        check=False,
+    )
+    prepare = "prepare-ephemeral EXTRA_ARGS=--profile server-rendered-django --backup-profile none --host-ingress"
+    cleanup = "rm-ephemeral CONFIRM=containers volumes deployment-state"
+    expected = [
+        "setup",
+        "check",
+        "build",
+        "image-check",
+        f"{prepare} 0",
+        "up-ephemeral",
+        "integration-test-ephemeral",
+        "verify-ephemeral",
+        "down-ephemeral",
+        f"{prepare} 1",
+        "up-ephemeral",
+        "verify-ephemeral",
+        cleanup,
+    ]
+    if failure:
+        failed_target = "up-ephemeral" if failure == "cancel" else failure
+        index = next(i for i, call in enumerate(expected) if call.split()[0] == failed_target)
+        expected = expected[: index + 1]
+        if index >= 4 and failure != "rm-ephemeral":
+            expected.append(cleanup)
     assert log.read_text().splitlines() == expected
     assert (result.returncode != 0) == bool(failure)
 

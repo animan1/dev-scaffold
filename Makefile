@@ -131,15 +131,8 @@ ci-ephemeral: ## Check source and exercise the recorded release in disposable Co
 	$(MAKE) check
 	$(MAKE) build
 	$(MAKE) image-check
-	@trap 'status=$$?; $(MAKE) rm-ephemeral CONFIRM="containers volumes deployment-state" || { if [ "$$status" -eq 0 ]; then exit 1; fi; }; exit "$$status"' EXIT; \
-		$(MAKE) prepare-ephemeral EXTRA_ARGS="--profile $(SCAFFOLD_PROFILE) --backup-profile $(SCAFFOLD_BACKUP_PROFILE) --host-ingress 0" && \
-		$(MAKE) up-ephemeral && \
-		$(MAKE) integration-test-ephemeral && \
-		$(MAKE) verify-ephemeral && \
-		$(MAKE) down-ephemeral && \
-		$(MAKE) prepare-ephemeral EXTRA_ARGS="--profile $(SCAFFOLD_PROFILE) --backup-profile $(SCAFFOLD_BACKUP_PROFILE) --host-ingress 1" && \
-		$(MAKE) up-ephemeral && \
-		$(MAKE) verify-ephemeral
+	@python3 "$(SCAFFOLD_ROOT)scripts/ci_ephemeral.py" "$(MAKE_COMMAND)" \
+		--common-env-file "$(COMMON_ENV_FILE)" --env-file "$(DEV_ENV_FILE)"
 
 .PHONY: publish
 publish: ## Push verified images and record their immutable digests
