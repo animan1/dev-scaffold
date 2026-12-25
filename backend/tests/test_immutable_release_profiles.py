@@ -395,10 +395,27 @@ def test_restart_aborts_before_startup_when_teardown_fails(
 
 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-@pytest.mark.parametrize("target", ["verify-dev", "verify-prod"])
-@pytest.mark.parametrize("missing_static", [False, True])
-def test_smoke_requires_static_delivery_in_both_profiles(
-    profile: str, target: str, missing_static: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("target", "host_ingress", "failure"),
+    [
+        ("verify-dev", False, ""),
+        ("verify-dev", False, "static"),
+        ("verify-prod", True, ""),
+        ("verify-prod", True, "static"),
+        ("verify-prod", True, "scheme"),
+        ("verify-prod", True, "slash"),
+        ("verify-prod", False, ""),
+        ("verify-prod", False, "redirect"),
+        ("verify-prod", False, "cookie"),
+    ],
+)
+def test_verification_checks_static_delivery_and_live_ingress(
+    profile: str,
+    target: str,
+    host_ingress: bool,
+    failure: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     curl = tmp_path / "curl"
     log = tmp_path / "requests"
@@ -408,22 +425,37 @@ def test_smoke_requires_static_delivery_in_both_profiles(
     dev.write_text("VERIFY_ROUTE=local-http\nHTTP_PORT=18123\n")
     prod = tmp_path / "prod.env"
     prod.write_text(
-        "VERIFY_ROUTE=https\nHTTP_PORT=19000\nHOST_INGRESS_HOST=smoke.test\nHOST_INGRESS=1\n"
+        f"VERIFY_ROUTE=https\nHTTP_PORT=19000\nHOST_INGRESS_HOST=smoke.test\nHOST_INGRESS={int(host_ingress)}\n"
+        "HTTPS_PORT=19443\nHTTPS_CA=/example/prod.crt\n"
     )
-    url_root = "http://127.0.0.1:18123" if target == "verify-dev" else "https://smoke.test"
+    url_root = "https://smoke.test" if host_ingress else "https://127.0.0.1:19443"
+    if target == "verify-dev":
+        url_root = "http://127.0.0.1:18123"
     curl.write_text(
         "#!/bin/sh\n"
         "for url; do :; done\n"
         'printf "%s\\n" "$url" >> "$REQUEST_LOG"\n'
-        'case "$url" in */static/smoketest.txt)\n'
-        '  if [ "$MISSING_STATIC" = 1 ]; then exit 22; fi ;;\n'
+        'case "$url" in\n'
+        '  */static/smoketest.txt) [ "$FAILURE" != static ] || exit 22 ;;\n'
+        "  http://127.0.0.1:19000/api/healthz)\n"
+        '    case "$*" in *X-Forwarded-Proto*) exit 1 ;; esac\n'
+        '    if [ "$FAILURE" = scheme ]; then printf 200; else printf 301; fi; exit 0 ;;\n'
+        "  http://127.0.0.1:19000/admin)\n"
+        '    case "$*" in *"Host: smoke.test"*"X-Forwarded-Proto: https"*) ;; *) exit 1 ;; esac\n'
+        '    if [ "$FAILURE" != slash ]; then echo "Location: /admin/"; fi ;;\n'
+        "  http://127.0.0.1:19000/)\n"
+        '    if [ "$FAILURE" != redirect ]; then echo "Location: https://smoke.test:19443/"; fi ;;\n'
+        '  */admin/) echo "Location: /admin/login/?next=/admin/" ;;\n'
+        "  */admin/login/)\n"
+        '    case "$*" in *" -L "*) exit 1 ;; esac\n'
+        '    if [ "$FAILURE" != cookie ]; then echo "Set-Cookie: csrftoken=abc; Secure"; fi ;;\n'
         "esac\n"
         'printf "%s\\n" "$HOME_BODY"\n'
     )
     curl.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     monkeypatch.setenv("REQUEST_LOG", str(log))
-    monkeypatch.setenv("MISSING_STATIC", str(int(missing_static)))
+    monkeypatch.setenv("FAILURE", failure)
     monkeypatch.setenv(
         "HOME_BODY",
         "<main>Django</main>" if profile == "server-rendered-django" else '<div id="root"></div>',
@@ -447,8 +479,15 @@ def test_smoke_requires_static_delivery_in_both_profiles(
         f"{url_root}/api/healthz",
         f"{url_root}/static/smoketest.txt",
     ]
-    assert (result.returncode != 0) == missing_static
-    assert (f"{url_root}/" in requests) != missing_static
+    assert (result.returncode != 0) == bool(failure), result.stderr
+    assert (f"{url_root}/" in requests) == (failure != "static")
+    if target == "verify-prod" and not failure:
+        origin = "http://127.0.0.1:19000"
+        assert requests[4:] == (
+            [f"{origin}/admin", f"{origin}/admin/", f"{origin}/api/healthz"]
+            if host_ingress
+            else [f"{origin}/", f"{url_root}/admin/", f"{url_root}/admin/login/"]
+        )
 
 
 def test_wait_only_probes_the_selected_health_endpoint(

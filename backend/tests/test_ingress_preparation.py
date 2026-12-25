@@ -63,7 +63,17 @@ def test_saved_tls_mode_selects_the_production_verification_url(
         'VERIFY_ROUTE=https\nHTTPS_PORT=18443\nHTTPS_CA=deploy/nginx/certs/server.crt\nHOST_INGRESS=0\nLOCAL_TLS=1\nHTTP_PORT=18080\nOTHER_SETTING="keep this"\n'
     )
     curl = tmp_path / "curl"
-    curl.write_text("#!/bin/sh\nprintf '<main id=\"root\">dev-scaffold</main>\\n'\n")
+    curl.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        "  *http://127.0.0.1:18080/api/healthz) printf 301 ;;\n"
+        '  *http://127.0.0.1:18080/) echo "Location: https://127.0.0.1:18443/" ;;\n'
+        '  */admin) echo "Location: /admin/" ;;\n'
+        '  */admin/) echo "Location: /admin/login/?next=/admin/" ;;\n'
+        '  */admin/login/) echo "Set-Cookie: csrftoken=abc; Secure" ;;\n'
+        "  *) echo '<main id=\"root\">dev-scaffold</main>' ;;\n"
+        "esac\n"
+    )
     curl.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     command = ["make", f"PROD_ENV_FILE={private}", "verify-prod"]
