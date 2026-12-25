@@ -507,8 +507,7 @@ rm-dev rm-prod rm-ephemeral: rm-%:
 logs-prod: ## Follow production logs (append -<service> to select one service)
 
 .PHONY: down-ephemeral logs-ephemeral
-EPHEMERAL_PROJECT_TARGETS := verify-ephemeral integration-test-ephemeral
-$(EPHEMERAL_PROJECT_TARGETS): check-project
+verify-ephemeral: check-project
 .PHONY: config-dev config-prod config-ephemeral
 config-dev: ## Write the resolved development Compose configuration
 config-prod: ## Write the resolved production Compose configuration
@@ -519,8 +518,11 @@ config-dev config-prod config-ephemeral: config-%:
 	@python3 "$(SCAFFOLD_ROOT)scripts/config.py" --common-env-file "$(COMMON_ENV_FILE)" \
 		--env-file "$(ENV_FILE)" $(if $(CONFIG_MANIFEST),--manifest "$(CONFIG_MANIFEST)") $*
 
-.PHONY: integration-test-ephemeral
+.PHONY: integration-test-dev integration-test-ephemeral
+integration-test-dev: ## Check database writes and reads in the development application
 integration-test-ephemeral: ## Check database writes and file delivery in the ephemeral release
+integration-test-dev integration-test-ephemeral: integration-test-%:
+	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/integration_test.py" "$(COMMON_ENV_FILE)" "$(ENV_FILE)"
 
 down-ephemeral: ## Stop ephemeral services while preserving test volumes (append -<service> to stop only that service)

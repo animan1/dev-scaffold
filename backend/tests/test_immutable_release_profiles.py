@@ -610,6 +610,80 @@ def test_integration_restarts_application_after_failed_file_probe(
     assert not manifest.with_suffix(".integration-check.json").exists()
 
 
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+@pytest.mark.parametrize(
+    ("profile", "service"), [("react-vite", "backend"), ("server-rendered-django", "app")]
+)
+@pytest.mark.parametrize("writes_succeed", [True, False])
+def test_integration_uses_prepared_application_and_keeps_services_running(
+    environment: str,
+    profile: str,
+    service: str,
+    writes_succeed: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    common = tmp_path / "common.env"
+    common.write_text(
+        f"SCAFFOLD_PROFILE={'server-rendered-django' if profile == 'react-vite' else 'react-vite'}\n"
+        "SCAFFOLD_BACKUP_PROFILE=none\n"
+    )
+    private = tmp_path / f"{environment}.env"
+    private.write_text(
+        f"SCAFFOLD_PROFILE={profile}\nCOMPOSE_PROJECT_NAME=integration-{environment}\n"
+        f"VERIFY_ROUTE={'local-http' if environment == 'dev' else 'https'}\n"
+        "APP_HOST=127.0.0.1\nHTTP_PORT=18080\nHOST_INGRESS=1\nHOST_INGRESS_HOST=prod.example\n"
+    )
+    log = tmp_path / "operations"
+    docker = tmp_path / "docker"
+    docker.write_text(
+        f'#!/bin/sh\nprintf "%s\\n" "$*" >> "$OPERATION_LOG"\nexit {0 if writes_succeed else 1}\n'
+    )
+    docker.chmod(0o755)
+    curl = tmp_path / "curl"
+    curl.write_text('#!/bin/sh\nfor url; do :; done\nprintf "%s\\n" "$url" >> "$OPERATION_LOG"\n')
+    curl.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("OPERATION_LOG", str(log))
+    result = subprocess.run(
+        [
+            "make",
+            "-f",
+            str(_repository_root() / "Makefile"),
+            f"integration-test-{environment}",
+            f"COMMON_ENV_FILE={common}",
+            f"{environment.upper()}_ENV_FILE={private}",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    if environment == "prod":
+        assert result.returncode != 0
+        assert "No rule to make target" in result.stderr
+        rejected = subprocess.run(
+            [
+                "python3",
+                str(_repository_root() / "scripts/integration_test.py"),
+                str(common),
+                str(private),
+            ],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+        )
+        assert rejected.returncode != 0
+        assert "only in development and ephemeral" in rejected.stderr
+        assert not log.exists()
+        return
+    assert (result.returncode == 0) == writes_succeed, result.stderr
+    base = "http://127.0.0.1:18080" if environment == "dev" else "https://prod.example"
+    assert log.read_text().splitlines() == [
+        f"{base}/api/healthz",
+        f"compose --project-name integration-{environment} exec -T {service} python -m app.manage test_deployment",
+    ]
+
+
 def test_server_rendered_release_path_builds_and_tests_its_exact_images(tmp_path: Path) -> None:
     fixture = tmp_path / "ephemeral.env"
     fixture.write_text("HOST_INGRESS=0\nSCAFFOLD_PROFILE=server-rendered-django\n")

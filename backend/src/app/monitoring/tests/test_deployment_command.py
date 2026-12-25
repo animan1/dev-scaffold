@@ -3,12 +3,13 @@ from __future__ import annotations
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import connection
 from django.utils import timezone
 
 from app.monitoring.models import OperationalCheckState
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("fail", [False, True])
 def test_deployment_check_preserves_existing_data(
     fail: bool, monkeypatch: pytest.MonkeyPatch
@@ -22,8 +23,14 @@ def test_deployment_check_preserves_existing_data(
         checked_at=now,
         changed_at=now,
     )
+    get = OperationalCheckState.objects.get
+
+    def retrieve(*, pk: int) -> OperationalCheckState:
+        assert connection.in_atomic_block
+        return original if fail else get(pk=pk)
+
+    monkeypatch.setattr(OperationalCheckState.objects, "get", retrieve)
     if fail:
-        monkeypatch.setattr(OperationalCheckState.objects, "get", lambda *a, **k: original)
         with pytest.raises(CommandError, match="write/read failed"):
             call_command("test_deployment")
     else:
