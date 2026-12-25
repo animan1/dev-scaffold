@@ -28,6 +28,27 @@ def _make(*arguments: str, check: bool = True) -> subprocess.CompletedProcess[st
         )
 
 
+@pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
+def test_environment_selector_keeps_project_guard_and_runtime_file_together(
+    environment: str, tmp_path: Path
+) -> None:
+    private = tmp_path / f"{environment}.env"
+    other = "prod" if environment == "dev" else "dev"
+    other_file = tmp_path / f"{other}.env"
+    output = _make(
+        "--dry-run",
+        f"rm-{environment}",
+        f"up-{environment}-worker-{other}",
+        f"{environment.upper()}_ENV_FILE={private}",
+        f"{other.upper()}_ENV_FILE={other_file}",
+        f"ENV={other.upper()}",
+        f"ENV_FILE={other_file}",
+    ).stdout
+    assert output.count(f'check-project ENV="{environment.upper()}"') == 2
+    assert output.count(f'--env-file "{private}"') == 2
+    assert f'--env-file "{other_file}"' not in output
+
+
 @pytest.mark.parametrize("target", ["up-ephemeral", "down-ephemeral", "rm-ephemeral"])
 @pytest.mark.parametrize("environment", ["dev", "prod"])
 def test_ephemeral_refuses_to_mutate_a_persistent_project(
