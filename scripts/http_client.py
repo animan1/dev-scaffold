@@ -3,6 +3,7 @@
 import subprocess
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -12,6 +13,7 @@ class HttpClient:
     ca: str | None = None
     forwarded_https: bool = False
     follow_https: bool = False
+    resolve: str | None = None
 
     @classmethod
     def from_settings(cls, settings, *, raw_origin=False):
@@ -24,7 +26,12 @@ class HttpClient:
                     host=settings.host,
                     forwarded_https=True,
                 )
-            return cls(f"https://{settings.host}", follow_https=True)
+            return cls(
+                f"https://{settings.host}",
+                follow_https=True,
+                ca=settings.ca,
+                resolve=f"{settings.host}:443:127.0.0.1" if settings.ca else None,
+            )
         return cls(
             f"https://127.0.0.1:{settings.https_port}",
             host=settings.host if settings.route == "origin" else None,
@@ -38,8 +45,10 @@ class HttpClient:
             args.extend(("-H", f"Host: {self.host}"))
         if self.forwarded_https:
             args.extend(("-H", "X-Forwarded-Proto: https"))
+        if self.resolve:
+            args.extend(("--resolve", self.resolve))
         if self.ca:
-            args.extend(("--cacert", self.ca))
+            args.extend(("--cacert", str(Path(self.ca).expanduser())))
         if self.follow_https:
             args.extend(("--proto", "=https", "--proto-redir", "=https", "-L"))
         return [*args, *flags, self.url + path]

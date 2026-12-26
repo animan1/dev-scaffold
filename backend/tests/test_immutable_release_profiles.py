@@ -426,7 +426,7 @@ def test_verification_checks_static_delivery_and_live_ingress(
     prod = tmp_path / "prod.env"
     prod.write_text(
         f"VERIFY_ROUTE=https\nHTTP_PORT=19000\nHOST_INGRESS_HOST=smoke.test\nHOST_INGRESS={int(host_ingress)}\n"
-        "HTTPS_PORT=19443\nHTTPS_CA=/example/prod.crt\n"
+        "HTTPS_PORT=19443\nHTTPS_CA=~/local-ca.crt\n"
     )
     url_root = "https://smoke.test" if host_ingress else "https://127.0.0.1:19443"
     if target == "verify-dev":
@@ -435,6 +435,7 @@ def test_verification_checks_static_delivery_and_live_ingress(
         "#!/bin/sh\n"
         "for url; do :; done\n"
         'printf "%s\\n" "$url" >> "$REQUEST_LOG"\n'
+        'echo "$*" >> "$REQUEST_LOG.args"\n'
         'case "$url" in\n'
         '  */static/smoketest.txt) [ "$FAILURE" != static ] || exit 22 ;;\n'
         "  http://127.0.0.1:19000/api/healthz)\n"
@@ -482,6 +483,14 @@ def test_verification_checks_static_delivery_and_live_ingress(
     assert (result.returncode != 0) == bool(failure), result.stderr
     assert (f"{url_root}/" in requests) == (failure != "static")
     if target == "verify-prod" and not failure:
+        arguments = (tmp_path / "requests.args").read_text().splitlines()
+        assert f"--cacert {Path.home() / 'local-ca.crt'}" in arguments[0]
+        assert ("--resolve smoke.test:443:127.0.0.1" in arguments[0]) == host_ingress
+        assert all(
+            "--resolve" not in args and "--cacert" not in args
+            for args in arguments
+            if "http://" in args
+        )
         origin = "http://127.0.0.1:19000"
         assert requests[4:] == (
             [f"{origin}/admin", f"{origin}/admin/", f"{origin}/api/healthz"]

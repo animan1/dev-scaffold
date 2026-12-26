@@ -912,6 +912,16 @@ def run_configuration(options):
             for key, value in identity.items():
                 if saved.get(key) != value:
                     save_prod_input(key, value, path=options.env_file, replace=True)
+        if options.example_env_file and preparation.fix:
+            keys = ("VERIFY_ROUTE", "HTTP_PORT", "HTTPS_PORT", "HTTPS_CA")
+            defaults = read_inputs(options.example_env_file, keys)
+            configured = read_inputs(options.common_env_file, keys) if options.common_env_file else {}
+            configured.update(read_inputs(Path(options.env_file), keys))
+            if not options.dev and values["HOST_INGRESS"] == "0":
+                defaults["HTTPS_CA"] = defaults.get("HTTPS_CA") or str(tls["directory"] / "server.crt")
+            for key, value in defaults.items():
+                if value and not configured.get(key):
+                    save_prod_input(key, value, path=options.env_file)
     else:
         prepare_state(options.common_env_file, options.env_file, "ephemeral", fix=True)
 

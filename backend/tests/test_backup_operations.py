@@ -773,6 +773,7 @@ def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
     assert (
         env_file.read_text() == existing + f'\nDEPLOYMENT_STATE_PATH="{state}"\n'
         "\nCOMPOSE_PROJECT_NAME=dev-scaffold-dev\n\nAPPLICATION_SOURCE=checkout\n\nREQUIRE_RELEASE_VALIDATION=0\n"
+        '\nVERIFY_ROUTE="local-http"\n\nHTTP_PORT=8080\n'
     )
     assert "preserve-me" not in repeat.stdout
 
