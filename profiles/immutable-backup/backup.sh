@@ -156,10 +156,50 @@ backup_stream() {
   esac
 }
 
+update_release() (
+  exec 9>"${BACKUP_STATUS_DIR}/retention.lock" || return
+  flock -x 9 || return
+  if [[ "$1" == pause ]]; then
+    record_timestamp application-release pending
+  else
+    [[ "${BACKUP_RELEASE_REVISION:-}" =~ ^[0-9a-f]{40}$ ]] || return 1
+    [[ "${BACKUP_BACKEND_IMAGE:-}" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+    record_timestamp application-release "${BACKUP_RELEASE_REVISION} ${BACKUP_BACKEND_IMAGE} ${2:-}"
+  fi
+)
+
 backup_once() (
   mkdir -p "${BACKUP_STATUS_DIR}" || return
   exec 9>"${BACKUP_STATUS_DIR}/retention.lock" || return
   flock -x 9 || return
+  local commit="${BACKUP_RELEASE_REVISION:-}" image="${BACKUP_BACKEND_IMAGE:-}"
+  local recorded_commit recorded_image checkout
+  local release_file="${BACKUP_STATUS_DIR}/application-release"
+  if [[ "${1:-}" == scheduled && ! -s "${release_file}" ]]; then
+    echo "No verified application release. Run make up-<env> before scheduled capture." >&2
+    return 1
+  fi
+  if [[ -e "${release_file}" ]]; then
+    read -r recorded_commit recorded_image checkout <"${release_file}" || return 1
+    if [[ "${recorded_commit}" == pending ]]; then
+      echo "Backup paused until the database-compatible application release is verified." >&2
+      return 1
+    fi
+    if [[ "${1:-}" == scheduled ]]; then
+      commit="${recorded_commit}"
+      image="${recorded_image}"
+      if [[ -n "${checkout}" ]]; then
+        commit="$(git -c safe.directory="${checkout}" --git-dir="${checkout}" rev-parse HEAD)" || return 1
+      fi
+    elif [[ "${image}" != "${recorded_image}" || ( -z "${checkout}" && "${commit}" != "${recorded_commit}" ) ]]; then
+      echo "Running application differs from the recorded database release." >&2
+      return 1
+    fi
+  fi
+  if ! [[ "${commit}" =~ ^[0-9a-f]{40}$ && "${image}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    echo "Backup requires a known application revision and image ID." >&2
+    return 1
+  fi
   initialize_repository || return
 
   local snapshot_id tag
@@ -172,18 +212,9 @@ backup_once() (
     # Older workers that select only BACKUP_TAG cannot prune a rollback snapshot.
     snapshot_tags=(--tag "${ROLLBACK_SCOPE}" --tag "${rollback_tag}")
   fi
-  local release_identity="${BACKUP_RELEASE_IDENTITY:-}"
-  if [[ -n "${BACKUP_BACKEND_IMAGE:-}" ]]; then
-    [[ "${BACKUP_BACKEND_IMAGE}" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
-    release_identity="$(printf '{"backend": "%s"}' "${BACKUP_BACKEND_IMAGE}" | sha256sum)" || return
-    release_identity="${release_identity%% *}"
-  fi
-  if [[ -n "${BACKUP_RELEASE_REVISION:-}${release_identity}" ]]; then
-    [[ "${BACKUP_RELEASE_REVISION:-}" =~ ^[0-9a-f]{40}$ ]] || return 1
-    [[ "${release_identity}" =~ ^[0-9a-f]{64}$ ]] || return 1
-    snapshot_tags+=(--tag "release-revision:${BACKUP_RELEASE_REVISION}"
-                    --tag "release-identity:${release_identity}")
-  fi
+  local release_identity
+  release_identity="$(printf '{"backend": "%s"}' "${image}" | sha256sum)" || return
+  snapshot_tags+=(--tag "release-revision:${commit}" --tag "release-identity:${release_identity%% *}")
   snapshot_id="$(
     backup_stream \
       | restic backup \
@@ -314,6 +345,7 @@ restore_database() {
     "${BACKUP_RESTORE_SNAPSHOT:-latest}" "${BACKUP_FILENAME}" \
     >"${RESTORE_FILE}"
   pg_restore --list "${RESTORE_FILE}" >/dev/null
+  update_release pause || return 1
 
   dropdb \
     --host "${PGHOST}" \
@@ -364,7 +396,7 @@ watch() {
   while true; do
     now="$(date -u +%s)"
     if (( now >= next_backup_at )); then
-      if backup_once && verify_restore; then
+      if backup_once scheduled && verify_restore; then
         next_backup_at=$((now + backup_interval))
       else
         echo "Scheduled database backup or restore verification failed." >&2
@@ -383,6 +415,7 @@ case "${1:-watch}" in
 esac
 
 case "${1:-watch}" in
+  pause|record-release) update_release "$@" ;;
   once) backup_once ;;
   verify) verify_restore ;;
   inspect) inspect_repository ;;

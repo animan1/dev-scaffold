@@ -13,15 +13,16 @@ from release_bundle import Rejected, image_id, revision
 from validate_prod_config import ConfigurationError, prepare_backup_paths, validate_backup_inputs
 
 
-def release_tags(compose, application, source):
-    container = subprocess.check_output([*compose, "ps", "-q", application], text=True).strip()
-    if not container:
-        # A database can still be backed up after a failed deployment. No release is known.
-        return []
+def running_release(compose, settings):
+    application = PROFILES[settings.profile].application
+    containers = subprocess.check_output([*compose, "ps", "-q", application], text=True).split()
+    if len(containers) != 1:
+        raise Rejected(f"Backup requires exactly one running {application} container.")
+    container = containers[0]
     image = image_id(subprocess.check_output(
         ["docker", "container", "inspect", "--format", "{{.Image}}", container], text=True
     ).strip())
-    if source == "checkout":
+    if settings.application_source == "checkout":
         commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     else:
         inputs = json.loads(subprocess.check_output(
@@ -29,9 +30,36 @@ def release_tags(compose, application, source):
         ))
         commit = next((value.removeprefix("RELEASE_REVISION=") for value in inputs
                        if value.startswith("RELEASE_REVISION=")), "")
-        if not re.fullmatch(r"[0-9a-f]{40}", commit):
-            return []
-    return ["-e", f"BACKUP_RELEASE_REVISION={revision(commit)}", "-e", f"BACKUP_BACKEND_IMAGE={image}"]
+    return revision(commit), image
+
+
+def release_tags(commit, image):
+    return ["-e", f"BACKUP_RELEASE_REVISION={commit}", "-e", f"BACKUP_BACKEND_IMAGE={image}"]
+
+
+def pause_scheduled_capture(compose):
+    run = initialize_backup_storage(compose)
+    subprocess.run([*run, "backup", "pause"], check=True)
+
+
+def publish_running_release(compose, settings, entry):
+    commit, image = running_release(compose, settings)
+    arguments = ["record-release"]
+    if settings.manifest:
+        application = PROFILES[settings.profile].application
+        if commit != entry["revision"] or image != entry["runtime_images"][application]["id"]:
+            raise Rejected("Running application does not match the migrated release.")
+    else:
+        common, private = subprocess.check_output(
+            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir"],
+            text=True,
+        ).splitlines()
+        arguments.append(str(Path("/git") / Path(private).relative_to(common)))
+    subprocess.run(
+        [*compose, "run", "--rm", "--no-deps", "--pull", "never",
+         *release_tags(commit, image), "backup", *arguments],
+        check=True,
+    )
 
 
 def snapshot_id(output):
@@ -39,6 +67,19 @@ def snapshot_id(output):
     if len(snapshots) != 1:
         raise Rejected("backup did not report one snapshot ID")
     return snapshots[0]
+
+
+def disabled_backup_message(settings):
+    steps = ["Backups are disabled."]
+    if settings.backup_profile == "none":
+        steps.append(f"Set SCAFFOLD_BACKUP_PROFILE=immutable-backup in {settings.common}.")
+    if settings.application_source == "checkout":
+        steps.append(
+            f"Set DEV_COMPOSE_PROFILES=--profile backup and a private BACKUP_PASSWORD in {settings.private}. "
+            "Choose a BACKUP_PUBLICATION_PATH separate from production. "
+            "Run make prepare-dev, make setup, then make up-dev."
+        )
+    return " ".join(steps)
 
 
 def backup_runtime(settings, *, compose=None):
@@ -67,11 +108,9 @@ def start_backup_dependencies(compose):
 def backup(settings, *, rollback_tag="", previous_tag=""):
     compose = backup_runtime(settings)
     if compose is None:
-        print("Backups are disabled.")
+        print(disabled_backup_message(settings))
         return None
-    tags = release_tags(compose, PROFILES[settings.profile].application, settings.application_source)
-    if not tags:
-        print("Running release identity unavailable; capturing an untagged backup.")
+    tags = release_tags(*running_release(compose, settings))
     if rollback_tag:
         tags.extend(("-e", f"BACKUP_ROLLBACK_TAG={rollback_tag}",
                      "-e", f"BACKUP_PREVIOUS_ROLLBACK_TAG={previous_tag}"))

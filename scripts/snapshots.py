@@ -9,7 +9,7 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
-from backup import backup_runtime
+from backup import backup_runtime, disabled_backup_message
 from compose_files import compose_command
 from lifecycle_config import load_compose_settings
 from validate_prod_config import ConfigurationError
@@ -24,7 +24,7 @@ def snapshot_records(settings, make):
         # Resolve the model without pulling or starting the application images.
         compose[1:1] = [f"RELEASE_BACKEND_IMAGE={image}", f"RELEASE_WEB_IMAGE={image}"]
     if backup_runtime(settings, compose=compose) is None:
-        raise ConfigurationError("Backups are disabled.")
+        raise ConfigurationError(disabled_backup_message(settings))
     subprocess.run(
         [
             *make,

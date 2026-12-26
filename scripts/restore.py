@@ -5,7 +5,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from backup import backup_runtime, initialize_backup_storage
+from backup import backup_runtime, disabled_backup_message, initialize_backup_storage
 from down import down
 from lifecycle_config import load_compose_settings
 from profile_metadata import PROFILES
@@ -17,7 +17,7 @@ from validate_prod_config import ConfigurationError
 def restore(settings, snapshot):
     compose = backup_runtime(settings)
     if compose is None:
-        raise ConfigurationError("Backups are disabled.")
+        raise ConfigurationError(disabled_backup_message(settings))
     services = subprocess.check_output(
         [*compose, "config", "--services"], text=True
     ).splitlines()

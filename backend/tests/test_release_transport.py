@@ -574,6 +574,9 @@ def test_uncertain_deployment_takes_backup_before_retry(
         '  *"config --format json") printf "%s\\n" "$COMPOSE_JSON" ;;\n'
         "  version*) echo linux/arm64 ;;\n"
         f"  image*) echo linux/arm64 {image} ;;\n"
+        '  *"ps -q backend") echo backend-container ;;\n'
+        f'  *"{{{{.Image}}}}"*) echo {image} ;;\n'
+        f'  *"{{{{json .Config.Env}}}}"*) echo \'["RELEASE_REVISION={target}"]\' ;;\n'
         '  *"backup once")\n'
         f"    [ '{mode}' != backup-fails ] || exit 1\n"
         f"    touch '{backed_up}'\n"
@@ -1508,6 +1511,9 @@ def test_up_prod_checks_local_images_before_starting_services(
         "    esac\n"
         f"    echo linux/arm64 {database} ;;\n"
         '  image*) for reference do :; done; printf "linux/arm64 %s\\n" "$reference" ;;\n'
+        '  *"ps -q backend") echo backend-container ;;\n'
+        f'  *"{{{{.Image}}}}"*) echo {backend} ;;\n'
+        f'  *"{{{{json .Config.Env}}}}"*) echo \'["RELEASE_REVISION={revision}"]\' ;;\n'
         '  *"backup once")\n'
         '    [ "$FAILURE" != backup-failure ] || exit 23\n'
         '    printf "BACKUP_SNAPSHOT_ID=%064d\\n" 1 ;;\n'
@@ -1643,10 +1649,15 @@ def test_up_prod_checks_local_images_before_starting_services(
     else:
         assert " up -d --wait --no-build --pull never db" in calls
         assert " run --rm --no-deps --pull never backend python -m app.manage migrate" in calls
-        if expected_failure:
-            assert calls.rstrip().endswith("python -m app.manage migrate")
-        else:
-            assert calls.rstrip().endswith("up -d --no-build --pull never")
+        assert ("up -d --no-build --pull never" in calls) == (not expected_failure)
+        if with_backup and not expected_failure:
+            assert calls.index("backup pause") < calls.index("app.manage migrate")
+            assert calls.index("up -d --no-build --pull never") < calls.index(
+                "backup record-release"
+            )
+            assert calls.rstrip().endswith(
+                f"BACKUP_RELEASE_REVISION={revision} -e BACKUP_BACKEND_IMAGE={backend} backup record-release"
+            )
         assert "\n  {\n" in history
         entry = records[-1]
         assert entry["revision"] == revision
