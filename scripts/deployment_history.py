@@ -12,7 +12,8 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
-from backup import backup
+from backup import backup, pause_scheduled_capture, publish_running_release
+from compose_files import compose_command
 from down import down
 from lifecycle_config import load_compose_settings
 from release_bundle import Rejected, image_id, manifest_values, revision, write_json_atomic
@@ -261,7 +262,10 @@ def deploy(
     destination = entries / f"{now}-{attempt}.json"
     write_json_atomic(destination, entry)
     try:
-        if previous and previous["outcome"] != "succeeded":
+        if previous and previous.get("operation") == "rollback" and previous["outcome"] == "restored" and previous["revision"] == entry["revision"]:
+            # Restore has stopped the writers. The exact recovery point is already retained.
+            entry["snapshot"] = previous["snapshot"]
+        elif previous and previous["outcome"] != "succeeded":
             print(
                 f"Previous deployment {previous['revision']} was {previous['outcome']}. "
                 "Backing up the current database before retrying.\n"
@@ -283,12 +287,17 @@ def deploy(
             entry["rollback_tag"] = tag
         elif with_backup and (migration_only or (previous and not manifest)):
             entry["snapshot"] = take_snapshot(settings)
+        if with_backup:
+            compose = compose_command(settings)
+            pause_scheduled_capture(compose)
         entry["deployment_started"] = True
         write_json_atomic(destination, entry)
         if database_command and not entry.get("snapshot"):
             subprocess.run(database_command, check=True)
         for command in commands:
             subprocess.run(command, check=True)
+        if with_backup:
+            publish_running_release(compose, settings, entry)
     except (ConfigurationError, KeyError, ValueError, OSError, Rejected, subprocess.CalledProcessError):
         entry["outcome"] = "failed"
         write_json_atomic(destination, entry)

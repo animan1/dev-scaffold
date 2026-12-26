@@ -14,6 +14,10 @@ services:
       - exercise_postgres:/var/lib/postgresql/data
 
   backup:
+    # This disposable database fixture has no application container.
+    environment:
+      BACKUP_RELEASE_REVISION: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      BACKUP_BACKEND_IMAGE: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     depends_on:
       db:
         condition: service_healthy

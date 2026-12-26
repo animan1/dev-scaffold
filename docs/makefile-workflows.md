@@ -224,8 +224,10 @@ development app reloads source changes after `make up-dev`. The checkout can
 have uncommitted changes, so the recorded commit may describe only part of the
 source the app was running.
 Recorded-image backups use the running application's revision and image ID.
-If no running release identity is available, the backup is captured without
-release tags.
+Manual captures require one identifiable running application. Scheduled
+captures use the release verified at startup and read development HEAD at
+capture time. Migration and restore pause capture until the matching
+application is verified. Run `make up-<env>` after restoring the matching release.
 `make rm-dev CONFIRM="containers volumes env sqlite legacy-backups caches deployment-state release-records backups"`
 removes the entire development stack and its checkout-local state. List only
 the items you want to remove. `volumes` requires `containers` and includes

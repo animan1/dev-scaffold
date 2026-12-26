@@ -4,7 +4,7 @@ import argparse
 import subprocess
 from pathlib import Path
 
-from backup import backup_runtime, start_backup_dependencies
+from backup import backup_runtime, disabled_backup_message, start_backup_dependencies
 from lifecycle_config import load_compose_settings
 from validate_prod_config import ConfigurationError
 
@@ -21,7 +21,7 @@ def main():
         )
         compose = backup_runtime(settings)
         if compose is None:
-            raise ConfigurationError("Backups are disabled.")
+            raise ConfigurationError(disabled_backup_message(settings))
         run = start_backup_dependencies(compose)
         subprocess.run([*run, "backup", "verify"], check=True)
     except (
