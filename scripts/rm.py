@@ -26,14 +26,14 @@ ITEMS = (
 SUGGESTED_ITEMS = {
     "dev": " ".join((*ITEMS, "backups")),
     "prod": "containers deployment-state release-records",
-    "ephemeral": "containers volumes deployment-state",
+    "ephemeral": "containers volumes deployment-state backups",
 }
 COMMAND_CONTRACT = "https://github.com/animan1/dev-scaffold/blob/main/docs/makefile-design.md#command-results"
 
 
 def cleanup_selections(environment, confirm):
     selections = set(confirm.split())
-    allowed = (*ITEMS, "backups") if environment == "dev" else ITEMS
+    allowed = (*ITEMS, "backups") if environment != "prod" else ITEMS
     if not selections or selections.difference(allowed):
         raise ValueError(
             f'Run make rm-{environment} CONFIRM="{SUGGESTED_ITEMS[environment]}" or list only the items to remove.\n'
@@ -44,9 +44,9 @@ def cleanup_selections(environment, confirm):
     return selections
 
 
-def development_repositories(settings, prod_env):
+def backup_repositories(settings, prod_env):
     paths = ("BACKUP_LOCAL_PATH", "BACKUP_PUBLICATION_PATH")
-    dev = load_inputs(settings.common, settings.private, (*paths, "BACKUP_REPOSITORY", "BACKUP_PUBLICATION_REPOSITORY"))
+    values = load_inputs(settings.common, settings.private, (*paths, "BACKUP_REPOSITORY", "BACKUP_PUBLICATION_REPOSITORY"))
     prod = load_inputs(settings.common, prod_env, paths)
     protected = [Path(prod[key]).resolve() for key in paths if prod.get(key)]
     repositories = []
@@ -54,16 +54,16 @@ def development_repositories(settings, prod_env):
         ("BACKUP_LOCAL_PATH", "BACKUP_REPOSITORY", "/backups"),
         ("BACKUP_PUBLICATION_PATH", "BACKUP_PUBLICATION_REPOSITORY", "/publication"),
     ):
-        if not dev.get(key):
+        if not values.get(key):
             continue
-        root = Path(dev[key])
-        relative = Path(dev.get(variable, mount)).relative_to(mount)
+        root = Path(values[key])
+        relative = Path(values.get(variable, mount)).relative_to(mount)
         path = root / relative
         if not root.is_absolute() or path.is_symlink() or path.resolve() == Path("/") or ".." in relative.parts:
-            raise ValueError(f"Unsafe development backup path: {path}")
+            raise ValueError(f"Unsafe backup path: {path}")
         path = path.resolve()
         if any(path == other or path in other.parents or other in path.parents for other in protected):
-            raise ValueError(f"Development backup overlaps production storage: {path}")
+            raise ValueError(f"Backup overlaps production storage: {path}")
         if path.exists() and any(path.iterdir()):
             if not (path / "config").is_file() or not (path / "keys").is_dir():
                 raise ValueError(f"Expected a restic repository at {path}")
@@ -72,7 +72,7 @@ def development_repositories(settings, prod_env):
 
 
 def cleanup(settings, selections, environment, prod_env):
-    repositories = development_repositories(settings, prod_env) if "backups" in selections else []
+    repositories = backup_repositories(settings, prod_env) if "backups" in selections else []
     if selections.intersection({"volumes", "deployment-state", "release-records"}):
         remove_prepared_environment(settings, selections)
     elif "containers" in selections:
@@ -136,7 +136,7 @@ def main():
         if options.environment == "ephemeral" and (
             private is None or not private.is_file()
         ):
-            selections.difference_update({"containers", "volumes", "deployment-state"})
+            selections.difference_update({"containers", "volumes", "deployment-state", "backups"})
             if not selections:
                 return
         cleanup(

@@ -182,7 +182,7 @@ def test_down_preserves_development_volumes() -> None:
             "containers volumes env sqlite legacy-backups caches deployment-state release-records backups",
         ),
         ("prod", "containers deployment-state release-records"),
-        ("ephemeral", "containers volumes deployment-state"),
+        ("ephemeral", "containers volumes deployment-state backups"),
     ],
 )
 def test_rm_requires_explicit_confirmation(environment: str, suggested: str) -> None:
@@ -208,7 +208,8 @@ def test_confirmed_rm_dev_removes_development_volumes_and_cache() -> None:
 
 
 @pytest.mark.parametrize("shared", [False, True])
-def test_rm_dev_backups(tmp_path: Path, shared: bool) -> None:
+@pytest.mark.parametrize("environment", ["dev", "ephemeral"])
+def test_rm_backups(environment: str, tmp_path: Path, shared: bool) -> None:
     common = tmp_path / "common"
     common.write_text("SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=immutable-backup\n")
     dev = tmp_path / "dev.env"
@@ -220,7 +221,7 @@ def test_rm_dev_backups(tmp_path: Path, shared: bool) -> None:
         (path / "config").write_text("repository")
         (path / "unrelated").touch()
     dev.write_text(
-        f"COMPOSE_PROJECT_NAME=cleanup-dev\nBACKUP_LOCAL_PATH={local}\n"
+        f"COMPOSE_PROJECT_NAME=cleanup-{environment}\nBACKUP_LOCAL_PATH={local}\n"
         f"BACKUP_PUBLICATION_PATH={published}\n"
     )
     prod.write_text(
@@ -231,10 +232,10 @@ def test_rm_dev_backups(tmp_path: Path, shared: bool) -> None:
             "make",
             "-f",
             str(_repository_root() / "Makefile"),
-            "rm-dev",
+            f"rm-{environment}",
             "CONFIRM=backups",
             f"COMMON_ENV_FILE={common}",
-            f"DEV_ENV_FILE={dev}",
+            f"{environment.upper()}_ENV_FILE={dev}",
             f"PROD_ENV_FILE={prod}",
         ],
         cwd=tmp_path,

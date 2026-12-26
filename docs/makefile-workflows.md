@@ -142,7 +142,7 @@ make prepare-ephemeral
 make up-ephemeral
 make integration-test-ephemeral
 make verify-ephemeral
-make rm-ephemeral CONFIRM="containers volumes deployment-state"
+make rm-ephemeral CONFIRM="containers volumes deployment-state backups"
 make up-prod
 make verify-prod
 ```
@@ -169,7 +169,7 @@ make prepare-ephemeral
 make up-ephemeral
 make integration-test-ephemeral
 make verify-ephemeral
-make rm-ephemeral CONFIRM="containers volumes deployment-state"
+make rm-ephemeral CONFIRM="containers volumes deployment-state backups"
 make publish
 ```
 
@@ -189,7 +189,7 @@ rebuild, substitute tags, or repeat writable tests against production data.
 Stopping and starting prod uses the same commands as workflow 2.
 
 For either production workflow, a failed ephemeral test stops promotion; use
-`make rm-ephemeral CONFIRM="containers volumes deployment-state"` for cleanup. A production migration failure stops startup and
+`make rm-ephemeral CONFIRM="containers volumes deployment-state backups"` for cleanup. A production migration failure stops startup and
 does not imply database changes can be reversed. Remote orchestration belongs
 to infra; these commands operate on their current host.
 
@@ -232,7 +232,7 @@ the items you want to remove. `volumes` requires `containers` and includes
 the Compose database and working backup repository. `env` removes the
 default `deploy/.env.dev`. `sqlite`, `legacy-backups`, and `caches` remove
 the checkout SQLite files, legacy backup artifacts, and generated dependency
-caches respectively. Only `rm-dev` accepts `backups`. It clears the configured
+caches respectively. `rm-dev` and `rm-ephemeral` accept `backups`. This clears the configured
 host working and publication repositories. Omit `backups` to keep them.
 `deployment-state`
 removes the selected environment's deployment history and retained releases;
@@ -262,7 +262,7 @@ make prepare-ephemeral
 make restore-ephemeral BACKUP_SNAPSHOT=SNAPSHOT_ID CONFIRM=restore-ephemeral
 make up-ephemeral
 make verify-ephemeral
-make rm-ephemeral CONFIRM="containers volumes deployment-state"
+make rm-ephemeral CONFIRM="containers volumes deployment-state backups"
 ```
 
 For an intentional replacement of the application's database:
