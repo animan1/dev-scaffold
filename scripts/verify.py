@@ -3,6 +3,7 @@
 import argparse
 import re
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 from http_client import HttpClient
@@ -23,18 +24,20 @@ def verify(client, homepage):
 def verify_ingress(client, settings):
     origin = HttpClient.from_settings(settings, raw_origin=True)
     if settings.host_ingress:
+        forwarded = replace(origin, forwarded_https=True)
         checks = (
-            (client.headers("/admin"), r"^location: /admin/$"),
-            (client.headers("/admin/"), r"^location: /admin/login/"),
+            (forwarded.headers("/admin"), r"^location: /admin/$"),
+            (forwarded.headers("/admin/"), r"^location: /admin/login/"),
         )
         code = origin.status("/api/healthz")
         if code != "301":
             raise ValueError(f"Origin must require the trusted ingress scheme header (got {code})")
     else:
+        direct = replace(client, follow_https=False)
         checks = (
             (origin.headers("/"), rf"^location: https://{re.escape(settings.host)}:{settings.https_port}/"),
-            (client.headers("/admin/"), r"^location: /admin/login/\?next=/admin/"),
-            (client.headers("/admin/login/"), r"^set-cookie: csrftoken=.*; secure(;|\s|$)"),
+            (direct.headers("/admin/"), r"^location: /admin/login/\?next=/admin/"),
+            (direct.headers("/admin/login/"), r"^set-cookie: csrftoken=.*; secure(;|\s|$)"),
         )
     for response, pattern in checks:
         if not re.search(pattern, response.replace("\r", ""), re.IGNORECASE | re.MULTILINE):
@@ -51,8 +54,9 @@ def main():
         client = HttpClient.from_settings(settings)
         profile = PROFILES[settings.profile]
         verify(client, profile.homepage_pattern)
-        if settings.route == "origin":
+        if settings.route != "local-http":
             verify_ingress(client, settings)
+        if settings.route == "origin":
             record_running(settings, profile, "runtime-check")
         return 0
     except (ValueError, KeyError, Rejected, OSError, subprocess.CalledProcessError) as error:

@@ -67,6 +67,9 @@ When updating an existing private file, add `VERIFY_ROUTE=local-http` to
 `HTTP_PORT` in each environment and `HTTPS_PORT` in prod to match the existing bindings.
 `verify-prod` with standalone TLS also requires `HTTPS_CA` to point to the
 certificate used to verify that local endpoint.
+`verify-prod` checks the admin redirects and the local HTTP origin. With host
+ingress it checks that the origin requires the forwarded HTTPS scheme. With
+standalone TLS it checks the HTTPS redirect and secure CSRF cookie.
 `prepare-ephemeral` writes its disposable verification settings.
 
 Use `make help` for command discovery. To opt into local Git hooks:
