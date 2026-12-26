@@ -497,7 +497,7 @@ check-project:
 rm-dev rm-prod rm-ephemeral: rm-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/rm.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$($(ENV)_ENV_FILE)" --confirm "$(CONFIRM)" $*
+		--env-file "$($(ENV)_ENV_FILE)" --prod-env-file "$(PROD_ENV_FILE)" --confirm "$(CONFIRM)" $*
 
 logs-prod: ## Follow production logs (append -<service> to select one service)
 

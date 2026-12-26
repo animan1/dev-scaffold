@@ -226,17 +226,19 @@ source the app was running.
 Recorded-image backups use the running application's revision and image ID.
 If no running release identity is available, the backup is captured without
 release tags.
-`make rm-dev CONFIRM="containers volumes env sqlite legacy-backups caches deployment-state release-records"`
+`make rm-dev CONFIRM="containers volumes env sqlite legacy-backups caches deployment-state release-records backups"`
 removes the entire development stack and its checkout-local state. List only
 the items you want to remove. `volumes` requires `containers` and includes
 the Compose database and working backup repository. `env` removes the
 default `deploy/.env.dev`. `sqlite`, `legacy-backups`, and `caches` remove
 the checkout SQLite files, legacy backup artifacts, and generated dependency
-caches respectively. All environments accept the same selections. `deployment-state`
+caches respectively. Only `rm-dev` accepts `backups`. It clears the configured
+host working and publication repositories. Omit `backups` to keep them.
+`deployment-state`
 removes the selected environment's deployment history and retained releases;
 `release-records` removes generated release manifests and validation evidence
 shared across environments. Save the env file with any dev repository you keep for
-recovery. Custom env files and host publication repositories are preserved.
+recovery. Custom env files are preserved.
 
 The configured backup worker periodically creates a backup and runs the same
 restore test as `backup-test-prod` after each successful backup. It records
