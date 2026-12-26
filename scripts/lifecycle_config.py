@@ -221,7 +221,7 @@ class VerificationSettings:
 
     @property
     def ca(self):
-        return self._required("HTTPS_CA")
+        return self._values.get("HTTPS_CA") if self.host_ingress else self._required("HTTPS_CA")
 
     @cached_property
     def manifest(self):

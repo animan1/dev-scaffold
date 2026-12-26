@@ -62,11 +62,15 @@ for the next startup. No production-image build or registry transfer is needed.
 `deploy/.env.dev` declares the development `HTTP_PORT` for startup and
 verification. `APP_HOST` is shared in `deploy/.env.common` and may be overridden
 in the private dev file. `verify-dev` derives its URL from these inputs.
-When updating an existing private file, add `VERIFY_ROUTE=local-http` to
-`deploy/.env.dev` or `VERIFY_ROUTE=https` to `deploy/.env.prod`. Set
-`HTTP_PORT` in each environment and `HTTPS_PORT` in prod to match the existing bindings.
+Preparation fills missing verification inputs from the environment template.
+Set `HTTP_PORT` in each environment and `HTTPS_PORT` in prod to match the existing bindings.
 `verify-prod` with standalone TLS also requires `HTTPS_CA` to point to the
 certificate used to verify that local endpoint.
+For a host proxy listening on loopback with a private CA, set
+`HOST_INGRESS_HOST` to the certificate hostname and `HTTPS_CA=~/local-ca.crt`
+in `deploy/.env.prod`. Run `make verify-prod`. The HTTPS probe connects to
+127.0.0.1 on port 443 using that hostname for TLS and HTTP. Leave `HTTPS_CA`
+empty for public DNS and system trust with host ingress.
 `verify-prod` checks the admin redirects and the local HTTP origin. With host
 ingress it checks that the origin requires the forwarded HTTPS scheme. With
 standalone TLS it checks the HTTPS redirect and secure CSRF cookie.

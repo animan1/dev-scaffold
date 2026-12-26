@@ -315,6 +315,17 @@ def test_prepare_prod_generates_private_inputs_and_revalidates_without_overwriti
     assert private_env.stat().st_mode & 0o077 == 0
     assert not (tmp_path / "deploy/nginx/certs").exists()
     assert not (tmp_path / "deploy/releases").exists()
+    legacy = (
+        original.replace(b"VERIFY_ROUTE=https\n", b"")
+        .replace(b"HTTPS_PORT=18443", b"HTTPS_PORT=9443")
+        .replace(b"HTTPS_CA=\n", b"HTTPS_CA=~/local-ca.crt\n")
+    )
+    private_env.write_bytes(legacy)
+    subprocess.run(command, cwd=tmp_path, capture_output=True, check=True)
+    original = private_env.read_bytes()
+    assert b'VERIFY_ROUTE="https"' in original
+    assert b"HTTPS_CA=~/local-ca.crt" in original
+    assert b"HTTPS_PORT=9443" in original
     mismatch = subprocess.run(
         [*command, "HOST_INGRESS_HOST=unaccepted.example"],
         cwd=tmp_path,
