@@ -106,6 +106,15 @@ def fetch_publication(stage, commit, platform):
     return f"ghcr.io/{repo.lower()}"
 
 
+def checkout_revision(commit):
+    if subprocess.run(
+        ["git", "cat-file", "-e", f"{commit}^{{commit}}"], capture_output=True
+    ).returncode:
+        subprocess.run(["git", "fetch", "origin", "main"], check=True)
+    if output("git", "rev-parse", "HEAD") != commit:
+        subprocess.run(["git", "switch", "--detach", commit], check=True)
+
+
 def download_latest(make):
     require(
         not output("git", "status", "--porcelain=v1"),
@@ -114,12 +123,7 @@ def download_latest(make):
     run = successful_run(release_repository())
     commit = revision(run["head_sha"])
     validate_run(run, commit)
-    if subprocess.run(
-        ["git", "cat-file", "-e", f"{commit}^{{commit}}"], capture_output=True
-    ).returncode:
-        subprocess.run(["git", "fetch", "origin", "main"], check=True)
-    if output("git", "rev-parse", "HEAD") != commit:
-        subprocess.run(["git", "switch", "--detach", commit], check=True)
+    checkout_revision(commit)
     subprocess.run(
         [make, "download"],
         env={**os.environ, "SCAFFOLD_DOWNLOAD_RUN_ID": str(run["id"])},
