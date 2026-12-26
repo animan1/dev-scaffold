@@ -343,7 +343,21 @@ artifacts must be retained off-host, including locally built releases. Restore
 any application-specific non-database persistent data through its own procedure.
 Keep traffic and writers on the old host fenced off before cutover.
 
-Select the newest backup once and use its recorded revision, not the latest
+From a clean checkout on the prepared replacement host, run:
+
+```sh
+make recover-prod CONFIRM=recover-prod
+```
+
+Use `make recover-dev CONFIRM=recover-dev` or
+`make recover-ephemeral CONFIRM=recover-ephemeral` for the corresponding
+prepared environment. Recovery switches the checkout to the snapshot revision,
+checks startup prerequisites, replaces the database, starts services and verifies
+the application. Development runs `make setup` for the checkout. Production and
+ephemeral recovery download and check the recorded images. A failure stops the
+sequence and leaves the checkout at the revision reached.
+
+To run the production steps individually, select the newest backup once and use its recorded revision, not the latest
 published release. Snapshot listing builds the checkout's backup tool image
 without requiring a release manifest. Run in order, stopping at the first failure:
 
@@ -353,6 +367,7 @@ make snapshots-prod SELECT=newest ENV_FILE=.local/recovery.env
 git switch --detach "$RELEASE_REVISION"
 make download
 make image-check
+make .check-up-prod
 make restore-prod BACKUP_SNAPSHOT="$BACKUP_SNAPSHOT" CONFIRM=restore-prod
 make up-prod
 make verify-prod

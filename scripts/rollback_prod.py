@@ -5,15 +5,14 @@ import fcntl
 import json
 import re
 import subprocess
-import time
 from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path
 
 from compose_files import compose_command
 from lifecycle_config import load_compose_settings
 from profile_metadata import APPLICATIONS
-from release_bundle import Rejected, manifest_values, require, revision, write_json_atomic
+from deployment_history import restoring_snapshot
+from release_bundle import Rejected, manifest_values, require, revision
 from validate_prod_config import ConfigurationError, validate_state_path, verify_deployment_state
 
 
@@ -108,27 +107,16 @@ def rollback(options):
             recovery_point(entries, options, settings) == record,
             "rollback history changed during preparation",
         )
-        marker = entries / f"{time.time_ns()}-rollback.json"
-        restore = {
-            "revision": commit,
-            "compose_project": settings.compose_project,
-            "snapshot": snapshot,
-            "operation": "rollback",
-            "outcome": "pending",
-            "deployment_started": True,
-            "recorded_at": datetime.now(UTC).isoformat(),
-        }
-        write_json_atomic(marker, restore)
-        run(
-            options.make,
-            "restore-prod",
-            *release,
-            snapshot_arg,
-            "CONFIRM=restore-prod",
-            "BACKUP_BUILD=true",
-            "RELEASE_START_FLAGS=--pull never",
-        )
-        write_json_atomic(marker, {**restore, "outcome": "restored"})
+        with restoring_snapshot(entries, settings.compose_project, commit, snapshot):
+            run(
+                options.make,
+                "restore-prod",
+                *release,
+                snapshot_arg,
+                "CONFIRM=restore-prod",
+                "BACKUP_BUILD=true",
+                "RELEASE_START_FLAGS=--pull never",
+            )
     run(options.make, "up-prod", *release)
 
 

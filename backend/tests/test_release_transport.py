@@ -18,6 +18,96 @@ from compose_test_settings import compose_test_settings
 ROOT = Path(os.environ.get("REPO_DIR", Path(__file__).resolve().parents[2]))
 
 
+@pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
+@pytest.mark.parametrize(
+    "failure", ["", "confirmation", "dirty", "selection", "preflight", "restore"]
+)
+def test_recovery_uses_one_snapshot_and_stops_on_failure(
+    environment: str, failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    private = tmp_path / "prepared.env"
+    state = tmp_path / "state" / "tenant" / environment
+    state.mkdir(mode=0o700, parents=True)
+    private.write_text(
+        f"COMPOSE_PROJECT_NAME=tenant-{environment}\nDEPLOYMENT_STATE_PATH={state}\n"
+        f"APPLICATION_SOURCE={'checkout' if environment == 'dev' else 'release'}\n"
+        "SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=immutable-backup\n"
+    )
+    commit = "a" * 40
+    snapshot = "b" * 64
+    log = tmp_path / "commands"
+    git = tmp_path / "git"
+    git.write_text(
+        "#!/bin/sh\n"
+        'echo "git $*" >> "$LOG"\n'
+        'if [ "$1" = status ] && [ "$FAILURE" = dirty ]; then echo modified; fi\n'
+    )
+    git.chmod(0o755)
+    make = tmp_path / "record-make"
+    make.write_text(
+        "#!/bin/sh\n"
+        'echo "$*" >> "$LOG"\n'
+        'case "$1" in\n'
+        '  snapshots-*) [ "$FAILURE" != selection ] || exit 1\n'
+        f'    echo "export RELEASE_REVISION={commit}" > "${{3#ENV_FILE=}}"\n'
+        f'    echo "export BACKUP_SNAPSHOT={snapshot}" >> "${{3#ENV_FILE=}}" ;;\n'
+        '  .check-up-*) [ "$FAILURE" != preflight ] || exit 1 ;;\n'
+        '  restore-*) [ "$FAILURE" != restore ] || exit 1 ;;\n'
+        "esac\n"
+    )
+    make.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("LOG", str(log))
+    monkeypatch.setenv("FAILURE", failure)
+    target = f"recover-{environment}"
+    monkeypatch.setenv("CONFIRM", target)
+    result = subprocess.run(
+        [
+            "make",
+            target,
+            f"MAKE_COMMAND={make}",
+            f"{environment.upper()}_ENV_FILE={private}",
+            *([] if failure == "confirmation" else [f"CONFIRM={target}"]),
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode == 0) == (not failure), result.stderr
+    calls = log.read_text().splitlines() if log.exists() else []
+    steps = [line.split()[0] for line in calls]
+    early_failures = {
+        "confirmation": [],
+        "dirty": ["git"],
+        "selection": ["git", f"snapshots-{environment}"],
+    }
+    if failure in early_failures:
+        assert steps == early_failures[failure]
+        return
+    assert calls[1].startswith(f"snapshots-{environment} SELECT=newest ENV_FILE=")
+    assert calls[4] == f"git switch --detach {commit}"
+    expected = ["setup"] if environment == "dev" else ["download", "image-check"]
+    expected.append(f".check-up-{environment}")
+    if failure != "preflight":
+        expected.append(f"restore-{environment}")
+        restore = calls[steps.index(f"restore-{environment}")]
+        assert f"BACKUP_SNAPSHOT={snapshot} CONFIRM=restore-{environment}" in restore
+        assert f"RELEASE_REVISION={commit}" in restore
+    if not failure:
+        expected.extend([f"up-{environment}", f"verify-{environment}"])
+    assert steps[5:] == expected
+    markers = list((state / "deployments").glob("*.json"))
+    if failure == "preflight":
+        assert not markers
+        return
+    (marker,) = markers
+    record = json.loads(marker.read_text())
+    assert record["compose_project"] == f"tenant-{environment}"
+    assert record["operation"] == "rollback"
+    assert record["snapshot"] == snapshot and record["revision"] == commit
+    assert record["outcome"] == ("pending" if failure == "restore" else "restored")
+
+
 @pytest.mark.parametrize("failure", ["", "snapshot", "download", "confirmation"])
 def test_rollback_validates_pair_before_database_restore(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str

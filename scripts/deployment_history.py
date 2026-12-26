@@ -8,7 +8,8 @@ import shutil
 import subprocess
 import tempfile
 import time
-from datetime import datetime
+from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -23,6 +24,25 @@ from validate_prod_config import (
     validate_state_path,
     verify_deployment_state,
 )
+
+
+@contextmanager
+def restoring_snapshot(entries, project, commit, snapshot):
+    # The selected revision's startup consumes this rollback record after writers stop.
+    entries.mkdir(mode=0o700, exist_ok=True)
+    marker = entries / f"{time.time_ns()}-rollback.json"
+    restore = {
+        "revision": commit,
+        "compose_project": project,
+        "snapshot": snapshot,
+        "operation": "rollback",
+        "outcome": "pending",
+        "deployment_started": True,
+        "recorded_at": datetime.now(UTC).isoformat(),
+    }
+    write_json_atomic(marker, restore)
+    yield
+    write_json_atomic(marker, {**restore, "outcome": "restored"})
 
 
 def previous_deployment(entries, project):

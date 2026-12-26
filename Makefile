@@ -255,6 +255,15 @@ backup-test-dev backup-test-prod backup-test-ephemeral: backup-test-%:
 	@python3 "$(SCAFFOLD_ROOT)scripts/backup_test.py" --common-env-file "$(COMMON_ENV_FILE)" \
 		--env-file "$($(ENV)_ENV_FILE)" $(if $(BACKUP_MANIFEST),--manifest "$(BACKUP_MANIFEST)")
 
+.PHONY: recover-dev recover-prod recover-ephemeral
+recover-dev: ## Recover the newest development snapshot and its revision
+recover-prod: ## Recover the newest production snapshot and its revision
+recover-ephemeral: ## Recover the newest ephemeral snapshot and its revision
+recover-dev recover-prod recover-ephemeral: recover-%:
+	@python3 "$(SCAFFOLD_ROOT)scripts/recover.py" "$(MAKE_COMMAND)" $* \
+		--common-env-file "$(COMMON_ENV_FILE)" --env-file "$($(ENV)_ENV_FILE)" \
+		--confirm "$(if $(filter command,$(origin CONFIRM)),$(CONFIRM))"
+
 .PHONY: snapshots-dev snapshots-prod snapshots-ephemeral
 snapshots-dev: ## List restorable development database snapshots
 snapshots-prod: ## List restorable production database snapshots
