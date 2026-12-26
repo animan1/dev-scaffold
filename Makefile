@@ -131,7 +131,7 @@ ci-ephemeral: ## Check source and exercise the recorded release in disposable Co
 	$(MAKE) check
 	$(MAKE) build
 	$(MAKE) image-check
-	@trap 'status=$$?; $(MAKE) rm-ephemeral CONFIRM="containers volumes deployment-state" || { if [ "$$status" -eq 0 ]; then exit 1; fi; }; exit "$$status"' EXIT; \
+	@trap 'status=$$?; $(MAKE) rm-ephemeral CONFIRM="containers volumes deployment-state backups" || { if [ "$$status" -eq 0 ]; then exit 1; fi; }; exit "$$status"' EXIT; \
 		$(MAKE) prepare-ephemeral EXTRA_ARGS="--profile $(SCAFFOLD_PROFILE) --backup-profile $(SCAFFOLD_BACKUP_PROFILE) --host-ingress 0" && \
 		$(MAKE) up-ephemeral && \
 		$(MAKE) integration-test-ephemeral && \
@@ -497,7 +497,7 @@ check-project:
 rm-dev rm-prod rm-ephemeral: rm-%:
 	@$(MAKE) -f "$(SCAFFOLD_ROOT)Makefile" check-project ENV="$(ENV)"
 	@python3 "$(SCAFFOLD_ROOT)scripts/rm.py" --common-env-file "$(COMMON_ENV_FILE)" \
-		--env-file "$($(ENV)_ENV_FILE)" --confirm "$(CONFIRM)" $*
+		--env-file "$($(ENV)_ENV_FILE)" --prod-env-file "$(PROD_ENV_FILE)" --confirm "$(CONFIRM)" $*
 
 logs-prod: ## Follow production logs (append -<service> to select one service)
 

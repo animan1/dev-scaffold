@@ -179,10 +179,10 @@ def test_down_preserves_development_volumes() -> None:
     [
         (
             "dev",
-            "containers volumes env sqlite legacy-backups caches deployment-state release-records",
+            "containers volumes env sqlite legacy-backups caches deployment-state release-records backups",
         ),
         ("prod", "containers deployment-state release-records"),
-        ("ephemeral", "containers volumes deployment-state"),
+        ("ephemeral", "containers volumes deployment-state backups"),
     ],
 )
 def test_rm_requires_explicit_confirmation(environment: str, suggested: str) -> None:
@@ -205,6 +205,48 @@ def test_confirmed_rm_dev_removes_development_volumes_and_cache() -> None:
     ).stdout
     assert "scripts/rm.py" in output
     assert '--confirm "containers volumes caches"' in output
+
+
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize("environment", ["dev", "ephemeral"])
+def test_rm_backups(environment: str, tmp_path: Path, shared: bool) -> None:
+    common = tmp_path / "common"
+    common.write_text("SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=immutable-backup\n")
+    dev = tmp_path / "dev.env"
+    prod = tmp_path / "prod.env"
+    local = tmp_path / "working"
+    published = tmp_path / "published"
+    for path in (local, published):
+        (path / "keys").mkdir(parents=True)
+        (path / "config").write_text("repository")
+        (path / "unrelated").touch()
+    dev.write_text(
+        f"COMPOSE_PROJECT_NAME=cleanup-{environment}\nBACKUP_LOCAL_PATH={local}\n"
+        f"BACKUP_PUBLICATION_PATH={published}\n"
+    )
+    prod.write_text(
+        f"COMPOSE_PROJECT_NAME=cleanup-prod\nBACKUP_PUBLICATION_PATH={published if shared else tmp_path / 'prod'}\n"
+    )
+    result = subprocess.run(
+        [
+            "make",
+            "-f",
+            str(_repository_root() / "Makefile"),
+            f"rm-{environment}",
+            "CONFIRM=backups",
+            f"COMMON_ENV_FILE={common}",
+            f"{environment.upper()}_ENV_FILE={dev}",
+            f"PROD_ENV_FILE={prod}",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode != 0) == shared, result.stderr
+    for path in (local, published):
+        assert (path / "config").exists() == shared
+        assert (path / "keys").exists() == shared
+        assert (path / "unrelated").exists()
 
 
 @pytest.mark.parametrize("custom", [False, True])
