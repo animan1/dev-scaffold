@@ -26,7 +26,10 @@ def test_recovery_uses_one_snapshot_and_stops_on_failure(
     environment: str, failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     private = tmp_path / "prepared.env"
+    state = tmp_path / "state" / "tenant" / environment
+    state.mkdir(mode=0o700, parents=True)
     private.write_text(
+        f"COMPOSE_PROJECT_NAME=tenant-{environment}\nDEPLOYMENT_STATE_PATH={state}\n"
         f"APPLICATION_SOURCE={'checkout' if environment == 'dev' else 'release'}\n"
         "SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=immutable-backup\n"
     )
@@ -93,6 +96,16 @@ def test_recovery_uses_one_snapshot_and_stops_on_failure(
     if not failure:
         expected.extend([f"up-{environment}", f"verify-{environment}"])
     assert steps[5:] == expected
+    markers = list((state / "deployments").glob("*.json"))
+    if failure == "preflight":
+        assert not markers
+        return
+    (marker,) = markers
+    record = json.loads(marker.read_text())
+    assert record["compose_project"] == f"tenant-{environment}"
+    assert record["operation"] == "rollback"
+    assert record["snapshot"] == snapshot and record["revision"] == commit
+    assert record["outcome"] == ("pending" if failure == "restore" else "restored")
 
 
 @pytest.mark.parametrize("failure", ["", "snapshot", "download", "confirmation"])

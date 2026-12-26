@@ -1,15 +1,17 @@
 """Recover a prepared environment from its newest database snapshot."""
 
 import argparse
+import fcntl
 import re
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from deployment_history import restoring_snapshot
 from download_release import checkout_revision, output
 from lifecycle_config import load_compose_settings, read_inputs
 from release_bundle import Rejected, require, revision
-from validate_prod_config import ConfigurationError
+from validate_prod_config import ConfigurationError, validate_state_path, verify_deployment_state
 
 
 def recover(options):
@@ -37,7 +39,12 @@ def recover(options):
     else:
         run("setup")
     run(f".check-up-{env}", *release)
-    run(f"restore-{env}", *release, f"BACKUP_SNAPSHOT={snapshot}", f"CONFIRM=restore-{env}")
+    directory = validate_state_path(settings.state_path)
+    verify_deployment_state(directory)
+    with (directory / "deployment.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with restoring_snapshot(directory / "deployments", settings.compose_project, commit, snapshot):
+            run(f"restore-{env}", *release, f"BACKUP_SNAPSHOT={snapshot}", f"CONFIRM=restore-{env}")
     run(f"up-{env}", *release)
     run(f"verify-{env}")
 
