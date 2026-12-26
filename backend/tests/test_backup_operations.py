@@ -624,6 +624,10 @@ def test_backup_uses_prepared_runtime(
             assert "BACKUP_RELEASE_REVISION=" not in calls
     else:
         assert "Backups are disabled" in result.stdout + result.stderr
+        if environment == "dev" and command == "backup":
+            assert "DEV_COMPOSE_PROFILES=--profile backup" in result.stdout
+            assert "BACKUP_PASSWORD" in result.stdout
+            assert "make prepare-dev, make setup, then make up-dev" in result.stdout
         assert "backup-init" not in calls
         assert "backup once" not in calls
         assert "backup verify" not in calls

@@ -69,6 +69,19 @@ def snapshot_id(output):
     return snapshots[0]
 
 
+def disabled_backup_message(settings):
+    steps = ["Backups are disabled."]
+    if settings.backup_profile == "none":
+        steps.append(f"Set SCAFFOLD_BACKUP_PROFILE=immutable-backup in {settings.common}.")
+    if settings.application_source == "checkout":
+        steps.append(
+            f"Set DEV_COMPOSE_PROFILES=--profile backup and a private BACKUP_PASSWORD in {settings.private}. "
+            "Choose a BACKUP_PUBLICATION_PATH separate from production. "
+            "Run make prepare-dev, make setup, then make up-dev."
+        )
+    return " ".join(steps)
+
+
 def backup_runtime(settings, *, compose=None):
     if compose is None:
         compose = compose_command(settings)
@@ -95,7 +108,7 @@ def start_backup_dependencies(compose):
 def backup(settings, *, rollback_tag="", previous_tag=""):
     compose = backup_runtime(settings)
     if compose is None:
-        print("Backups are disabled.")
+        print(disabled_backup_message(settings))
         return None
     tags = release_tags(*running_release(compose, settings))
     if rollback_tag:
