@@ -158,6 +158,8 @@ backup_once >/dev/null
         env=_verification_environment(fake_bin, tmp_path)
         | {
             "COPY_STATUS": str(copy_status),
+            "BACKUP_RELEASE_REVISION": "a" * 40,
+            "BACKUP_BACKEND_IMAGE": "sha256:" + "b" * 64,
             "BACKUP_ROLLBACK_TAG": new_tag,
             "BACKUP_PREVIOUS_ROLLBACK_TAG": previous_tag,
             "RESTIC_LOG": str(restic_log),
@@ -173,6 +175,32 @@ backup_once >/dev/null
     assert f"--tag postgres-rollback --tag {new_tag}" in operations
     protections = f"--keep-tag {previous_tag} --keep-tag {new_tag} --prune"
     assert operations.count(protections) == (2 if copy_status == 0 else 1)
+
+    if copy_status:
+        return
+    git = fake_bin / "git"
+    git.write_text('#!/bin/sh\nprintf "%040d\\n" 2\n')
+    git.chmod(0o755)
+    worker = _repository_root() / "profiles/immutable-backup/backup.sh"
+    env = _verification_environment(fake_bin, tmp_path) | {"RESTIC_LOG": str(restic_log)}
+    identity = {"BACKUP_RELEASE_REVISION": "a" * 40, "BACKUP_BACKEND_IMAGE": "sha256:" + "b" * 64}
+    scheduled = script.split("backup_once ||", 1)[0] + "backup_once scheduled"
+    for args, revision in [([], "a" * 40), (["/git"], f"{2:040d}")]:
+        subprocess.run(
+            ["bash", str(worker), "record-release", *args], env=env | identity, check=True
+        )
+        restic_log.unlink()
+        subprocess.run(["bash", "-c", scheduled], env=env | {"COPY_STATUS": "0"}, check=True)
+        assert (
+            f"--tag release-revision:{revision} --tag release-identity:" in restic_log.read_text()
+        )
+    subprocess.run(["bash", str(worker), "pause"], env=env, check=True)
+    restic_log.unlink()
+    for mode in ("scheduled", "once"):
+        result = subprocess.run(
+            ["bash", str(worker), mode], env=env | identity, capture_output=True, text=True
+        )
+        assert result.returncode and not restic_log.exists()
 
 
 def test_verification_uses_and_removes_an_isolated_database() -> None:
@@ -1031,7 +1059,9 @@ def test_make_exercises_real_backup_and_isolated_restore_entrypoints() -> None:
 
 def test_worker_uses_bounded_retry_interval_after_failure() -> None:
     worker = _operation("watch()", 'case "${1:-watch}"')
-    success = worker.split("if backup_once && verify_restore; then", 1)[1].split("else", 1)[0]
+    success = worker.split("if backup_once scheduled && verify_restore; then", 1)[1].split(
+        "else", 1
+    )[0]
     failure = worker.split("else", 1)[1].split("\n      fi", 1)[0]
 
     assert "BACKUP_RETRY_INTERVAL_SECONDS:-${inspection_interval}" in worker
