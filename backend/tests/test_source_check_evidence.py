@@ -64,7 +64,7 @@ def test_make_check_records_only_successful_checks_of_unchanged_source(
     if outcome == "dry-run":
         command.append("--dry-run")
     result = subprocess.run(command, cwd=checkout, capture_output=True, text=True)
-    gates = ["format-check", "lint", "typecheck", "coverage", "migrations-check", "django-check"]
+    gates = ["format-check", "lint", "typecheck", "coverage", "migrations-check", "framework-check"]
     assert log.read_text().splitlines() == (gates[:2] if outcome == "failed" else gates)
     assert (result.returncode != 0) == (outcome == "failed"), result.stderr
     if outcome == "passed":
