@@ -174,8 +174,8 @@ def remove_prepared_environment(settings, selections):
         remove_environment(directory, settings, selections)
 
 
-def take_snapshot(settings, tag="", previous_tag=""):
-    snapshot = backup(settings, rollback_tag=tag, previous_tag=previous_tag)
+def take_snapshot(settings, tag="", previous_tag="", previous_revision=""):
+    snapshot = backup(settings, rollback_tag=tag, previous_tag=previous_tag, previous_revision=previous_revision)
     if snapshot is None:
         raise Rejected("pre-migration backup did not report a snapshot ID")
     return snapshot
@@ -297,12 +297,14 @@ def deploy(
             )
             entry["resumed_after"] = previous["revision"]
             entry["snapshot"] = take_snapshot(settings)
-        elif manifest and previous and previous["revision"] != entry["revision"]:
-            entry["previous"] = {"revision": previous["revision"], "images": previous["images"]}
-            entry["previous"]["artifacts"] = retain_release(directory, attempt, previous, manifest)
+        elif previous and previous["revision"] != entry["revision"]:
+            entry["previous"] = {"revision": previous["revision"]}
+            if manifest:
+                entry["previous"]["images"] = previous["images"]
+                entry["previous"]["artifacts"] = retain_release(directory, attempt, previous, manifest)
             tag = f"rollback:{attempt}"
             entry["snapshot"] = take_snapshot(
-                settings, tag, previous_rollback_tag(entries, compose_project)
+                settings, tag, previous_rollback_tag(entries, compose_project), previous["revision"]
             )
             entry["rollback_tag"] = tag
         elif with_backup and (migration_only or (previous and not manifest)):

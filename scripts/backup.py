@@ -13,7 +13,7 @@ from release_bundle import Rejected, image_id, revision
 from validate_prod_config import ConfigurationError, prepare_backup_paths, validate_backup_inputs
 
 
-def running_release(compose, settings):
+def running_release(compose, settings, previous_revision=""):
     application = PROFILES[settings.profile].application
     containers = subprocess.check_output([*compose, "ps", "-q", application], text=True).split()
     if len(containers) != 1:
@@ -23,7 +23,8 @@ def running_release(compose, settings):
         ["docker", "container", "inspect", "--format", "{{.Image}}", container], text=True
     ).strip())
     if settings.application_source == "checkout":
-        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        # Before migration the checkout can already contain the incoming source.
+        commit = previous_revision or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     else:
         inputs = json.loads(subprocess.check_output(
             ["docker", "container", "inspect", "--format", "{{json .Config.Env}}", container], text=True
@@ -105,12 +106,12 @@ def start_backup_dependencies(compose):
     return run
 
 
-def backup(settings, *, rollback_tag="", previous_tag=""):
+def backup(settings, *, rollback_tag="", previous_tag="", previous_revision=""):
     compose = backup_runtime(settings)
     if compose is None:
         print(disabled_backup_message(settings))
         return None
-    tags = release_tags(*running_release(compose, settings))
+    tags = release_tags(*running_release(compose, settings, previous_revision))
     if rollback_tag:
         tags.extend(("-e", f"BACKUP_ROLLBACK_TAG={rollback_tag}",
                      "-e", f"BACKUP_PREVIOUS_ROLLBACK_TAG={previous_tag}"))
