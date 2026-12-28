@@ -152,6 +152,10 @@ dev-scaffold. Link to reference implementations in other projects where relevant
     [Cuplr#104](https://github.com/animan1/cuplr/pull/104) and included in the
     monitoring backport in
     [dev-scaffold#11](https://github.com/animan1/dev-scaffold/pull/11).
+- [ ] Use file-mounted backup secrets and separate least-privilege backup
+  credentials from destructive restore credentials.
+- [ ] Coordinate database and media recovery points and verify end-to-end
+  application recovery in isolation.
 
 - [ ] Add an optional release-promotion safety profile.
   - Compare immutable release metadata between staging and production.
@@ -206,23 +210,15 @@ dev-scaffold. Link to reference implementations in other projects where relevant
   - Destination: `dev-scaffold`
   - Proof required: Phase 4 website implementation.
 
-- [ ] Add an optional immutable backup profile.
-  - Use file-mounted backup secrets.
-  - Publish digest-pinned PostgreSQL, Restic, and rclone tooling as an immutable
-    backup image.
-  - Separate least-privilege read-only backup credentials from destructive
-    restore credentials.
-  - Support combined database/media recovery points, freshness evidence, and
-    isolated end-to-end restore verification.
-  - Derive freshness from the newest recoverable repository snapshot rather
-    than trusting a last-success marker that can outlive a deleted snapshot.
-  - Refresh repository-derived status independently of the backup schedule and
-    report unreadable or empty repository state as unavailable.
-  - Destination: Cuplr now; `dev-scaffold` after website proof.
-  - Status: Backup image foundation proven in
+- [x] Ship the selectable [immutable backup profile](profiles/immutable-backup/README.md).
+  - The pinned image includes PostgreSQL, Restic and rclone tooling. The worker
+    publishes database snapshots and tests restores in a temporary database.
+    Independent inspections report unavailable status for empty or unreadable
+    repositories.
+  - Backup image foundation proven in
     [Crane's Castle#27](https://github.com/animan1/cranescastle-web/pull/27)
-    and being backported in [dev-scaffold#31](https://github.com/animan1/dev-scaffold/pull/31)
-    as the first profile slice. Repository-derived
+    and backported in [dev-scaffold#31](https://github.com/animan1/dev-scaffold/pull/31).
+    Repository-derived
     freshness proven in
     [Cuplr#103](https://github.com/animan1/cuplr/pull/103), with bounded
     two-interval alert grace proven in
