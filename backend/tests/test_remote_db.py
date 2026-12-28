@@ -1,12 +1,11 @@
 import json
 import os
-import shlex
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
-from test_host_ingress import _prompted_prepare
+from test_host_ingress import _production_checkout, _production_common, _prompted_prepare
 
 ROOT = next(
     path
@@ -115,21 +114,16 @@ def test_tunnel_keeps_strict_ssh_checks() -> None:
 def _project_checkout(tmp_path: Path, enabled: bool, profile: str) -> dict[str, str]:
     if not shutil.which("docker"):
         pytest.skip("Docker CLI required for Compose configuration validation")
-    shutil.copyfile(ROOT / "Makefile", tmp_path / "Makefile")
-    (tmp_path / ".scaffold-profile").write_text(
-        f"SCAFFOLD_PROFILE := {profile}\nREMOTE_DB_TUNNEL := {int(enabled)}\n"
-        "SCAFFOLD_BACKUP_PROFILE := none\n"
-    )
-    (tmp_path / "profiles").symlink_to(ROOT / "profiles", target_is_directory=True)
-    (tmp_path / "scripts").symlink_to(ROOT / "scripts", target_is_directory=True)
+    _production_checkout(tmp_path)
+    _production_common(tmp_path, profile)
     deploy = tmp_path / "deploy"
-    deploy.mkdir()
-    for name in ("docker-compose.prod.yml", "docker-compose.host-ingress.yml", "setup-env.sh"):
+    common = deploy / ".env.common"
+    common.write_text(common.read_text() + f"\nREMOTE_DB_TUNNEL={int(enabled)}\n")
+    for name in (".env.prod.example", "setup-env.sh"):
         shutil.copyfile(ROOT / "deploy" / name, deploy / name)
     shutil.copytree(TUNNEL, deploy / "remote-db")
-    backend_path = tmp_path / "backend"
-    backend_path.mkdir()
-    settings = (ROOT / "backend/.env.example").read_text()
+    settings = "DJANGO_SECRET_KEY=example\nDJANGO_ALLOWED_HOSTS=localhost,127.0.0.1\n"
+    settings += "HOST_INGRESS=1\nLOCAL_TLS=0\nHTTP_PORT=19080\n"
     settings += "POSTGRES_USER=postgres\nPOSTGRES_PASSWORD=postgres\nPOSTGRES_DB=app\n"
     if enabled:
         settings += (
@@ -139,10 +133,10 @@ def _project_checkout(tmp_path: Path, enabled: bool, profile: str) -> dict[str, 
             "DATABASE_URL=postgresql://app:example@remote-db-tunnel:5432/app\n"
         )
     (deploy / ".env.prod").write_text(settings)
-    (backend_path / ".env").write_text(settings)
     environment = {
         **os.environ,
         "DOCKER_HOST": "unix:///nonexistent",
+        "REMOTE_DB_IMAGE": "sha256:" + "a" * 64,
         "GIT_COMMON_DIR": str(ROOT / ".git"),
         "PROJECT_NAME": "dev-scaffold",
     }
@@ -153,36 +147,16 @@ def _project_checkout(tmp_path: Path, enabled: bool, profile: str) -> dict[str, 
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
 def test_project_setting_drives_bare_commands(tmp_path: Path, enabled: bool, profile: str) -> None:
     environment = _project_checkout(tmp_path, enabled, profile)
-    command = ["make", "--no-print-directory", "-n"]
-    targets = ("logs-prod", "down-prod") if profile == "react-vite" else ("logs", "down")
-    for target in targets:
-        planned = subprocess.run(
-            [*command, target],
-            cwd=tmp_path,
-            env=environment,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        assert ("remote-db/compose.yml" in planned.stdout) is enabled
-        assert ".local" not in planned.stdout
-        assert "groupadd" not in planned.stdout
-    # Resolve exactly the Compose invocation used by the bare logs command.
-    words = shlex.split(
-        subprocess.check_output(
-            [*command, targets[0]],
-            cwd=tmp_path,
-            env=environment,
-            text=True,
-        )
-    )
-    while words[0] != "docker":
-        name, value = words.pop(0).split("=", 1)
-        environment[name] = value
     result = subprocess.run(
-        [*words[: words.index("logs")], "config", "--format", "json"],
+        [
+            "make",
+            "-f",
+            str(ROOT / "Makefile"),
+            "COMMON_ENV_FILE=deploy/.env.common",
+            ".prod-compose-config",
+        ],
         cwd=tmp_path,
-        env={**environment, "REMOTE_DB_BUILD_CONTEXT": str(tmp_path)},
+        env=environment,
         capture_output=True,
         text=True,
     )
@@ -192,6 +166,8 @@ def test_project_setting_drives_bare_commands(tmp_path: Path, enabled: bool, pro
     assert ("remote-db-tunnel" in services) is enabled
     app = services["backend" if profile == "react-vite" else "app"]
     if enabled:
+        assert services["remote-db-tunnel"]["image"] == environment["REMOTE_DB_IMAGE"]
+        assert "build" not in services["remote-db-tunnel"]
         assert app["environment"]["DATABASE_URL"].endswith("@remote-db-tunnel:5432/app")
         assert app["depends_on"]["remote-db-tunnel"]["condition"] == "service_healthy"
         assert "migrate" not in " ".join(app.get("command") or [])
@@ -213,7 +189,13 @@ def test_prepare_checks_compose_inputs_without_logging_values(
         + "DJANGO_SECRET_KEY=do-not-log-this\n"
     )
     result = subprocess.run(
-        ["make", "--no-print-directory", "prepare-prod"],
+        [
+            "make",
+            "-f",
+            str(ROOT / "Makefile"),
+            "COMMON_ENV_FILE=deploy/.env.common",
+            "prepare-prod",
+        ],
         cwd=tmp_path,
         env=environment,
         capture_output=True,
@@ -225,7 +207,7 @@ def test_prepare_checks_compose_inputs_without_logging_values(
         assert f"Missing or invalid required production input: {missing}" in output
     else:
         assert result.returncode == 0, output
-        assert "Production application/database inputs valid" in output
+        assert "Deployment state directory ready" in output
     assert "do-not-log-this" not in output
     assert "Invalid production configuration" not in output
     assert (tmp_path / "identity").read_text() == "existing identity"
@@ -239,7 +221,13 @@ def test_fresh_remote_production_setup(tmp_path: Path, mode: str) -> None:
     private.unlink()
     (tmp_path / "identity").write_text("existing identity")
     (tmp_path / "known_hosts").write_text("existing host keys")
-    command = ["make", "--no-print-directory", "prepare-prod"]
+    command = [
+        "make",
+        "-f",
+        str(ROOT / "Makefile"),
+        "COMMON_ENV_FILE=deploy/.env.common",
+        "prepare-prod",
+    ]
     secret_url = "postgresql://operator:private-password@remote-db-tunnel:5432/remote"
     if mode == "unattended":
         result = subprocess.run(
@@ -271,7 +259,7 @@ def test_fresh_remote_production_setup(tmp_path: Path, mode: str) -> None:
         assert code != 0
         return
     assert code == 0, output
-    assert "Production application/database inputs valid" in output
+    assert "Deployment state directory ready" in output
     assert "Invalid REMOTE_DB_SSH_HOST" in output
     assert "private-password" not in output
     assert secret_url in private.read_text()

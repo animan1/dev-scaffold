@@ -54,6 +54,10 @@ def configured_files(settings, development):
         development_backup="backup" in settings.development_profiles,
         postgres_listener=settings.postgres_listener,
     )
+    if settings.remote_db:
+        files.extend(("deploy/remote-db/compose.yml", f"deploy/remote-db/{settings.profile}.compose.yml"))
+        if not development:
+            files.append("deploy/remote-db/release.compose.yml")
     return files, monitoring
 
 
@@ -73,6 +77,8 @@ def compose_command(settings, *, external_monitoring=False, require_manifest=Tru
         raise ValueError(f"Missing release manifest {settings.manifest}. Run make build or make download first.")
     files, monitoring = configured_files(settings, development)
     command = ["env", f"COMPOSE_PROJECT_NAME={settings.compose_project}"]
+    if settings.remote_db:
+        command.append(f"REMOTE_DB_BUILD_CONTEXT={Path.cwd()}")
     if external_monitoring:
         if EXTERNAL_MONITORING_FILE not in files:
             files.append(EXTERNAL_MONITORING_FILE)
