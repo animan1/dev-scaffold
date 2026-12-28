@@ -314,12 +314,12 @@ coverage-in-container:
 	cd "$(SCAFFOLD_ROOT)backend" && $(UV_RUN) diff-cover coverage.xml --config-file pyproject.toml \
 		$(if $(DIFF_BASE),--compare-branch=$(DIFF_BASE))
 
-.PHONY: check django-check
+.PHONY: check framework-check
 check: ## Run source quality gates through the development toolchain
 	+@python3 "$(SCAFFOLD_ROOT)scripts/record_source_check.py" "$(SCAFFOLD_PROFILE)" "$(DIFF_BASE)" "$(MAKE)" \
-		format-check lint typecheck coverage migrations-check django-check
+		format-check lint typecheck coverage migrations-check framework-check
 
-django-check: ## Run Django's production deployment checks
+framework-check: ## Run Django's production deployment checks
 	$(COMPOSE_DEV) run --rm --no-deps \
 		--env DJANGO_SETTINGS_MODULE=app.project.settings.prod \
 		--env DJANGO_SECRET_KEY=check-only-abcdefghijklmnopqrstuvwxyz-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ \
