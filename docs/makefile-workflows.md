@@ -319,6 +319,13 @@ then `make download`, `make image-check`, `make up-prod`, and
 
 ### Retrying after an uncertain deployment
 
+If the first `up-<env>` failed, check `make history-<env>` before retrying.
+When the project has only failed startup attempts at the same revision with
+the same runtime images and no recovery point, rerun `make up-<env>` after
+fixing the cause. This applies to dev, prod and ephemeral. Startup reruns
+migrations on the current database without requesting a snapshot from a
+previous application. Check for partial changes if a migration failed.
+
 Run `make history-prod` and find the newest entry for the affected Compose
 project. If it records both `previous.revision` and `snapshot`, use that pair
 as the pre-migration recovery point. If either field is missing, check whether
@@ -326,8 +333,8 @@ as the pre-migration recovery point. If either field is missing, check whether
 to list existing snapshots and confirm which release was running when the
 chosen snapshot was taken. A backup taken now captures the current database.
 
-For a normal retry, check out the desired revision with its prepared images
-and manifest, then run `make up-prod`. With backups enabled, it takes a fresh
+For a retry after an earlier deployment, check out the desired revision with
+its prepared images and manifest, then run `make up-prod`. With backups enabled, it takes a fresh
 snapshot before running migrations and stops if that backup fails. The fresh
 snapshot captures the database as it stands now. Any earlier recovery point
 remains in history.

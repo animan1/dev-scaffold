@@ -643,6 +643,90 @@ def prepared_prod_config(services: dict[str, dict[str, object]], revision: str) 
     return json.dumps({"services": services})
 
 
+@pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
+@pytest.mark.parametrize("prior_success", [False, True])
+def test_first_startup_retry_without_a_running_application(
+    tmp_path: Path, environment: str, prior_success: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = f"tenant-{environment}"
+    state = tmp_path / "state" / "tenant" / environment
+    state.mkdir(mode=0o700, parents=True)
+    private = tmp_path / "private.env"
+    private.write_text(
+        f"COMPOSE_PROJECT_NAME={project}\nDEPLOYMENT_STATE_PATH={state}\n"
+        f"APPLICATION_SOURCE={'checkout' if environment == 'dev' else 'release'}\n"
+        "SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=immutable-backup\n"
+        "DEV_COMPOSE_PROFILES=--profile backup\nDATABASE_URL=postgresql://app:fake@db:5432/app\n"
+        "HOST_INGRESS=1\nREQUIRE_RELEASE_VALIDATION=0\n"
+    )
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    image = "sha256:" + "c" * 64
+    manifest = tmp_path / "release.env"
+    manifest.write_text(
+        f"RELEASE_REVISION={commit}\nSCAFFOLD_PROFILE=react-vite\n"
+        + "".join(f"RELEASE_{role}_IMAGE={image}\n" for role in ("BACKEND", "WEB", "BACKUP"))
+    )
+    docker = tmp_path / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        'echo "$*" >> "$LOG"\n'
+        'case "$*" in\n'
+        '  *"config --format json") echo "$COMPOSE_JSON" ;;\n'
+        '  *"config --images") echo "$IMAGE" ;;\n'
+        "  version*) echo linux/arm64 ;;\n"
+        '  image*) echo "linux/arm64 $IMAGE" ;;\n'
+        '  *"app.manage migrate") [ "$FAIL" = 0 ] || exit 1 ;;\n'
+        '  *"up -d --no-build --pull never") touch "$RUNNING" ;;\n'
+        '  *"ps -q backend") [ ! -f "$RUNNING" ] || echo backend-container ;;\n'
+        '  *"{{.Image}}"*) echo "$IMAGE" ;;\n'
+        f'  *"{{{{json .Config.Env}}}}"*) echo \'["RELEASE_REVISION={commit}"]\' ;;\n'
+        "esac\n"
+    )
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("LOG", str(tmp_path / "calls"))
+    monkeypatch.setenv("IMAGE", image)
+    monkeypatch.setenv("RUNNING", str(tmp_path / "running"))
+    services = ("backend", "nginx", "db", "backup", "backup-init")
+    monkeypatch.setenv(
+        "COMPOSE_JSON", prepared_prod_config({name: {"image": image} for name in services}, commit)
+    )
+    command = [
+        "make",
+        f"up-{environment}",
+        f"{environment.upper()}_ENV_FILE={private}",
+        f"RELEASE_FILE={manifest}",
+    ]
+    entries = state / "deployments"
+    monkeypatch.setenv("FAIL", "1")
+    first = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+    assert first.returncode != 0
+    assert "app.manage migrate" in (tmp_path / "calls").read_text()
+    if prior_success:
+        (attempt,) = entries.glob("*.json")
+        failed = json.loads(attempt.read_text())
+        (entries / "0.json").write_text(json.dumps({**failed, "outcome": "succeeded"}))
+    retry = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+    assert retry.returncode != 0
+    if prior_success:
+        assert "Backing up the current database" in retry.stdout
+        assert (tmp_path / "calls").read_text().count("app.manage migrate") == 1
+        return
+    monkeypatch.setenv("FAIL", "0")
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    calls = (tmp_path / "calls").read_text()
+    assert calls.count("app.manage migrate") == 3
+    assert "backup once" not in calls
+    assert "backup record-release" in calls
+    records = sorted(entries.glob("*.json"))
+    assert [json.loads(path.read_text())["outcome"] for path in records] == [
+        "failed",
+        "failed",
+        "succeeded",
+    ]
+
+
 @pytest.mark.parametrize("mode", ["resume", "backup-fails"])
 def test_uncertain_deployment_takes_backup_before_retry(
     tmp_path: Path, mode: str, monkeypatch: pytest.MonkeyPatch

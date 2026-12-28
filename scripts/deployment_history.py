@@ -45,12 +45,27 @@ def restoring_snapshot(entries, project, commit, snapshot):
     write_json_atomic(marker, {**restore, "outcome": "restored"})
 
 
-def previous_deployment(entries, project):
+def previous_deployment(entries, startup):
+    latest = None
     for path in sorted(entries.glob("*.json"), reverse=True):
         entry = json.loads(path.read_text())
-        if entry["compose_project"] == project:
-            if entry["outcome"] == "succeeded" or entry.get("deployment_started", True):
-                return entry
+        if entry["compose_project"] != startup["compose_project"]:
+            continue
+        if entry["outcome"] != "succeeded" and not entry.get("deployment_started", True):
+            continue
+        if latest is None:
+            latest = entry
+        # A failed initial startup has no deployed application to identify for backup.
+        # Only an unbroken series of failed starts of this revision can retry as new.
+        if (
+            entry["outcome"] != "failed"
+            or entry.get("deployment_started") is not True
+            or any(key in entry for key in ("operation", "snapshot", "previous", "resumed_after"))
+            or entry["revision"] != startup["revision"]
+            or entry.get("runtime_images") != startup.get("runtime_images")
+            or startup.get("operation")
+        ):
+            return latest
     return None
 
 
@@ -277,7 +292,7 @@ def deploy(
     if not commands:
         return 0
     entries.mkdir(mode=0o700, exist_ok=True)
-    previous = previous_deployment(entries, compose_project) if with_backup else None
+    previous = previous_deployment(entries, entry) if with_backup else None
     attempt = uuid4().hex
     destination = entries / f"{now}-{attempt}.json"
     write_json_atomic(destination, entry)
