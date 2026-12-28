@@ -168,7 +168,11 @@ backup_once >/dev/null
         text=True,
     )
     assert result.returncode == copy_status, result.stderr
-    expected = f"BACKUP_SNAPSHOT_ID={'a' * 64}\n" if copy_status == 0 else ""
+    expected = (
+        f"BACKUP_SNAPSHOT_REVISION={'a' * 40}\nBACKUP_SNAPSHOT_ID={'a' * 64}\n"
+        if copy_status == 0
+        else ""
+    )
     assert result.stdout == expected
     assert (tmp_path / "rollback-tags").read_text().splitlines() == [previous_tag, new_tag]
     operations = restic_log.read_text()
@@ -194,13 +198,34 @@ backup_once >/dev/null
         assert (
             f"--tag release-revision:{revision} --tag release-identity:" in restic_log.read_text()
         )
+    manual = scheduled.removesuffix("scheduled")
+    restic_log.unlink()
+    # The database revision predates the incoming checkout, even without a live backend.
+    capture = subprocess.run(
+        ["bash", "-c", manual],
+        env=env | {"BACKUP_RELEASE_REVISION": "a" * 40, "COPY_STATUS": "0"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert f"BACKUP_SNAPSHOT_REVISION={'a' * 40}" in capture.stdout
+    assert "--tag release-identity:" in restic_log.read_text()
     subprocess.run(["bash", str(worker), "pause"], env=env, check=True)
     restic_log.unlink()
-    for mode in ("scheduled", "once"):
-        result = subprocess.run(
-            ["bash", str(worker), mode], env=env | identity, capture_output=True, text=True
-        )
-        assert result.returncode and not restic_log.exists()
+    result = subprocess.run(
+        ["bash", "-c", manual],
+        env=env | identity | {"COPY_STATUS": "0", "BACKUP_ROLLBACK_TAG": "rollback:" + "d" * 32},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "BACKUP_SNAPSHOT_REVISION=unknown" in result.stdout
+    uncertain = restic_log.read_text()
+    assert "--tag release-revision:unknown" in uncertain
+    assert "release-identity:" not in uncertain
+    assert "--tag rollback:" not in uncertain
+    assert protections in uncertain
+    assert (tmp_path / "rollback-tags").read_text().splitlines() == [previous_tag, new_tag]
 
 
 def test_verification_uses_and_removes_an_isolated_database() -> None:

@@ -45,27 +45,13 @@ def restoring_snapshot(entries, project, commit, snapshot):
     write_json_atomic(marker, {**restore, "outcome": "restored"})
 
 
-def previous_deployment(entries, startup):
-    latest = None
+def previous_deployment(entries, project):
     for path in sorted(entries.glob("*.json"), reverse=True):
         entry = json.loads(path.read_text())
-        if entry["compose_project"] != startup["compose_project"]:
-            continue
-        if entry["outcome"] != "succeeded" and not entry.get("deployment_started", True):
-            continue
-        if latest is None:
-            latest = entry
-        # A failed initial startup has no deployed application to identify for backup.
-        # Only an unbroken series of failed starts of this revision can retry as new.
-        if (
-            entry["outcome"] != "failed"
-            or entry.get("deployment_started") is not True
-            or any(key in entry for key in ("operation", "snapshot", "previous", "resumed_after"))
-            or entry["revision"] != startup["revision"]
-            or entry.get("runtime_images") != startup.get("runtime_images")
-            or startup.get("operation")
+        if entry["compose_project"] == project and (
+            entry["outcome"] == "succeeded" or entry.get("deployment_started", True)
         ):
-            return latest
+            return entry
     return None
 
 
@@ -189,11 +175,24 @@ def remove_prepared_environment(settings, selections):
         remove_environment(directory, settings, selections)
 
 
-def take_snapshot(settings, tag="", previous_tag="", previous_revision=""):
-    snapshot = backup(settings, rollback_tag=tag, previous_tag=previous_tag, previous_revision=previous_revision)
+def take_snapshot(settings, entries, attempt, previous, entry):
+    known = previous and previous["outcome"] == "succeeded"
+    commit = previous["revision"] if known else "unknown"
+    tag = f"rollback:{attempt}" if known and commit != entry["revision"] else ""
+    retained = {"revision": commit}
+    if tag and settings.manifest:
+        retained["images"] = previous["images"]
+        retained["artifacts"] = retain_release(entries.parent, attempt, previous, settings.manifest)
+    snapshot = backup(
+        settings, previous_revision=commit, rollback_tag=tag,
+        previous_tag=previous_rollback_tag(entries, settings.compose_project) if tag else "",
+    )
     if snapshot is None:
         raise Rejected("pre-migration backup did not report a snapshot ID")
-    return snapshot
+    entry["snapshot"], entry["snapshot_revision"] = snapshot
+    if tag and entry["snapshot_revision"] == commit:
+        entry["previous"] = retained
+        entry["rollback_tag"] = tag
 
 
 def retain_release(directory, attempt, previous, manifest):
@@ -292,15 +291,12 @@ def deploy(
     if not commands:
         return 0
     entries.mkdir(mode=0o700, exist_ok=True)
-    previous = previous_deployment(entries, entry) if with_backup else None
+    previous = previous_deployment(entries, compose_project) if with_backup else None
     attempt = uuid4().hex
     destination = entries / f"{now}-{attempt}.json"
     write_json_atomic(destination, entry)
     try:
-        if previous and previous.get("operation") == "rollback" and previous["outcome"] == "restored" and previous["revision"] == entry["revision"]:
-            # Restore has stopped the writers. The exact recovery point is already retained.
-            entry["snapshot"] = previous["snapshot"]
-        elif previous and previous["outcome"] != "succeeded":
+        if previous and previous["outcome"] != "succeeded" and previous.get("operation") != "rollback":
             print(
                 f"Previous deployment {previous['revision']} was {previous['outcome']}. "
                 "Backing up the current database before retrying.\n"
@@ -311,20 +307,8 @@ def deploy(
                 flush=True,
             )
             entry["resumed_after"] = previous["revision"]
-            entry["snapshot"] = take_snapshot(settings)
-        elif previous and previous["revision"] != entry["revision"]:
-            entry["previous"] = {"revision": previous["revision"]}
-            if manifest:
-                entry["previous"]["images"] = previous["images"]
-                entry["previous"]["artifacts"] = retain_release(directory, attempt, previous, manifest)
-            tag = f"rollback:{attempt}"
-            entry["snapshot"] = take_snapshot(
-                settings, tag, previous_rollback_tag(entries, compose_project), previous["revision"]
-            )
-            entry["rollback_tag"] = tag
-        elif with_backup and (migration_only or (previous and not manifest)):
-            entry["snapshot"] = take_snapshot(settings)
         if with_backup:
+            take_snapshot(settings, entries, attempt, previous, entry)
             compose = compose_command(settings)
             pause_scheduled_capture(compose)
         entry["deployment_started"] = True

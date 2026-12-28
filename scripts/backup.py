@@ -13,7 +13,7 @@ from release_bundle import Rejected, image_id, revision
 from validate_prod_config import ConfigurationError, prepare_backup_paths, validate_backup_inputs
 
 
-def running_release(compose, settings, previous_revision=""):
+def running_release(compose, settings):
     application = PROFILES[settings.profile].application
     containers = subprocess.check_output([*compose, "ps", "-q", application], text=True).split()
     if len(containers) != 1:
@@ -23,8 +23,7 @@ def running_release(compose, settings, previous_revision=""):
         ["docker", "container", "inspect", "--format", "{{.Image}}", container], text=True
     ).strip())
     if settings.application_source == "checkout":
-        # Before migration the checkout can already contain the incoming source.
-        commit = previous_revision or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     else:
         inputs = json.loads(subprocess.check_output(
             ["docker", "container", "inspect", "--format", "{{json .Config.Env}}", container], text=True
@@ -106,12 +105,20 @@ def start_backup_dependencies(compose):
     return run
 
 
-def backup(settings, *, rollback_tag="", previous_tag="", previous_revision=""):
+def backup(settings, *, rollback_tag="", previous_tag="", previous_revision=None):
     compose = backup_runtime(settings)
     if compose is None:
         print(disabled_backup_message(settings))
         return None
-    tags = release_tags(*running_release(compose, settings, previous_revision))
+    if previous_revision is None:
+        try:
+            tags = release_tags(*running_release(compose, settings))
+        except (Rejected, ValueError, subprocess.CalledProcessError) as error:
+            print(f"Capturing with unknown release: {error}", flush=True)
+            tags = []
+    else:
+        # The worker checks the recorded release under its capture lock, even with writers stopped.
+        tags = ["-e", f"BACKUP_RELEASE_REVISION={previous_revision}"]
     if rollback_tag:
         tags.extend(("-e", f"BACKUP_ROLLBACK_TAG={rollback_tag}",
                      "-e", f"BACKUP_PREVIOUS_ROLLBACK_TAG={previous_tag}"))
@@ -119,7 +126,13 @@ def backup(settings, *, rollback_tag="", previous_tag="", previous_revision=""):
     result = subprocess.run([*run, *tags, "backup", "once"], stdout=subprocess.PIPE, text=True, check=False)
     print(result.stdout, end="", flush=True)
     result.check_returncode()
-    return snapshot_id(result.stdout)
+    snapshot = snapshot_id(result.stdout)
+    if previous_revision is None:
+        return snapshot
+    captured = re.findall(r"^BACKUP_SNAPSHOT_REVISION=(.+)$", result.stdout, re.MULTILINE)
+    if len(captured) != 1 or captured[0] not in ("unknown", previous_revision):
+        raise Rejected("backup did not confirm the captured database revision")
+    return snapshot, captured[0]
 
 
 def main():

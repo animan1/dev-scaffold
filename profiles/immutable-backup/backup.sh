@@ -175,30 +175,25 @@ backup_once() (
   local commit="${BACKUP_RELEASE_REVISION:-}" image="${BACKUP_BACKEND_IMAGE:-}"
   local recorded_commit recorded_image checkout
   local release_file="${BACKUP_STATUS_DIR}/application-release"
-  if [[ "${1:-}" == scheduled && ! -s "${release_file}" ]]; then
-    echo "No verified application release. Run make up-<env> before scheduled capture." >&2
-    return 1
-  fi
-  if [[ -e "${release_file}" ]]; then
+  if [[ -s "${release_file}" ]]; then
     read -r recorded_commit recorded_image checkout <"${release_file}" || return 1
     if [[ "${recorded_commit}" == pending ]]; then
-      echo "Backup paused until the database-compatible application release is verified." >&2
-      return 1
-    fi
-    if [[ "${1:-}" == scheduled ]]; then
+      [[ "${1:-}" != scheduled ]] || return 1
+      commit=unknown
+    elif [[ "${1:-}" == scheduled ]]; then
       commit="${recorded_commit}"
       image="${recorded_image}"
       if [[ -n "${checkout}" ]]; then
         commit="$(git -c safe.directory="${checkout}" --git-dir="${checkout}" rev-parse HEAD)" || return 1
       fi
+    elif [[ -z "${image}" && "${commit}" == "${recorded_commit}" ]]; then
+      image="${recorded_image}"
     elif [[ "${image}" != "${recorded_image}" || ( -z "${checkout}" && "${commit}" != "${recorded_commit}" ) ]]; then
-      echo "Running application differs from the recorded database release." >&2
-      return 1
+      commit=unknown
     fi
   fi
   if ! [[ "${commit}" =~ ^[0-9a-f]{40}$ && "${image}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-    echo "Backup requires a known application revision and image ID." >&2
-    return 1
+    commit=unknown
   fi
   initialize_repository || return
 
@@ -206,15 +201,18 @@ backup_once() (
   local snapshot_tags=(--tag "${BACKUP_TAG}") keep_tags=()
   local rollback_tag="${BACKUP_ROLLBACK_TAG:-}"
   local previous_tag="${BACKUP_PREVIOUS_ROLLBACK_TAG:-}"
-  if [[ -n "${rollback_tag}" ]]; then
+  if [[ "${commit}" != unknown && -n "${rollback_tag}" ]]; then
     [[ "${rollback_tag}" =~ ^rollback:[0-9a-f]{32}$ ]] || return 1
     [[ -z "${previous_tag}" || "${previous_tag}" =~ ^rollback:[0-9a-f]{32}$ ]] || return 1
     # Older workers that select only BACKUP_TAG cannot prune a rollback snapshot.
     snapshot_tags=(--tag "${ROLLBACK_SCOPE}" --tag "${rollback_tag}")
   fi
-  local release_identity
-  release_identity="$(printf '{"backend": "%s"}' "${image}" | sha256sum)" || return
-  snapshot_tags+=(--tag "release-revision:${commit}" --tag "release-identity:${release_identity%% *}")
+  snapshot_tags+=(--tag "release-revision:${commit}")
+  if [[ "${commit}" != unknown ]]; then
+    local release_identity
+    release_identity="$(printf '{"backend": "%s"}' "${image}" | sha256sum)" || return
+    snapshot_tags+=(--tag "release-identity:${release_identity%% *}")
+  fi
   snapshot_id="$(
     backup_stream \
       | restic backup \
@@ -226,7 +224,7 @@ backup_once() (
       | jq -ser 'last | select(.message_type == "summary") | .snapshot_id | strings | select(test("^[0-9a-f]{64}$"))'
   )" || return
 
-  if [[ -n "${rollback_tag}" ]]; then
+  if [[ "${commit}" != unknown && -n "${rollback_tag}" ]]; then
     record_timestamp rollback-tags "$(printf '%s\n' "${previous_tag}" "${rollback_tag}")" || return
   fi
   if [[ -e "${BACKUP_STATUS_DIR}/rollback-tags" ]]; then
@@ -246,6 +244,7 @@ backup_once() (
   restic check || return
   copy_repository || return
   record_latest_snapshot || return
+  printf 'BACKUP_SNAPSHOT_REVISION=%s\n' "${commit}"
   printf 'BACKUP_SNAPSHOT_ID=%s\n' "${snapshot_id}"
 )
 

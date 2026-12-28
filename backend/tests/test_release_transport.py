@@ -109,7 +109,10 @@ def test_recovery_uses_one_snapshot_and_stops_on_failure(
 
 
 @pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
-@pytest.mark.parametrize("failure", ["", "snapshot", "download", "confirmation"])
+@pytest.mark.parametrize(
+    "failure",
+    ["", "snapshot", "download", "confirmation", "unknown", "explicit", "missing", "fallback"],
+)
 def test_rollback_validates_pair_before_database_restore(
     environment: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
@@ -171,9 +174,9 @@ def test_rollback_validates_pair_before_database_restore(
         'case " $* " in *" --env-file $RETAINED_MANIFEST "*) ;; *) exit 2 ;; esac\n'
         'case " $* " in *" -f profiles/server-rendered-django/release.compose.yml "*) ;; *) exit 2 ;; esac\n'
         "fi\n"
-        'case " $* " in *" BACKUP_RESTORE_SNAPSHOT=$SNAPSHOT "*) ;; *) exit 2 ;; esac\n'
         'case " $* " in *" run --rm --no-deps --pull never --entrypoint sh "*) ;; *) exit 2 ;; esac\n'
-        '[ "$FAILURE" != snapshot ]\n'
+        '[ "$FAILURE" != snapshot ] || exit 1\n'
+        'echo "$INVENTORY"\n'
     )
     git.chmod(0o755)
     make.chmod(0o755)
@@ -182,7 +185,24 @@ def test_rollback_validates_pair_before_database_restore(
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     monkeypatch.setenv("ROLLBACK_LOG", str(log))
     monkeypatch.setenv("RETAINED_MANIFEST", str(retained / "release.env"))
-    monkeypatch.setenv("SNAPSHOT", snapshot)
+    records = [
+        {
+            "id": snapshot,
+            "time": "2026-01-01T00:00:00Z",
+            "tags": [f"release-revision:{commit}", "release-identity:" + "a" * 64],
+        }
+    ]
+    if failure == "fallback":
+        latest = json.loads((entries / "old.json").read_text())
+        latest["snapshot"] = "e" * 64
+        (entries / "recent.json").write_text(json.dumps(latest))
+        records.append({"id": "e" * 64, "time": "2025-12-30T00:00:00Z", "tags": []})
+        failure = ""
+    if failure in ("unknown", "explicit", "missing"):
+        records.append({"id": "f" * 64, "time": "2026-01-02T12:00:00+01:00", "tags": []})
+        if failure == "missing":
+            records.pop(0)
+    monkeypatch.setenv("INVENTORY", json.dumps(records))
     monkeypatch.setenv("FAILURE", failure)
     monkeypatch.setenv("ENVIRONMENT", environment)
     confirm = "rollback-other" if failure == "confirmation" else f"rollback-{environment}"
@@ -198,14 +218,27 @@ def test_rollback_validates_pair_before_database_restore(
             str(private),
             "--confirm",
             confirm,
+            *(["--revision", commit, "--snapshot", snapshot] if failure == "explicit" else []),
         ],
         cwd=checkout,
         capture_output=True,
         text=True,
     )
+    if failure in ("unknown", "explicit"):
+        assert "2026-01-01T00:00:00+00:00" in result.stdout
+        assert "ago)" in result.stdout
+        assert "f" * 64 in result.stdout
+        assert "2026-01-02T11:00:00+00:00" in result.stdout
+        if failure == "unknown":
+            assert f"RELEASE_REVISION={commit} BACKUP_SNAPSHOT={snapshot}" in result.stderr
+            assert f"make restore-{environment}" in result.stderr
+        else:
+            failure = ""
     assert (result.returncode == 0) == (not failure), result.stderr
     expected = {
         "confirmation": [],
+        "unknown": ["snapshot-check"],
+        "missing": ["snapshot-check"],
         "snapshot": ["snapshot-check"],
         "setup": ["snapshot-check", "switch", "setup"],
         "download": ["snapshot-check", "switch", "download"],
@@ -214,6 +247,7 @@ def test_rollback_validates_pair_before_database_restore(
             "switch",
             *(["setup"] if checkout_source else ["download", "image-check"]),
             f".check-up-{environment}",
+            "snapshot-check",
             f"restore-{environment}",
             f"up-{environment}",
             f"verify-{environment}",
@@ -675,6 +709,7 @@ def test_first_startup_retry_without_a_running_application(
         '  *"config --images") echo "$IMAGE" ;;\n'
         "  version*) echo linux/arm64 ;;\n"
         '  image*) echo "linux/arm64 $IMAGE" ;;\n'
+        '  *"backup once") printf "BACKUP_SNAPSHOT_REVISION=unknown\\nBACKUP_SNAPSHOT_ID=%064d\\n" 1 ;;\n'
         '  *"app.manage migrate") [ "$FAIL" = 0 ] || exit 1 ;;\n'
         '  *"up -d --no-build --pull never") touch "$RUNNING" ;;\n'
         '  *"ps -q backend") [ ! -f "$RUNNING" ] || echo backend-container ;;\n'
@@ -708,18 +743,17 @@ def test_first_startup_retry_without_a_running_application(
         (entries / "0.json").write_text(json.dumps({**failed, "outcome": "succeeded"}))
     retry = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
     assert retry.returncode != 0
-    if prior_success:
-        assert "Backing up the current database" in retry.stdout
-        assert (tmp_path / "calls").read_text().count("app.manage migrate") == 1
-        return
     monkeypatch.setenv("FAIL", "0")
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     calls = (tmp_path / "calls").read_text()
     assert calls.count("app.manage migrate") == 3
-    assert "backup once" not in calls
+    assert calls.count("backup once") == 3
+    assert calls.index("backup once") < calls.index("app.manage migrate")
+    assert "BACKUP_ROLLBACK_TAG=" not in calls
     assert "backup record-release" in calls
-    records = sorted(entries.glob("*.json"))
+    records = sorted(entries.glob("[1-9]*.json"))
+    assert all(json.loads(path.read_text())["snapshot_revision"] == "unknown" for path in records)
     assert [json.loads(path.read_text())["outcome"] for path in records] == [
         "failed",
         "failed",
@@ -769,7 +803,7 @@ def test_uncertain_deployment_takes_backup_before_retry(
         '  *"backup once")\n'
         f"    [ '{mode}' != backup-fails ] || exit 1\n"
         f"    touch '{backed_up}'\n"
-        '    printf "BACKUP_SNAPSHOT_ID=%064d\\n" 1 ;;\n'
+        '    printf "BACKUP_SNAPSHOT_REVISION=unknown\\nBACKUP_SNAPSHOT_ID=%064d\\n" 1 ;;\n'
         f'  *"app.manage migrate") test -f "{backed_up}" && touch "{deployed}" ;;\n'
         "esac\n"
     )
@@ -1188,7 +1222,9 @@ def test_standalone_migration_respects_backup_configuration(
         '  *"ps -q backend") echo backend-container ;;\n'
         f'  *"{{{{.Image}}}}"*) echo {image} ;;\n'
         f'  *"{{{{json .Config.Env}}}}"*) echo \'["RELEASE_REVISION={revision}"]\' ;;\n'
-        '  *"backup once") [ "$BACKUP_FAILS" = 0 ] || exit 23; printf "BACKUP_SNAPSHOT_ID=%064d\\n" 1 ;;\n'
+        '  *"backup once") [ "$BACKUP_FAILS" = 0 ] || exit 23\n'
+        '    for arg do case "$arg" in BACKUP_RELEASE_REVISION=*) echo "BACKUP_SNAPSHOT_REVISION=${arg#*=}" ;; esac; done\n'
+        '    printf "BACKUP_SNAPSHOT_ID=%064d\\n" 1 ;;\n'
         "esac\n"
     )
     docker.chmod(0o755)
@@ -1720,6 +1756,7 @@ def test_up_prod_checks_local_images_before_starting_services(
         f'  *"{{{{json .Config.Env}}}}"*) echo \'["RELEASE_REVISION={revision}"]\' ;;\n'
         '  *"backup once")\n'
         '    [ "$FAILURE" != backup-failure ] || exit 23\n'
+        '    for arg do case "$arg" in BACKUP_RELEASE_REVISION=*) echo "BACKUP_SNAPSHOT_REVISION=${arg#*=}" ;; esac; done\n'
         '    printf "BACKUP_SNAPSHOT_ID=%064d\\n" 1 ;;\n'
         '  *"app.manage migrate")\n'
         '    grep -q \'"outcome": "pending"\' "$ATTEMPT_RECORD_DIR"/*.json || exit 99\n'
@@ -1900,8 +1937,9 @@ def test_up_prod_checks_local_images_before_starting_services(
             assert entry["snapshot"] == f"{1:064d}"
             assert entry["rollback_tag"].startswith("rollback:")
         if failure == "backup-same-revision":
-            assert "backup once" not in calls
-            assert "snapshot" not in entry
+            assert "backup once" in calls
+            assert entry["snapshot"] == f"{1:064d}"
+            assert "previous" not in entry
         (record,) = (path for path in entries.glob("*.json") if path.name != "0.json")
         assert record.stat().st_mode & 0o777 == 0o600
     assert_same_release_starts_without_evidence(command, manifest, revision, failure)
