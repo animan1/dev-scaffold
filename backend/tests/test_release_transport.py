@@ -709,7 +709,7 @@ def test_first_startup_retry_without_a_running_application(
         '  *"config --images") echo "$IMAGE" ;;\n'
         "  version*) echo linux/arm64 ;;\n"
         '  image*) echo "linux/arm64 $IMAGE" ;;\n'
-        '  *"backup once") printf "BACKUP_SNAPSHOT_REVISION=unknown\\nBACKUP_SNAPSHOT_ID=%064d\\n" 1 ;;\n'
+        '  *"backup scaffold-backup once") printf "BACKUP_SNAPSHOT_REVISION=unknown\\nBACKUP_SNAPSHOT_ID=%064d\\n" 1 ;;\n'
         '  *"app.manage migrate") [ "$FAIL" = 0 ] || exit 1 ;;\n'
         '  *"up -d --no-build --pull never") touch "$RUNNING" ;;\n'
         '  *"ps -q backend") [ ! -f "$RUNNING" ] || echo backend-container ;;\n'
@@ -748,10 +748,10 @@ def test_first_startup_retry_without_a_running_application(
     assert result.returncode == 0, result.stderr
     calls = (tmp_path / "calls").read_text()
     assert calls.count("app.manage migrate") == 3
-    assert calls.count("backup once") == 3
-    assert calls.index("backup once") < calls.index("app.manage migrate")
+    assert calls.count("backup scaffold-backup once") == 3
+    assert calls.index("backup scaffold-backup once") < calls.index("app.manage migrate")
     assert "BACKUP_ROLLBACK_TAG=" not in calls
-    assert "backup record-release" in calls
+    assert "backup scaffold-backup record-release" in calls
     records = sorted(entries.glob("[1-9]*.json"))
     assert all(json.loads(path.read_text())["snapshot_revision"] == "unknown" for path in records)
     assert [json.loads(path.read_text())["outcome"] for path in records] == [
@@ -800,7 +800,7 @@ def test_uncertain_deployment_takes_backup_before_retry(
         '  *"ps -q backend") echo backend-container ;;\n'
         f'  *"{{{{.Image}}}}"*) echo {image} ;;\n'
         f'  *"{{{{json .Config.Env}}}}"*) echo \'["RELEASE_REVISION={target}"]\' ;;\n'
-        '  *"backup once")\n'
+        '  *"backup scaffold-backup once")\n'
         f"    [ '{mode}' != backup-fails ] || exit 1\n"
         f"    touch '{backed_up}'\n"
         '    printf "BACKUP_SNAPSHOT_REVISION=unknown\\nBACKUP_SNAPSHOT_ID=%064d\\n" 1 ;;\n'
@@ -1222,7 +1222,7 @@ def test_standalone_migration_respects_backup_configuration(
         '  *"ps -q backend") echo backend-container ;;\n'
         f'  *"{{{{.Image}}}}"*) echo {image} ;;\n'
         f'  *"{{{{json .Config.Env}}}}"*) echo \'["RELEASE_REVISION={revision}"]\' ;;\n'
-        '  *"backup once") [ "$BACKUP_FAILS" = 0 ] || exit 23\n'
+        '  *"backup scaffold-backup once") [ "$BACKUP_FAILS" = 0 ] || exit 23\n'
         '    for arg do case "$arg" in BACKUP_RELEASE_REVISION=*) echo "BACKUP_SNAPSHOT_REVISION=${arg#*=}" ;; esac; done\n'
         '    printf "BACKUP_SNAPSHOT_ID=%064d\\n" 1 ;;\n'
         "esac\n"
@@ -1276,7 +1276,7 @@ def test_standalone_migration_respects_backup_configuration(
     )
     assert (result.returncode != 0) == (backup_mode == "fails"), result.stderr
     calls = log.read_text()
-    assert ("backup once" in calls) == backup
+    assert ("backup scaffold-backup once" in calls) == backup
     assert "collectstatic" not in calls
     assert not any(line.endswith("up -d --no-build") for line in calls.splitlines())
     record = max((directory / "deployments").glob("*.json"))
@@ -1304,7 +1304,7 @@ def test_standalone_migration_respects_backup_configuration(
         migration = "run --rm --no-deps --pull never backend python -m app.manage migrate"
         assert migration in calls
         if backup:
-            assert calls.index("backup once") < calls.index(migration)
+            assert calls.index("backup scaffold-backup once") < calls.index(migration)
             assert entry["snapshot"] == f"{1:064d}"
         else:
             assert "snapshot" not in entry
@@ -1754,7 +1754,7 @@ def test_up_prod_checks_local_images_before_starting_services(
         '  *"ps -q backend") echo backend-container ;;\n'
         f'  *"{{{{.Image}}}}"*) echo {backend} ;;\n'
         f'  *"{{{{json .Config.Env}}}}"*) echo \'["RELEASE_REVISION={revision}"]\' ;;\n'
-        '  *"backup once")\n'
+        '  *"backup scaffold-backup once")\n'
         '    [ "$FAILURE" != backup-failure ] || exit 23\n'
         '    for arg do case "$arg" in BACKUP_RELEASE_REVISION=*) echo "BACKUP_SNAPSHOT_REVISION=${arg#*=}" ;; esac; done\n'
         '    printf "BACKUP_SNAPSHOT_ID=%064d\\n" 1 ;;\n'
@@ -1870,7 +1870,7 @@ def test_up_prod_checks_local_images_before_starting_services(
         assert "app.manage migrate" not in calls
         assert records[-1]["outcome"] == "failed"
         if failure == "backup-retention-failure":
-            assert "backup once" not in calls
+            assert "backup scaffold-backup once" not in calls
             assert not list((entries.parent / "releases").iterdir())
     elif expected_failure and failure != "migration":
         assert len(records) == int(with_backup)
@@ -1888,16 +1888,17 @@ def test_up_prod_checks_local_images_before_starting_services(
         assert " up -d" not in calls
         assert " run --rm" not in calls
     else:
-        assert " up -d --wait --no-build --pull never db" in calls
+        dependency = "backup" if with_backup else "db"
+        assert f" up -d --wait --no-build --pull never {dependency}" in calls
         assert " run --rm --no-deps --pull never backend python -m app.manage migrate" in calls
         assert ("up -d --no-build --pull never" in calls) == (not expected_failure)
         if with_backup and not expected_failure:
-            assert calls.index("backup pause") < calls.index("app.manage migrate")
+            assert calls.index("backup scaffold-backup pause") < calls.index("app.manage migrate")
             assert calls.index("up -d --no-build --pull never") < calls.index(
-                "backup record-release"
+                "backup scaffold-backup record-release"
             )
             assert calls.rstrip().endswith(
-                f"BACKUP_RELEASE_REVISION={revision} -e BACKUP_BACKEND_IMAGE={backend} backup record-release"
+                f"BACKUP_RELEASE_REVISION={revision} -e BACKUP_BACKEND_IMAGE={backend} backup scaffold-backup record-release"
             )
         assert "\n  {\n" in history
         entry = records[-1]
@@ -1907,7 +1908,7 @@ def test_up_prod_checks_local_images_before_starting_services(
         assert entry["compose_project"] == f"{project}-prod"
         assert entry["outcome"] == ("failed" if expected_failure else "succeeded")
         if failure == "backup":
-            backup = "backup once"
+            backup = "backup scaffold-backup once"
             assert "-e BACKUP_ROLLBACK_TAG=rollback:" in calls
             assert "-e BACKUP_PREVIOUS_ROLLBACK_TAG=" in calls
             assert calls.index(backup) < calls.index("app.manage migrate")
@@ -1937,7 +1938,7 @@ def test_up_prod_checks_local_images_before_starting_services(
             assert entry["snapshot"] == f"{1:064d}"
             assert entry["rollback_tag"].startswith("rollback:")
         if failure == "backup-same-revision":
-            assert "backup once" in calls
+            assert "backup scaffold-backup once" in calls
             assert entry["snapshot"] == f"{1:064d}"
             assert "previous" not in entry
         (record,) = (path for path in entries.glob("*.json") if path.name != "0.json")

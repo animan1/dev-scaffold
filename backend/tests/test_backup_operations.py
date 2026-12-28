@@ -126,6 +126,81 @@ def test_backup_is_custom_format_and_validated_before_success() -> None:
     )
 
 
+@pytest.mark.skipif(shutil.which("flock") is None, reason="Requires the worker's flock utility")
+def test_worker_lock_is_released_when_owner_is_killed(tmp_path: Path) -> None:
+    script = _script().split('case "${1:-watch}" in', 1)[0]
+    env = _verification_environment(tmp_path, tmp_path)
+    owner = subprocess.Popen(
+        ["bash", "-c", script + "lock_worker || exit 1; echo ready; read -r line"],
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    with owner:
+        try:
+            assert owner.stdout is not None and owner.stdout.readline() == "ready\n"
+            check = ["bash", "-c", script + "lock_worker"]
+            busy = subprocess.run(check, env=env, capture_output=True, text=True, timeout=5)
+            assert busy.returncode != 0 and "worker lock" in busy.stderr
+        finally:
+            owner.kill()
+    subprocess.run(check, env=env, check=True, timeout=5)
+
+
+@pytest.mark.parametrize("blocked", ["worker", "working", "publication", "active", ""])
+def test_worker_handles_repository_locks_before_copy(tmp_path: Path, blocked: str) -> None:
+    fake_bin = tmp_path / "bin"
+    _fake_backup_commands(fake_bin)
+    log = tmp_path / "restic.log"
+    publication = tmp_path / "publication"
+    publication.mkdir()
+    (publication / "config").touch()
+    (fake_bin / "flock").write_text('#!/bin/sh\n[ "$1" = -n ] && [ "$BLOCKED" != worker ]\n')
+    (fake_bin / "restic").write_text(
+        '#!/bin/sh\necho "$*" >> "$RESTIC_LOG"\n'
+        'case "$*" in\n'
+        '  "-r test-only unlock") [ "$BLOCKED" != working ] || exit 7 ;;\n'
+        '  "-r $BACKUP_PUBLICATION_REPOSITORY unlock") [ "$BLOCKED" != publication ] || exit 8 ;;\n'
+        '  "-r $BACKUP_PUBLICATION_REPOSITORY copy "*) exit 0 ;;\n'
+        '  "-r $BACKUP_PUBLICATION_REPOSITORY check --retry-lock 30s") [ "$BLOCKED" != active ] || exit 11 ;;\n'
+        "  *) exit 1 ;;\n"
+        "esac\n"
+    )
+    script = _script().split('case "${1:-watch}" in', 1)[0]
+    script += """
+open_repository() { return 0; }
+lock_worker || exit "$?"
+initialize_repository || exit "$?"
+copy_repository
+"""
+    result = subprocess.run(
+        ["bash", "-c", script],
+        env=_verification_environment(fake_bin, tmp_path)
+        | {
+            "RESTIC_LOG": str(log),
+            "BACKUP_PUBLICATION_REPOSITORY": str(publication),
+            "BLOCKED": blocked,
+        },
+        capture_output=True,
+        text=True,
+    )
+    calls = log.read_text().splitlines() if log.exists() else []
+    if blocked == "worker":
+        assert result.returncode != 0 and "worker lock" in result.stderr
+        assert not calls
+        return
+    assert result.returncode == {"working": 7, "publication": 8, "active": 11, "": 0}[blocked]
+    assert calls[0] == "-r test-only unlock"
+    if blocked != "working":
+        assert calls[1] == f"-r {publication} unlock"
+    if blocked in ("active", ""):
+        assert calls[2].startswith(f"-r {publication} copy ")
+        assert calls[3:] == [f"-r {publication} check --retry-lock 30s"]
+    else:
+        assert not any(" copy " in call for call in calls)
+
+
 @pytest.mark.parametrize("copy_status", [0, 23])
 def test_backup_reports_exact_snapshot_only_after_copy(tmp_path: Path, copy_status: int) -> None:
     fake_bin = tmp_path / "bin"
@@ -591,7 +666,7 @@ def test_backup_uses_prepared_runtime(
         f'  *"ps -q {application}") echo running-app ;;\n'
         f'  *"{{{{.Image}}}}"*) echo {image} ;;\n'
         f'  *"{{{{json .Config.Env}}}}"*) echo \'["RELEASE_REVISION={running}"]\' ;;\n'
-        '  *"backup once") printf "BACKUP_SNAPSHOT_ID=%064d\\n" 1 ;;\n'
+        '  *"backup scaffold-backup once") printf "BACKUP_SNAPSHOT_ID=%064d\\n" 1 ;;\n'
         "esac\n"
     )
     docker.chmod(0o755)
@@ -630,22 +705,25 @@ def test_backup_uses_prepared_runtime(
     assert (str(manifest) in calls) == (environment != "dev")
     if enabled:
         operation = {
-            "backup": "backup once",
-            "backup-test": "backup verify",
+            "backup": "backup scaffold-backup once",
+            "backup-test": "backup scaffold-backup verify",
             "inspect-backup": "backup inspect",
         }[command]
-        assert calls.index("backup-init") < calls.index(operation)
         if command == "inspect-backup":
+            assert calls.index("backup-init") < calls.index(operation)
             assert "up -d --wait" not in calls
         else:
-            assert calls.index("backup-init") < calls.index("up -d --wait") < calls.index(operation)
-        assert "--pull never" in calls
+            assert calls.index("up -d --wait --no-build --pull never backup") < calls.index(
+                "exec -T"
+            )
+            assert calls.index("exec -T") < calls.index(operation)
+            assert "run --rm" not in calls
         if command == "backup":
             assert f"BACKUP_RELEASE_REVISION={head if environment == 'dev' else running}" in calls
             assert f"BACKUP_BACKEND_IMAGE={image}" in calls
             assert "BACKUP_SNAPSHOT_ID=" in result.stdout
         else:
-            assert "backup once" not in calls
+            assert "backup scaffold-backup once" not in calls
             assert "BACKUP_RELEASE_REVISION=" not in calls
     else:
         assert "Backups are disabled" in result.stdout + result.stderr
@@ -654,8 +732,8 @@ def test_backup_uses_prepared_runtime(
             assert "BACKUP_PASSWORD" in result.stdout
             assert "make prepare-dev, make setup, then make up-dev" in result.stdout
         assert "backup-init" not in calls
-        assert "backup once" not in calls
-        assert "backup verify" not in calls
+        assert "backup scaffold-backup once" not in calls
+        assert "backup scaffold-backup verify" not in calls
         assert "backup inspect" not in calls
 
 
