@@ -8,10 +8,9 @@ backup and recovery tooling. It combines immutable inputs for:
 - Restic 0.19.1, supplying encrypted and versioned repository snapshots; and
 - rclone 1.74.4, supplying a transport boundary for a project-selected remote.
 
-The image contains no application code, credentials, provider configuration,
-backup schedule, or backup/restore operation. Those capabilities are separate
-reviewable slices. A downstream project must not add provider credentials to
-the image.
+The image ships the [backup worker](backup.sh). Compose supplies its schedule,
+credentials and storage at runtime. Keep credentials and provider configuration
+out of the image.
 
 ## Select the profile
 
@@ -26,6 +25,34 @@ CI_BACKUP_PROFILES=immutable-backup
 Leave `SCAFFOLD_BACKUP_PROFILE` as `none` when the project does not use the
 profile. Set `CI_BACKUP_PROFILES` to an empty value when a derived repository
 does not need scaffold CI to exercise the catalog entry.
+
+## Adopt the profile
+
+Both application profiles share the same worker. Before enabling scheduled
+backups, check these settings in the prepared environment:
+
+- Confirm that `BACKUP_DATABASE_HOST` (default `db`), the database name and
+  credentials reach the PostgreSQL database the application writes to.
+  Changing `DATABASE_URL` alone leaves the worker on its configured database.
+- Keep `BACKUP_HOST` and `BACKUP_TAG` stable when replacing a host so snapshot
+  discovery finds the same deployment. Use separate publication directories
+  for dev and prod. Keep the repository password available off-host and arrange
+  transport of the publication repository.
+- Review `BACKUP_INTERVAL_SECONDS` and the daily, weekly and monthly retention
+  counts in [compose.yml](compose.yml). After a failed backup or restore test,
+  the worker caps the retry delay at the backup interval.
+
+Follow [database backup and recovery](../../docs/makefile-workflows.md#4-database-backup-and-recovery)
+for development opt-in and operator commands. Use `make snapshots-prod` to list
+recovery points, `make inspect-backup-prod` to refresh repository freshness and
+`make backup-test-prod` to test a restore in a temporary database on the same server.
+
+The database dump excludes uploaded media and other application files. Each
+project must coordinate their recovery with the database snapshot and verify
+the restored application before reopening traffic. See [disaster recovery on
+a new host](../../docs/makefile-workflows.md#6-disaster-recovery-on-a-new-host).
+
+## Prepare production storage
 
 Bare `make prepare-prod` prepares backup inputs and host storage. `make build`
 builds the backup image. `make up-prod` initializes its status storage and starts the
