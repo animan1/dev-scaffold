@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 from compose_files import compose_command
@@ -13,6 +14,7 @@ from lifecycle_config import load_compose_settings
 from profile_metadata import APPLICATIONS
 from deployment_history import restoring_snapshot
 from release_bundle import Rejected, manifest_values, require, revision
+from snapshots import repository_snapshots, snapshot_revision
 from validate_prod_config import ConfigurationError, validate_state_path, verify_deployment_state
 
 
@@ -23,46 +25,67 @@ def attempts(entries, project):
             yield entry
 
 
-def recovery_point(entries, options, settings):
-    require(
-        bool(options.revision) == bool(options.snapshot),
-        "supply RELEASE_REVISION and BACKUP_SNAPSHOT together",
-    )
-    entries = attempts(entries, settings.compose_project)
-    if options.revision:
-        record = next(
-            (
-                entry
-                for entry in entries
-                if entry["previous"]["revision"] == options.revision
-                and entry.get("snapshot") == options.snapshot
-            ),
-            None,
-        )
-    else:
-        record = next(entries, None)
-    require(
-        record and record.get("snapshot"),
-        f"no matching recorded rollback pair; run make history-{options.environment}",
-    )
-    require(re.fullmatch(r"[0-9a-f]{64}", record["snapshot"]), "invalid rollback snapshot ID")
-    revision(record["previous"]["revision"])
-    return record
+def recovery_point(entries, options, settings, snapshots):
+    for entry in attempts(entries, settings.compose_project):
+        commit = entry["previous"]["revision"]
+        snapshot = entry.get("snapshot")
+        if options.revision and (commit, snapshot) != (options.revision, options.snapshot):
+            continue
+        if snapshot not in snapshots:
+            continue
+        try:
+            captured = snapshot_revision(snapshots[snapshot])
+        except ValueError:
+            continue
+        if captured == commit:
+            return entry
+    raise Rejected(f"no retained verified rollback pair; run make history-{options.environment}")
 
 
 def run(*args):
     subprocess.run(args, check=True)
 
 
-def check_rollback_snapshot(settings, snapshot):
-    compose = compose_command(settings)
-    run(
-        *compose, "run", "--rm", "--no-deps", "--pull", "never", "--entrypoint", "sh",
-        "-e", f"BACKUP_RESTORE_SNAPSHOT={snapshot}", "backup", "-ec",
-        'restic snapshots --no-lock --json --host "$BACKUP_HOST" --tag "$BACKUP_TAG" '
-        '--tag "$BACKUP_TAG-rollback" | jq -e --arg id "$BACKUP_RESTORE_SNAPSHOT" '
-        "'any(.[]; .id == $id)' >/dev/null",
-    )
+def snapshot_inventory(settings):
+    records = repository_snapshots(compose_command(settings))
+    return {record["id"]: record for record in records}
+
+
+def review_snapshots(record, snapshots, options):
+    env = options.environment
+    commit = revision(record["previous"]["revision"])
+    snapshot = record["snapshot"]
+    require(re.fullmatch(r"[0-9a-f]{64}", snapshot), "invalid rollback snapshot ID")
+    selected = datetime.fromisoformat(snapshots[snapshot]["time"]).astimezone(UTC)
+    now = datetime.now(UTC)
+
+    def describe(identifier, captured):
+        age = max(0, int((now - captured).total_seconds()))
+        return f"{identifier}  {captured.isoformat()}  ({age // 3600}h {age % 3600 // 60}m ago)"
+
+    print(f"Rollback revision {commit}, snapshot {describe(snapshot, selected)}", flush=True)
+    newer = []
+    for identifier, item in snapshots.items():
+        captured = datetime.fromisoformat(item["time"]).astimezone(UTC)
+        if captured <= selected:
+            continue
+        try:
+            snapshot_revision(item)
+        except ValueError:
+            newer.append((captured, identifier))
+    if not newer:
+        return
+    print("Newer snapshots with unknown release identity:", flush=True)
+    for captured, identifier in sorted(newer):
+        print(f"  {describe(identifier, captured)}", flush=True)
+    print(f"Restoring discards writes after {selected.isoformat()}.", flush=True)
+    if not options.snapshot:
+        raise Rejected(
+            f"Review with make snapshots-{env}. To use the verified pair, run "
+            f"make rollback-{env} CONFIRM=rollback-{env} RELEASE_REVISION={commit} BACKUP_SNAPSHOT={snapshot}. "
+            f"For a manual database replacement, run make restore-{env} "
+            f"CONFIRM=restore-{env} BACKUP_SNAPSHOT=<selected-id>."
+        )
 
 
 def rollback_settings(settings, directory, previous):
@@ -108,20 +131,31 @@ def rollback(options):
     directory = validate_state_path(settings.state_path)
     verify_deployment_state(directory)
     entries = directory / "deployments"
-    record = recovery_point(entries, options, settings)
+    require(
+        bool(options.revision) == bool(options.snapshot),
+        "supply RELEASE_REVISION and BACKUP_SNAPSHOT together",
+    )
+    latest = next(attempts(entries, settings.compose_project), None)
+    require(latest, f"no recorded rollback pair; run make history-{env}")
+    repository = rollback_settings(settings, directory, latest["previous"])
+    snapshots = snapshot_inventory(repository)
+    record = recovery_point(entries, options, settings, snapshots)
+    review_snapshots(record, snapshots, options)
     previous = record["previous"]
     commit, snapshot = previous["revision"], record["snapshot"]
     settings = rollback_settings(settings, directory, previous)
-    check_rollback_snapshot(settings, snapshot)
     run("git", "switch", "--detach", commit)
     release = prepare_revision(options, settings, previous)
     run(options.make, f".check-up-{env}", *release)
     with (directory / "deployment.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        current = snapshot_inventory(repository)
         require(
-            recovery_point(entries, options, settings) == record,
+            recovery_point(entries, options, settings, current) == record,
             "rollback history changed during preparation",
         )
+        if current.keys() - snapshots.keys():
+            review_snapshots(record, current, options)
         with restoring_snapshot(entries, settings.compose_project, commit, snapshot):
             run(
                 options.make,

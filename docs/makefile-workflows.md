@@ -228,10 +228,14 @@ development app reloads source changes after `make up-dev`. The checkout can
 have uncommitted changes, so the recorded commit may describe only part of the
 source the app was running.
 Recorded-image backups use the running application's revision and image ID.
-Manual captures require one identifiable running application. Scheduled
-captures use the release verified at startup and read development HEAD at
-capture time. Migration and restore pause capture until the matching
-application is verified. Run `make up-<env>` after restoring the matching release.
+With backups enabled, every startup that runs migrations and every standalone
+migration takes a snapshot first. Capture failure stops migration. The worker
+can identify the outgoing database when the last successful deployment and
+the worker's recorded release agree, even if the backend has stopped. During
+an uncertain deployment or when the release cannot be identified, the snapshot
+is listed as `unknown`. It remains available for explicit restore. Scheduled
+captures pause during migration and restore until startup verifies the application.
+Run `make up-<env>` after restoring the matching release.
 `make rm-dev CONFIRM="containers volumes env sqlite legacy-backups caches deployment-state release-records backups"`
 removes the entire development stack and its checkout-local state. List only
 the items you want to remove. `volumes` requires `containers` and includes
@@ -284,8 +288,8 @@ select an application image or make migrations reversible.
 
 ## 5. Rollback after an update
 
-On the deployment host, inspect the recorded update, then restore its previous
-release and pre-migration snapshot without copying revision or snapshot IDs:
+On the deployment host, inspect deployment history. Rollback selects the most
+recent retained pre-migration snapshot paired with a verified previous release:
 
 ```sh
 make history-prod
@@ -298,11 +302,18 @@ environment. Each target requires a clean checkout and a recorded pair from
 a revision change with backups enabled. Rollback runs `verify-<env>` after
 the database restore and application deployment succeed.
 
+Rollback shows the selected snapshot ID, revision, UTC capture time and age.
+If newer snapshots have unknown release identity, it lists their IDs and times
+and stops before switching revisions or stopping writers. Run `make snapshots-prod`
+to review the alternatives. To proceed with the verified pair, rerun the printed
+command with both IDs. An unknown snapshot requires an explicit
+`make restore-prod CONFIRM=restore-prod BACKUP_SNAPSHOT=SNAPSHOT_ID` and an
+operator-selected compatible application revision.
+
 Production and ephemeral rollback check retained release artifacts and image
 identities. Development runs `make setup` at the previous Git revision. Commit
 source changes before migration because Git cannot recover uncommitted edits.
-For a different recovery point, inspect `history-prod` and `snapshots-prod`, then supply
-both the full revision and compatible snapshot explicitly:
+For a different recorded pair, supply both full IDs:
 
 ```sh
 make rollback-prod CONFIRM=rollback-prod RELEASE_REVISION=REVISION BACKUP_SNAPSHOT=SNAPSHOT_ID
@@ -319,6 +330,11 @@ then `make download`, `make image-check`, `make up-prod`, and
 
 ### Retrying after an uncertain deployment
 
+After a failed startup, inspect `make history-<env>` and check for partial
+migration changes before retrying. First startup and retries follow the same
+capture rule. A retry snapshot records the current database and does not
+replace the last verified rollback pair when its release is unknown.
+
 Run `make history-prod` and find the newest entry for the affected Compose
 project. If it records both `previous.revision` and `snapshot`, use that pair
 as the pre-migration recovery point. If either field is missing, check whether
@@ -326,8 +342,8 @@ as the pre-migration recovery point. If either field is missing, check whether
 to list existing snapshots and confirm which release was running when the
 chosen snapshot was taken. A backup taken now captures the current database.
 
-For a normal retry, check out the desired revision with its prepared images
-and manifest, then run `make up-prod`. With backups enabled, it takes a fresh
+For a retry after an earlier deployment, check out the desired revision with
+its prepared images and manifest, then run `make up-prod`. With backups enabled, it takes a fresh
 snapshot before running migrations and stops if that backup fails. The fresh
 snapshot captures the database as it stands now. Any earlier recovery point
 remains in history.

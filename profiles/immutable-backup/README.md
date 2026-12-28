@@ -56,8 +56,9 @@ a new host](../../docs/makefile-workflows.md#6-disaster-recovery-on-a-new-host).
 
 Bare `make prepare-prod` prepares backup inputs and host storage. `make build`
 builds the backup image. `make up-prod` initializes its status storage and starts the
-scheduled worker after the database is healthy. Its first cycle takes a backup
-and verifies a restore; subsequent cycles use the configured intervals.
+scheduled worker after the database is healthy. Startup captures before
+migration. The worker waits one retry interval before its first scheduled
+capture and restore test so it does not race startup.
 Working storage uses the persistent Compose `backup_working` volume at `/backups`;
 preparation does not ask for a working host path or create Docker volumes.
 Preparation asks only for `BACKUP_PUBLICATION_PATH`, suggesting
@@ -134,6 +135,25 @@ restarting the worker with this version. A new working repository adopts the
 existing publication repository's chunker settings; its historical snapshots
 stay in place. Stop the old worker before changing these mappings so it cannot
 continue pruning the publication directory.
+
+## Interrupted operations and locks
+
+Manual capture, migration snapshots and restore tests use Compose exec in the
+scheduled worker. They share its hostname and process list. An overlapping
+capture or verification fails promptly on the shared worker lock. Check
+`make logs-prod-backup` for the scheduled operation and the initiating terminal
+for manual progress. A crash releases the operating system lock when the last
+process holding it exits. Database replacement stops the worker and runs in
+a separate container with the same lock.
+
+Before capture, the worker runs Restic's standard `unlock` on the working
+repository and before copying on the existing publication repository. Restic
+decides which locks are stale. A recreated container may have to wait for a
+previous container's lock to age out. Integrity checks wait up to 30 seconds
+for an active lock. If a lock persists, check its owner before retrying.
+Keep a single writer for each repository, exclude `locks/` from synchronization
+and let Restic manage its own lock files. A filesystem I/O error while reading
+a key requires restoring access to the storage.
 
 CI verifies the exact backup image in the immutable-backup profile job.
 The component-maintenance and focused exercise commands are:

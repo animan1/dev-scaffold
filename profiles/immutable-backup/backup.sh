@@ -41,7 +41,7 @@ record_latest_snapshot() {
   local snapshot_time
   local snapshot_timestamp
   if ! snapshot_time="$(
-    restic snapshots --latest 1 --json \
+    restic snapshots --latest 1 --json --no-lock \
       --host "${BACKUP_HOST}" \
       --tag "${BACKUP_TAG}" --tag "${ROLLBACK_SCOPE}" \
       | jq -er '.[0].time'
@@ -70,11 +70,13 @@ initialize_repository() {
     return 1
   fi
   if open_repository; then
+    clear_stale_locks "${RESTIC_REPOSITORY}"
     return
   fi
   echo "No readable backup repository was found; attempting first-time initialization." >&2
   local init_options=()
   if [[ -f /publication/config ]]; then
+    clear_stale_locks /publication || return
     init_options=(--from-repo /publication --copy-chunker-params)
   fi
   if ! RESTIC_FROM_PASSWORD="${RESTIC_PASSWORD}" restic init "${init_options[@]}"; then
@@ -94,7 +96,7 @@ open_repository() {
   local attempt
   local output=""
   for attempt in 1 2 3; do
-    if output="$(restic cat config 2>&1)"; then
+    if output="$(restic cat config --no-lock 2>&1)"; then
       return 0
     fi
     if [[ "${attempt}" != "3" ]]; then
@@ -109,16 +111,19 @@ open_repository() {
   return 1
 }
 
+clear_stale_locks() {
+  echo "Checking for stale Restic locks before repository access." >&2
+  restic -r "$1" unlock >&2
+}
+
 require_repository() {
-  if ! open_repository; then
-    exit 1
-  fi
+  open_repository || exit 1
+  clear_stale_locks "${RESTIC_REPOSITORY}" || exit 1
 }
 
 copy_repository() (
   local publication="${BACKUP_PUBLICATION_REPOSITORY?Set the backup publication repository}"
   [[ -n "${publication}" ]] || return 0
-  require_repository
   if [[ "${RESTIC_REPOSITORY}" -ef "${publication}" ]]; then
     echo "Source and publication repositories must be separate." >&2
     exit 1
@@ -131,11 +136,15 @@ copy_repository() (
     RESTIC_FROM_PASSWORD="${RESTIC_PASSWORD}" restic -r "${publication}" init \
       --from-repo "${RESTIC_REPOSITORY}" --copy-chunker-params || exit
     share_new_repository "${publication}" || exit
+  else
+    clear_stale_locks "${publication}" || exit
   fi
+  echo "Copying snapshots to the publication repository." >&2
   RESTIC_FROM_PASSWORD="${RESTIC_PASSWORD}" restic -r "${publication}" copy \
     --from-repo "${RESTIC_REPOSITORY}" --host "${BACKUP_HOST}" \
-    --tag "${BACKUP_TAG}" --tag "${ROLLBACK_SCOPE}" || exit
-  restic -r "${publication}" check
+    --tag "${BACKUP_TAG}" --tag "${ROLLBACK_SCOPE}" >&2 || exit
+  echo "Checking publication repository integrity." >&2
+  restic -r "${publication}" check --retry-lock 30s >&2
 )
 
 postgres_credentials() {
@@ -156,9 +165,17 @@ backup_stream() {
   esac
 }
 
-update_release() (
+lock_worker() {
+  mkdir -p "${BACKUP_STATUS_DIR}" || return
   exec 9>"${BACKUP_STATUS_DIR}/retention.lock" || return
-  flock -x 9 || return
+  if ! flock -n 9; then
+    echo "Another backup operation holds the worker lock. Check worker logs before retrying." >&2
+    return 1
+  fi
+}
+
+update_release() (
+  lock_worker || return
   if [[ "$1" == pause ]]; then
     record_timestamp application-release pending
   else
@@ -169,52 +186,50 @@ update_release() (
 )
 
 backup_once() (
-  mkdir -p "${BACKUP_STATUS_DIR}" || return
-  exec 9>"${BACKUP_STATUS_DIR}/retention.lock" || return
-  flock -x 9 || return
+  lock_worker || return
   local commit="${BACKUP_RELEASE_REVISION:-}" image="${BACKUP_BACKEND_IMAGE:-}"
   local recorded_commit recorded_image checkout
   local release_file="${BACKUP_STATUS_DIR}/application-release"
-  if [[ "${1:-}" == scheduled && ! -s "${release_file}" ]]; then
-    echo "No verified application release. Run make up-<env> before scheduled capture." >&2
-    return 1
-  fi
-  if [[ -e "${release_file}" ]]; then
+  if [[ -s "${release_file}" ]]; then
     read -r recorded_commit recorded_image checkout <"${release_file}" || return 1
     if [[ "${recorded_commit}" == pending ]]; then
-      echo "Backup paused until the database-compatible application release is verified." >&2
-      return 1
-    fi
-    if [[ "${1:-}" == scheduled ]]; then
+      [[ "${1:-}" != scheduled ]] || return 1
+      commit=unknown
+    elif [[ "${1:-}" == scheduled ]]; then
       commit="${recorded_commit}"
       image="${recorded_image}"
       if [[ -n "${checkout}" ]]; then
         commit="$(git -c safe.directory="${checkout}" --git-dir="${checkout}" rev-parse HEAD)" || return 1
       fi
+    elif [[ -z "${image}" && "${commit}" == "${recorded_commit}" ]]; then
+      image="${recorded_image}"
     elif [[ "${image}" != "${recorded_image}" || ( -z "${checkout}" && "${commit}" != "${recorded_commit}" ) ]]; then
-      echo "Running application differs from the recorded database release." >&2
-      return 1
+      commit=unknown
     fi
   fi
   if ! [[ "${commit}" =~ ^[0-9a-f]{40}$ && "${image}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-    echo "Backup requires a known application revision and image ID." >&2
-    return 1
+    commit=unknown
   fi
+  echo "Opening the working backup repository." >&2
   initialize_repository || return
 
   local snapshot_id tag
   local snapshot_tags=(--tag "${BACKUP_TAG}") keep_tags=()
   local rollback_tag="${BACKUP_ROLLBACK_TAG:-}"
   local previous_tag="${BACKUP_PREVIOUS_ROLLBACK_TAG:-}"
-  if [[ -n "${rollback_tag}" ]]; then
+  if [[ "${commit}" != unknown && -n "${rollback_tag}" ]]; then
     [[ "${rollback_tag}" =~ ^rollback:[0-9a-f]{32}$ ]] || return 1
     [[ -z "${previous_tag}" || "${previous_tag}" =~ ^rollback:[0-9a-f]{32}$ ]] || return 1
     # Older workers that select only BACKUP_TAG cannot prune a rollback snapshot.
     snapshot_tags=(--tag "${ROLLBACK_SCOPE}" --tag "${rollback_tag}")
   fi
-  local release_identity
-  release_identity="$(printf '{"backend": "%s"}' "${image}" | sha256sum)" || return
-  snapshot_tags+=(--tag "release-revision:${commit}" --tag "release-identity:${release_identity%% *}")
+  snapshot_tags+=(--tag "release-revision:${commit}")
+  if [[ "${commit}" != unknown ]]; then
+    local release_identity
+    release_identity="$(printf '{"backend": "%s"}' "${image}" | sha256sum)" || return
+    snapshot_tags+=(--tag "release-identity:${release_identity%% *}")
+  fi
+  echo "Capturing the database snapshot." >&2
   snapshot_id="$(
     backup_stream \
       | restic backup \
@@ -226,7 +241,7 @@ backup_once() (
       | jq -ser 'last | select(.message_type == "summary") | .snapshot_id | strings | select(test("^[0-9a-f]{64}$"))'
   )" || return
 
-  if [[ -n "${rollback_tag}" ]]; then
+  if [[ "${commit}" != unknown && -n "${rollback_tag}" ]]; then
     record_timestamp rollback-tags "$(printf '%s\n' "${previous_tag}" "${rollback_tag}")" || return
   fi
   if [[ -e "${BACKUP_STATUS_DIR}/rollback-tags" ]]; then
@@ -236,16 +251,19 @@ backup_once() (
       keep_tags+=(--keep-tag "${tag}")
     done <"${BACKUP_STATUS_DIR}/rollback-tags"
   fi
+  echo "Applying backup retention." >&2
   restic forget \
     --host "${BACKUP_HOST}" \
     --tag "${BACKUP_TAG}" --tag "${ROLLBACK_SCOPE}" \
     --keep-daily "${BACKUP_KEEP_DAILY:-7}" \
     --keep-weekly "${BACKUP_KEEP_WEEKLY:-4}" \
     --keep-monthly "${BACKUP_KEEP_MONTHLY:-6}" \
-    "${keep_tags[@]}" --prune || return
-  restic check || return
+    "${keep_tags[@]}" --prune >&2 || return
+  echo "Checking working repository integrity." >&2
+  restic check --retry-lock 30s >&2 || return
   copy_repository || return
   record_latest_snapshot || return
+  printf 'BACKUP_SNAPSHOT_REVISION=%s\n' "${commit}"
   printf 'BACKUP_SNAPSHOT_ID=%s\n' "${snapshot_id}"
 )
 
@@ -274,7 +292,8 @@ create_verification_database() {
   return 1
 }
 
-verify_restore() {
+verify_restore() (
+  lock_worker || return
   require_repository
 
   cleanup() {
@@ -313,11 +332,11 @@ verify_restore() {
   echo "Backup restored successfully into temporary database ${VERIFICATION_DB}."
   cleanup
   trap - EXIT INT TERM
-}
+)
 
 list_snapshots() {
   require_repository
-  restic snapshots --host "${BACKUP_HOST}" --tag "${BACKUP_TAG}" --tag "${ROLLBACK_SCOPE}"
+  restic snapshots --no-lock --host "${BACKUP_HOST}" --tag "${BACKUP_TAG}" --tag "${ROLLBACK_SCOPE}"
 }
 
 restore_database() {
@@ -329,6 +348,7 @@ restore_database() {
     echo "Refusing to replace reserved PostgreSQL database ${POSTGRES_DB}." >&2
     exit 1
   fi
+  lock_worker || return
 
   require_repository
   cleanup_restore_file() {
@@ -345,7 +365,7 @@ restore_database() {
     "${BACKUP_RESTORE_SNAPSHOT:-latest}" "${BACKUP_FILENAME}" \
     >"${RESTORE_FILE}"
   pg_restore --list "${RESTORE_FILE}" >/dev/null
-  update_release pause || return 1
+  record_timestamp application-release pending || return 1
 
   dropdb \
     --host "${PGHOST}" \
@@ -393,6 +413,8 @@ watch() {
   if (( retry_interval > backup_interval )); then
     retry_interval="${backup_interval}"
   fi
+  # Startup requests a pre-migration capture as soon as Compose reports the worker running.
+  next_backup_at=$(( $(date -u +%s) + retry_interval ))
   while true; do
     now="$(date -u +%s)"
     if (( now >= next_backup_at )); then

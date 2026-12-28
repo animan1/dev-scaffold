@@ -35,6 +35,10 @@ def snapshot_records(settings, make):
         ],
         check=True,
     )
+    return repository_snapshots(compose)
+
+
+def repository_snapshots(compose):
     return json.loads(
         subprocess.check_output(
             [
