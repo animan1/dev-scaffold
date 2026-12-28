@@ -108,10 +108,14 @@ def test_recovery_uses_one_snapshot_and_stops_on_failure(
     assert record["outcome"] == ("pending" if failure == "restore" else "restored")
 
 
+@pytest.mark.parametrize("environment", ["dev", "prod", "ephemeral"])
 @pytest.mark.parametrize("failure", ["", "snapshot", "download", "confirmation"])
 def test_rollback_validates_pair_before_database_restore(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+    environment: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
+    checkout_source = environment == "dev"
+    if checkout_source and failure == "download":
+        failure = "setup"
     commit = "a" * 40
     snapshot = "b" * 64
     image = "sha256:" + "c" * 64
@@ -120,11 +124,13 @@ def test_rollback_validates_pair_before_database_restore(
     releases.mkdir(parents=True)
     (releases / f"{commit}.env").write_text(f"RELEASE_BACKEND_IMAGE={image}\n")
     state = tmp_path / "state"
-    directory = state / "saved-tenant/prod"
+    directory = state / "saved-tenant" / environment
     directory.mkdir(parents=True, mode=0o700)
     private = tmp_path / "runtime.env"
     private.write_text(
-        f"COMPOSE_PROJECT_NAME=tenant-prod\nDEPLOYMENT_STATE_PATH={directory}\nAPPLICATION_SOURCE=release\n"
+        f"COMPOSE_PROJECT_NAME=tenant-{environment}\nDEPLOYMENT_STATE_PATH={directory}\n"
+        f"APPLICATION_SOURCE={'checkout' if checkout_source else 'release'}\n"
+        "DEV_COMPOSE_PROFILES=--profile backup\n"
     )
     artifacts = "releases/" + "d" * 32
     retained = directory / artifacts
@@ -135,7 +141,7 @@ def test_rollback_validates_pair_before_database_restore(
     (entries / "old.json").write_text(
         json.dumps(
             {
-                "compose_project": "tenant-prod",
+                "compose_project": f"tenant-{environment}",
                 "previous": {
                     "revision": commit,
                     "images": {"backend": image},
@@ -146,19 +152,25 @@ def test_rollback_validates_pair_before_database_restore(
         )
     )
     git = tmp_path / "git"
-    git.write_text('#!/bin/sh\n[ "$1" = status ] || echo "$1" >> "$ROLLBACK_LOG"\n')
+    git.write_text(
+        '#!/bin/sh\ncase "$1" in status) ;; rev-parse) echo /git ;; *) echo "$1" >> "$ROLLBACK_LOG" ;; esac\n'
+    )
     make = tmp_path / "make"
     make.write_text(
         '#!/bin/sh\necho "$1" >> "$ROLLBACK_LOG"\n'
+        'if [ "$ENVIRONMENT" != dev ] && [ "$1" != "verify-$ENVIRONMENT" ]; then\n'
         'case " $* " in *" SCAFFOLD_PROFILE=server-rendered-django "*) ;; *) exit 2 ;; esac\n'
-        'case "$1:$FAILURE" in download:download) exit 1 ;; esac\n'
+        "fi\n"
+        'case "$1:$FAILURE" in download:download|setup:setup) exit 1 ;; esac\n'
     )
     docker = tmp_path / "docker"
     docker.write_text(
         '#!/bin/sh\necho snapshot-check >> "$ROLLBACK_LOG"\n'
-        '[ "$COMPOSE_PROJECT_NAME" = tenant-prod ] || exit 2\n'
+        '[ "$COMPOSE_PROJECT_NAME" = tenant-"$ENVIRONMENT" ] || exit 2\n'
+        'if [ "$ENVIRONMENT" != dev ]; then\n'
         'case " $* " in *" --env-file $RETAINED_MANIFEST "*) ;; *) exit 2 ;; esac\n'
         'case " $* " in *" -f profiles/server-rendered-django/release.compose.yml "*) ;; *) exit 2 ;; esac\n'
+        "fi\n"
         'case " $* " in *" BACKUP_RESTORE_SNAPSHOT=$SNAPSHOT "*) ;; *) exit 2 ;; esac\n'
         'case " $* " in *" run --rm --no-deps --pull never --entrypoint sh "*) ;; *) exit 2 ;; esac\n'
         '[ "$FAILURE" != snapshot ]\n'
@@ -172,12 +184,14 @@ def test_rollback_validates_pair_before_database_restore(
     monkeypatch.setenv("RETAINED_MANIFEST", str(retained / "release.env"))
     monkeypatch.setenv("SNAPSHOT", snapshot)
     monkeypatch.setenv("FAILURE", failure)
-    confirm = "" if failure == "confirmation" else "rollback-prod"
+    monkeypatch.setenv("ENVIRONMENT", environment)
+    confirm = "rollback-other" if failure == "confirmation" else f"rollback-{environment}"
     result = subprocess.run(
         [
             "python3",
-            str(ROOT / "scripts/rollback_prod.py"),
+            str(ROOT / "scripts/rollback.py"),
             str(make),
+            environment,
             "--common-env-file",
             str(ROOT / "deploy/.env.common"),
             "--env-file",
@@ -193,15 +207,16 @@ def test_rollback_validates_pair_before_database_restore(
     expected = {
         "confirmation": [],
         "snapshot": ["snapshot-check"],
+        "setup": ["snapshot-check", "switch", "setup"],
         "download": ["snapshot-check", "switch", "download"],
         "": [
             "snapshot-check",
             "switch",
-            "download",
-            "image-check",
-            ".check-up-prod",
-            "restore-prod",
-            "up-prod",
+            *(["setup"] if checkout_source else ["download", "image-check"]),
+            f".check-up-{environment}",
+            f"restore-{environment}",
+            f"up-{environment}",
+            f"verify-{environment}",
         ],
     }
     assert (log.read_text().splitlines() if log.exists() else []) == expected[failure]
@@ -1096,6 +1111,17 @@ def test_standalone_migration_respects_backup_configuration(
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     monkeypatch.setenv("DOCKER_LOG", str(log))
     monkeypatch.setenv("BACKUP_FAILS", str(int(backup_mode == "fails")))
+    history_entries = []
+    if environment == "dev" and backup_mode == "enabled":
+        previous = {
+            "compose_project": "migration-test-dev",
+            "revision": "d" * 40,
+            "outcome": "succeeded",
+        }
+        entries = directory / "deployments"
+        entries.mkdir(parents=True)
+        (entries / "0.json").write_text(json.dumps(previous))
+        history_entries.append(previous)
     monkeypatch.delenv("DOCKER_DEFAULT_PLATFORM", raising=False)
     monkeypatch.setenv(
         "COMPOSE_JSON",
@@ -1133,9 +1159,13 @@ def test_standalone_migration_respects_backup_configuration(
     assert ("backup once" in calls) == backup
     assert "collectstatic" not in calls
     assert not any(line.endswith("up -d --no-build") for line in calls.splitlines())
-    (record,) = (directory / "deployments").glob("*.json")
+    record = max((directory / "deployments").glob("*.json"))
     entry = json.loads(record.read_text())
     assert entry["operation"] == "migrate"
+    if history_entries:
+        assert entry["previous"] == {"revision": "d" * 40}
+        assert f"BACKUP_RELEASE_REVISION={'d' * 40}" in calls
+        assert f"BACKUP_ROLLBACK_TAG={entry['rollback_tag']}" in calls
     history = subprocess.check_output(
         [
             "make",
@@ -1146,7 +1176,7 @@ def test_standalone_migration_respects_backup_configuration(
         cwd=ROOT,
         text=True,
     )
-    assert json.loads(history) == [entry]
+    assert json.loads(history) == [*history_entries, entry]
     if backup_mode == "fails":
         assert "app.manage migrate" not in calls
         assert entry["outcome"] == "failed"

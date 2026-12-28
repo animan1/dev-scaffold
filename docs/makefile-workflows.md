@@ -292,20 +292,24 @@ make history-prod
 make rollback-prod CONFIRM=rollback-prod
 ```
 
-Run `make verify-prod` separately to exercise the configured HTTPS endpoint.
+Use `make rollback-dev CONFIRM=rollback-dev` or
+`make rollback-ephemeral CONFIRM=rollback-ephemeral` for the corresponding
+environment. Each target requires a clean checkout and a recorded pair from
+a revision change with backups enabled. Rollback runs `verify-<env>` after
+the database restore and application deployment succeed.
 
-Rollback uses automatically retained local release artifacts and the recorded
-snapshot pair, not the latest published release or scheduled backup. For a
-different recovery point, inspect `history-prod` and `snapshots-prod`, then supply
+Production and ephemeral rollback check retained release artifacts and image
+identities. Development runs `make setup` at the previous Git revision. Commit
+source changes before migration because Git cannot recover uncommitted edits.
+For a different recovery point, inspect `history-prod` and `snapshots-prod`, then supply
 both the full revision and compatible snapshot explicitly:
 
 ```sh
 make rollback-prod CONFIRM=rollback-prod RELEASE_REVISION=REVISION BACKUP_SNAPSHOT=SNAPSHOT_ID
 ```
 
-The selected release supplies matching deployment source and recorded images.
-Restore stops application writers
-and replaces the database with the selected snapshot, discarding subsequent
+Restore stops application writers and replaces the database with the selected
+snapshot, discarding subsequent
 database writes. Startup uses the normal migration workflow for that revision.
 Configuration and volumes retain their identity. This is an explicit database
 recovery, not a reversal of migrations. If the current schema and data are known
@@ -330,9 +334,8 @@ remains in history.
 
 `make restore-prod BACKUP_SNAPSHOT=SNAPSHOT_ID CONFIRM=restore-prod` selects
 the snapshot for an intentional database replacement. It leaves the release
-checkout and deployment history as they were. The `rollback-prod` workflow
-above describes the planned command for applying the revision and snapshot
-together.
+checkout and deployment history as they were. Use `rollback-prod` above to
+apply the revision and snapshot together.
 
 ## 6. Disaster recovery on a new host
 

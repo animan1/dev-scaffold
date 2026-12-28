@@ -188,10 +188,13 @@ clean: ## Remove regenerable tool caches
 	find . -name "*.pyc" -delete
 	rm -rf backend/.pytest_cache backend/.mypy_cache
 
-.PHONY: rollback-prod
+.PHONY: rollback-dev rollback-prod rollback-ephemeral
+rollback-dev: ## Restore the previous development revision and snapshot; requires CONFIRM=rollback-dev
 rollback-prod: ## Restore the previous production release and snapshot; requires CONFIRM=rollback-prod
-	@python3 "$(SCAFFOLD_ROOT)scripts/rollback_prod.py" "$(MAKE_COMMAND)" \
-		--common-env-file "$(COMMON_ENV_FILE)" --env-file "$(PROD_ENV_FILE)" --confirm "$(CONFIRM)" \
+rollback-ephemeral: ## Restore the previous ephemeral release and snapshot; requires CONFIRM=rollback-ephemeral
+rollback-dev rollback-prod rollback-ephemeral: rollback-%:
+	@python3 "$(SCAFFOLD_ROOT)scripts/rollback.py" "$(MAKE_COMMAND)" $* \
+		--common-env-file "$(COMMON_ENV_FILE)" --env-file "$($(ENV)_ENV_FILE)" --confirm "$(if $(filter command,$(origin CONFIRM)),$(CONFIRM))" \
 		$(if $(filter command environment,$(origin RELEASE_REVISION)),--revision "$(RELEASE_REVISION)") \
 		$(if $(filter command environment,$(origin BACKUP_SNAPSHOT)),--snapshot "$(BACKUP_SNAPSHOT)")
 
