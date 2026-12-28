@@ -117,8 +117,6 @@ def _project_checkout(tmp_path: Path, enabled: bool, profile: str) -> dict[str, 
     _production_checkout(tmp_path)
     _production_common(tmp_path, profile)
     deploy = tmp_path / "deploy"
-    common = deploy / ".env.common"
-    common.write_text(common.read_text() + f"\nREMOTE_DB_TUNNEL={int(enabled)}\n")
     for name in (".env.prod.example", "setup-env.sh"):
         shutil.copyfile(ROOT / "deploy" / name, deploy / name)
     shutil.copytree(TUNNEL, deploy / "remote-db")
@@ -127,6 +125,7 @@ def _project_checkout(tmp_path: Path, enabled: bool, profile: str) -> dict[str, 
     settings += "POSTGRES_USER=postgres\nPOSTGRES_PASSWORD=postgres\nPOSTGRES_DB=app\n"
     if enabled:
         settings += (
+            "REMOTE_DB_TUNNEL=1\n"
             "REMOTE_DB_SSH_HOST=db.example.com\nREMOTE_DB_SSH_USER=operator\n"
             f"REMOTE_DB_SSH_IDENTITY_FILE={tmp_path}/identity\n"
             f"REMOTE_DB_SSH_KNOWN_HOSTS_FILE={tmp_path}/known_hosts\n"
@@ -145,7 +144,9 @@ def _project_checkout(tmp_path: Path, enabled: bool, profile: str) -> dict[str, 
 
 @pytest.mark.parametrize("enabled", [False, True])
 @pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-def test_project_setting_drives_bare_commands(tmp_path: Path, enabled: bool, profile: str) -> None:
+def test_private_setting_selects_production_tunnel(
+    tmp_path: Path, enabled: bool, profile: str
+) -> None:
     environment = _project_checkout(tmp_path, enabled, profile)
     result = subprocess.run(
         [
@@ -173,6 +174,33 @@ def test_project_setting_drives_bare_commands(tmp_path: Path, enabled: bool, pro
         assert "migrate" not in " ".join(app.get("command") or [])
     assert not (tmp_path / "identity").exists()
     assert not (tmp_path / "known_hosts").exists()
+
+
+def test_remote_production_keeps_development_local(tmp_path: Path) -> None:
+    environment = _project_checkout(tmp_path, True, "server-rendered-django")
+    deploy = tmp_path / "deploy"
+    compose = Path("profiles/server-rendered-django/compose.yml")
+    shutil.copyfile(ROOT / compose, tmp_path / compose)
+    local = "postgresql://app:example@db:5432/app"
+    (deploy / ".env.dev").write_text(f"DATABASE_URL={local}\n")
+    for env in ("prod", "dev"):
+        config = subprocess.check_output(
+            [
+                "make",
+                "-f",
+                str(ROOT / "Makefile"),
+                f"COMMON_ENV_FILE={deploy / '.env.common'}",
+                f"{env.upper()}_ENV_FILE={deploy / f'.env.{env}'}",
+                f".{env}-compose-config",
+            ],
+            cwd=tmp_path,
+            env=environment,
+            text=True,
+        )
+        services = json.loads(config)["services"]
+        assert ("remote-db-tunnel" in services) == (env == "prod")
+        if env == "dev":
+            assert services["app"]["environment"]["DATABASE_URL"] == local
 
 
 @pytest.mark.parametrize("missing", [None, "REMOTE_DB_SSH_HOST", "REMOTE_DB_SSH_IDENTITY_FILE"])
@@ -219,6 +247,8 @@ def test_fresh_remote_production_setup(tmp_path: Path, mode: str) -> None:
     environment = _project_checkout(tmp_path, True, "react-vite")
     private = tmp_path / "deploy/.env.prod"
     private.unlink()
+    template = tmp_path / "deploy/.env.prod.example"
+    template.write_text(template.read_text().replace("REMOTE_DB_TUNNEL=0", "REMOTE_DB_TUNNEL=1"))
     (tmp_path / "identity").write_text("existing identity")
     (tmp_path / "known_hosts").write_text("existing host keys")
     command = [
@@ -226,6 +256,7 @@ def test_fresh_remote_production_setup(tmp_path: Path, mode: str) -> None:
         "-f",
         str(ROOT / "Makefile"),
         "COMMON_ENV_FILE=deploy/.env.common",
+        f"PREPARE_EXAMPLE={template}",
         "prepare-prod",
     ]
     secret_url = "postgresql://operator:private-password@remote-db-tunnel:5432/remote"

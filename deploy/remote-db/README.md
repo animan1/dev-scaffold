@@ -6,12 +6,12 @@ network, without publishing a host port.
 
 ## Project configuration and host inputs
 
-In a derived application's committed `deploy/.env.common`, set
-`REMOTE_DB_TUNNEL=1`. The shared Compose resolver selects the tunnel and the
+Set `REMOTE_DB_TUNNEL=1` in the private file for the environment that uses SSH.
+For example, enable it in `deploy/.env.prod` on a local production deployment
+and leave `deploy/.env.dev` at `REMOTE_DB_TUNNEL=0` to keep development local.
+The shared Compose resolver selects the tunnel and the
 shared `consumer.compose.yml` settings through a service-name adapter (`backend`
 or `app`). The shared definition does not create another runtime service.
-This is project topology, configured once and committed with the project;
-no `.local` Make settings or copied Compose files are required.
 
 Host-specific SSH endpoints and key paths belong in private env files. The
 example inputs in [`backend/.env.example`](../../backend/.env.example) do not
