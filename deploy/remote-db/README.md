@@ -1,73 +1,66 @@
 # Remote PostgreSQL over SSH
 
-The optional `remote-db-tunnel` service uses the application's Compose project.
-One container serves the application's consumers on its Compose
-network, without publishing a host port.
+The deployment running PostgreSQL owns migrations, backups and restores.
+The client runs application code against that same database. Application writes
+affect live data. Use a client role with only the application permissions it
+needs and deploy compatible schema changes on the database host first.
 
-## Project configuration and host inputs
+## Database host (DigitalOcean)
 
-Set `REMOTE_DB_TUNNEL=1` in the private file for the environment that uses SSH.
-For example, enable it in `deploy/.env.prod` on a local production deployment
-and leave `deploy/.env.dev` at `REMOTE_DB_TUNNEL=0` to keep development local.
-The shared Compose resolver selects the tunnel and the
-shared `consumer.compose.yml` settings through a service-name adapter (`backend`
-or `app`). The shared definition does not create another runtime service.
+Use the existing production checkout, project name, database volume and release
+on the SSH server. In its private `deploy/.env.prod`, set:
 
-Host-specific SSH endpoints and key paths belong in private env files. The
-example inputs in [`backend/.env.example`](../../backend/.env.example) do not
-affect ordinary local databases while `REMOTE_DB_TUNNEL` is `0` (the default).
-When enabled, interactive `make prepare-prod` prompts for missing/invalid SSH
-inputs and a `DATABASE_URL` using `remote-db-tunnel:5432`. It saves the selections
-privately, hides the URL while entering credentials, and retries invalid entries
-until valid or aborted. Key and known-hosts paths must be existing readable files.
-Unattended setup requires these inputs upfront and fails by field name otherwise.
-`REMOTE_DB_SSH_PORT`
-defaults to `22`; `REMOTE_DB_HOST` and `REMOTE_DB_PORT` default to
-`127.0.0.1:15432`, as seen from the SSH server. The Makefile supplies the checkout
-build context. Preparation never starts containers or contacts the remote database.
-
-For release environments, provision the image built from
-`deploy/remote-db/Dockerfile` using the checkout root as its build context.
-Supply its pinned image ID or repository digest as `REMOTE_DB_IMAGE` in the
-private environment file. Release startup requires that exact image locally.
-With the release manifest and application images already available, run:
-
-```sh
-make prepare-prod
-make up-prod
-make logs-prod
-make down-prod
+```dotenv
+REMOTE_DB_TUNNEL=0
+REMOTE_DB_LOOPBACK_PORT=15432
 ```
 
-Preparation validates the resolved private configuration.
-The application waits for a healthy tunnel.
-Shutdown preserves volumes and does not stop the remote database. Keep the same
-Compose project identity. A monitor or other database consumer needs the same
-healthy-tunnel dependency. Configure backup ownership explicitly: the existing
-local `db` backup does not protect the selected remote database.
+Run `make prepare-prod`, then `make up-prod-db` and `make ps-prod`.
+Schedule this for a maintenance window because changing the port mapping can
+recreate the database container and interrupt connections. Check the database
+row for `127.0.0.1:15432->5432/tcp`. A bare `5432/tcp` does not give the
+host's SSH server a loopback destination. Keep the same project and volume.
 
-For development with either application profile, put host inputs in private
-`deploy/.env.dev`, then use `make prepare-dev`, `make setup`, `make up-dev`,
-`make ps-dev`, `make logs-dev` and `make down-dev`.
-Both profiles inherit their ordinary startup command; migrations remain explicit.
-Health checks verify PostgreSQL readiness through SSH, not
-database credentials or schema compatibility. Application-specific migration
-policy remains with the downstream app.
+Authorize the client's public key for TCP forwarding to `127.0.0.1:15432` on
+this server. Verify the server host key independently and record it in the
+client's SSH known-hosts file. PostgreSQL needs no public port or public
+firewall rule. The SSH server connects to its own loopback address.
 
-If the remote database is the scaffold's existing `db` service, add
-`deploy/remote-db/listen.compose.yml` to that host's existing Compose file list.
-It publishes only `127.0.0.1:${REMOTE_DB_LOOPBACK_PORT:-15432}:5432`, preserving
-the existing database volume and configuration. An already accessible remote
-PostgreSQL endpoint needs no server-side scaffold overlay.
+## Application client
 
-The key and verified `known_hosts` file are read-only bind mounts. Missing files
-fail rather than creating directories. Strict host verification, noninteractive
-authentication and forwarding failure checks are mandatory. Prefer a dedicated
-SSH identity restricted to forwarding to the selected database address/port.
-Host infrastructure owns SSH authorization and firewall policy.
+In the client's private `deploy/.env.prod`, set `REMOTE_DB_TUNNEL=1` and remove
+any `REMOTE_DB_LOOPBACK_PORT` entry. Leave `deploy/.env.dev` at
+`REMOTE_DB_TUNNEL=0` to keep development local.
 
-The tunnel provides transport privacy, not data isolation: clients can change
-real remote data. Use compatible application/schema versions, restrict database
-permissions and side effects, and never run candidate migrations against a live
-database without its normal deployment authorization. A tunnel outage interrupts
-client connections; stopping the consuming stack cannot stop the remote database.
+1. Set `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DB` for the remote
+   application role and database. Replace any locally generated credentials.
+   Compose derives the tunnel URL and passes credentials through `PGUSER` and
+   `PGPASSWORD`. Leave the local `DATABASE_URL` alone.
+2. Run `make prepare-prod`. Supply the SSH hostname without a URL scheme and
+   the SSH username. Accept the suggested OpenSSH files when appropriate or
+   enter readable paths. The identity is the private key. The separate
+   known-hosts file contains the verified server key. Unattended preparation
+   requires the four `REMOTE_DB_SSH_*` inputs shown in
+   [the production example](../.env.prod.example).
+3. Run `make build-remote-db` on the client and save the printed
+   `sha256:…` as `REMOTE_DB_IMAGE` in the private file. A preloaded image
+   pinned by repository digest also works. Preparation can precede this step.
+4. With the application release manifest and images available, run
+   `make up-prod`, then `make ps-prod` and `make logs-prod`. The application
+   and monitor share one tunnel. Startup waits for PostgreSQL through SSH.
+   Use `make down-prod` to stop the client.
+
+The default SSH port is 22. For a different server loopback port, match
+`REMOTE_DB_PORT` on the client to `REMOTE_DB_LOOPBACK_PORT` on the server.
+For development, use `deploy/.env.dev`, `make prepare-dev`, `make setup`
+and `make up-dev`. Setup builds the development tunnel image.
+
+## Maintenance
+
+Run `make migrate-prod`, `make backup-prod` and restore, recovery and rollback
+commands on the database host. Tunnel clients reject these operations.
+Client startup skips migrations and pre-migration snapshots and excludes the
+local database and backup worker even when the common backup profile is enabled.
+The tunnel readiness check does not validate the application password or schema.
+Use a database role that also enforces these restrictions for direct SQL and
+custom management commands.

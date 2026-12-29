@@ -298,10 +298,11 @@ their profile-owned Nginx release topology and should retain that boundary.
 
 ### Optional remote database
 
-The [remote database configuration](deploy/remote-db/README.md) adds a shared
-SSH tunnel container to an existing Compose stack. It supports any remote
-PostgreSQL database, independent of environment. Use the application's existing
-lifecycle commands; no additional Make profile or tunnel targets are required.
+The [remote database configuration](deploy/remote-db/README.md) connects an
+application to another scaffold deployment through SSH. The database host
+publishes PostgreSQL on loopback and owns migrations, backups and restores.
+Enable the tunnel per environment to keep development local while a production
+client uses the remote database.
 
 ### PostgreSQL access from the deployment host
 
