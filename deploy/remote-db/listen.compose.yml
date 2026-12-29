@@ -1,0 +1,4 @@
+services:
+  db:
+    ports:
+      - "127.0.0.1:${POSTGRES_LOOPBACK_PORT:?Set POSTGRES_LOOPBACK_PORT}:5432"

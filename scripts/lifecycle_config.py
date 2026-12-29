@@ -75,6 +75,7 @@ class ComposeSettings:
     host_ingress: bool
     public_host: str
     monitoring: bool
+    postgres_listener: bool = False
 
     @property
     def compose_project(self):
@@ -86,7 +87,7 @@ class ComposeSettings:
 def load_compose_settings(common, private, manifest=None):
     keys = (
         "SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE", "DATABASE_URL", "DEV_COMPOSE_PROFILES",
-        "HOST_INGRESS", "HOST_INGRESS_HOST", "MONITORING",
+        "HOST_INGRESS", "HOST_INGRESS_HOST", "MONITORING", "POSTGRES_LOOPBACK_PORT",
         "APPLICATION_SOURCE", "COMPOSE_PROJECT_NAME", "DEPLOYMENT_STATE_PATH", "REQUIRE_RELEASE_VALIDATION",
     )
     values = load_inputs(common, private, keys) if private else read_inputs(common, keys)
@@ -94,6 +95,9 @@ def load_compose_settings(common, private, manifest=None):
     backup = require_input(values, "SCAFFOLD_BACKUP_PROFILE", common, private)
     if profile not in APPLICATIONS or backup not in BACKUPS:
         raise ValueError("Unknown scaffold application or backup profile")
+    listener = values.get("POSTGRES_LOOPBACK_PORT", "")
+    if listener:
+        require_port(listener, "POSTGRES_LOOPBACK_PORT")
     return ComposeSettings(
         common=common,
         private=private,
@@ -109,6 +113,7 @@ def load_compose_settings(common, private, manifest=None):
         host_ingress=values.get("HOST_INGRESS") == "1",
         public_host=values.get("HOST_INGRESS_HOST", ""),
         monitoring=values.get("MONITORING") == "1",
+        postgres_listener=bool(listener),
     )
 
 

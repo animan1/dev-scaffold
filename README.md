@@ -296,6 +296,15 @@ Compose identity, release registry, CSP additions, and application-specific
 promotion or backup checks in the child. Server-rendered children already use
 their profile-owned Nginx release topology and should retain that boundary.
 
+### PostgreSQL access from the deployment host
+
+To forward SSH connections to the existing production database, set
+`POSTGRES_LOOPBACK_PORT=15432` in that host's private `deploy/.env.prod`.
+Keep the same project and volume. Run `make prepare-prod`, `make up-prod-db`
+and `make ps-prod` during a maintenance window. Changing the port mapping can
+interrupt connections. Expect `127.0.0.1:15432->5432/tcp` on the database row.
+Leave the setting unset to keep PostgreSQL internal to Compose.
+
 ### Optional operational and dead-man monitoring
 
 The scaffold's Django `app.monitoring` architecture provides persisted check

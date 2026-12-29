@@ -13,7 +13,7 @@ EXTERNAL_MONITORING_FILE = "deploy/docker-compose.external-monitoring.yml"
 
 def compose_files(
     profile, backup_profile, *, development=False, postgres=False,
-    development_backup=False, host_ingress=False, monitoring=None,
+    development_backup=False, host_ingress=False, monitoring=None, postgres_listener=False,
 ):
     django = "profiles/server-rendered-django"
     backup = "profiles/immutable-backup"
@@ -23,6 +23,8 @@ def compose_files(
             files = [f"{django}/compose.yml"]
         elif postgres:
             files.append("deploy/docker-compose.dev-postgres.yml")
+        elif postgres_listener:
+            raise ValueError("POSTGRES_LOOPBACK_PORT requires a local PostgreSQL service.")
     elif profile == "server-rendered-django":
         files = [f"{django}/release.compose.yml"]
         if not host_ingress:
@@ -38,6 +40,8 @@ def compose_files(
         files.extend((f"{backup}/compose.yml", f"{backup}/publication.compose.yml"))
         overlay = "development" if development else "monitor"
         files.append(f"{backup}/{overlay}.compose.yml")
+    if postgres_listener:
+        files.append("deploy/remote-db/listen.compose.yml")
     return files
 
 
@@ -48,6 +52,7 @@ def configured_files(settings, development):
         host_ingress=settings.host_ingress, postgres=settings.postgres,
         monitoring=EXTERNAL_MONITORING_FILE if monitoring else None,
         development_backup="backup" in settings.development_profiles,
+        postgres_listener=settings.postgres_listener,
     )
     return files, monitoring
 
