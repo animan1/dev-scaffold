@@ -27,8 +27,9 @@ def validate_application(settings, config):
 
 
 def database_command(compose, services):
-    if "db" in services:
-        return [*compose, "up", "-d", "--wait", "--no-build", "--pull", "never", "db"]
+    database = "remote-db-tunnel" if "remote-db-tunnel" in services else "db"
+    if database in services:
+        return [*compose, "up", "-d", "--wait", "--no-build", "--pull", "never", database]
     return None
 
 
@@ -38,6 +39,7 @@ def application_command(compose, settings, *arguments):
 
 
 def migrate(settings):
+    settings.require_local_database()
     compose = compose_command(settings)
     directory = validate_state_path(settings.state_path)
     verify_deployment_state(directory)

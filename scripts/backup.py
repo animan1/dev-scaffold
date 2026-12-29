@@ -82,6 +82,7 @@ def disabled_backup_message(settings):
 
 
 def backup_runtime(settings, *, compose=None):
+    settings.require_local_database()
     if compose is None:
         compose = compose_command(settings)
     config = json.loads(subprocess.check_output([*compose, "config", "--format", "json"], text=True))

@@ -128,6 +128,7 @@ def rollback(options):
         "commit changes before rollback",
     )
     settings = load_compose_settings(options.common_env_file, options.env_file)
+    settings.require_local_database()
     directory = validate_state_path(settings.state_path)
     verify_deployment_state(directory)
     entries = directory / "deployments"
