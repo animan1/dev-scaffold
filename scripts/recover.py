@@ -19,6 +19,7 @@ def recover(options):
     require(options.confirm == f"recover-{env}", f"Run make recover-{env} CONFIRM=recover-{env}")
     require(not output("git", "status", "--porcelain=v1"), "Commit changes before recovery.")
     settings = load_compose_settings(options.common_env_file, options.env_file)
+    settings.require_local_database()
 
     def run(target, *args):
         subprocess.run([options.make, target, *args], check=True)

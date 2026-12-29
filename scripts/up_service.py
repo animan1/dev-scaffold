@@ -58,6 +58,8 @@ def require_backup_dependencies(compose):
 
 
 def up_service(settings, service, *, check_only=False):
+    if service in ("backup", "db"):
+        settings.require_local_database()
     profile = PROFILES[settings.profile]
     if service == profile.application:
         return up(settings, check_only=check_only, service=service)

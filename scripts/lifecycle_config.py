@@ -75,7 +75,12 @@ class ComposeSettings:
     host_ingress: bool
     public_host: str
     monitoring: bool
+    remote_db: bool = False
     postgres_listener: bool = False
+
+    def require_local_database(self):
+        if self.remote_db:
+            raise ValueError("Run database maintenance on the database host. This environment uses an SSH tunnel.")
 
     @property
     def compose_project(self):
@@ -87,7 +92,7 @@ class ComposeSettings:
 def load_compose_settings(common, private, manifest=None):
     keys = (
         "SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE", "DATABASE_URL", "DEV_COMPOSE_PROFILES",
-        "HOST_INGRESS", "HOST_INGRESS_HOST", "MONITORING", "POSTGRES_LOOPBACK_PORT",
+        "HOST_INGRESS", "HOST_INGRESS_HOST", "MONITORING", "REMOTE_DB_TUNNEL", "POSTGRES_LOOPBACK_PORT",
         "APPLICATION_SOURCE", "COMPOSE_PROJECT_NAME", "DEPLOYMENT_STATE_PATH", "REQUIRE_RELEASE_VALIDATION",
     )
     values = load_inputs(common, private, keys) if private else read_inputs(common, keys)
@@ -95,16 +100,21 @@ def load_compose_settings(common, private, manifest=None):
     backup = require_input(values, "SCAFFOLD_BACKUP_PROFILE", common, private)
     if profile not in APPLICATIONS or backup not in BACKUPS:
         raise ValueError("Unknown scaffold application or backup profile")
+    remote = values.get("REMOTE_DB_TUNNEL", "0")
+    if remote not in ("0", "1"):
+        raise ValueError("REMOTE_DB_TUNNEL must be 0 or 1")
     listener = values.get("POSTGRES_LOOPBACK_PORT", "")
     if listener:
         require_port(listener, "POSTGRES_LOOPBACK_PORT")
+        if remote == "1":
+            raise ValueError("Set POSTGRES_LOOPBACK_PORT only on the host running PostgreSQL.")
     return ComposeSettings(
         common=common,
         private=private,
         manifest=manifest,
         state_path=Path(values["DEPLOYMENT_STATE_PATH"]) if values.get("DEPLOYMENT_STATE_PATH") else None,
         profile=profile,
-        backup_profile=backup,
+        backup_profile="none" if remote == "1" else backup,
         application_source=values.get("APPLICATION_SOURCE", ""),
         require_release_validation=values.get("REQUIRE_RELEASE_VALIDATION", ""),
         _compose_project=values.get("COMPOSE_PROJECT_NAME", ""),
@@ -113,6 +123,7 @@ def load_compose_settings(common, private, manifest=None):
         host_ingress=values.get("HOST_INGRESS") == "1",
         public_host=values.get("HOST_INGRESS_HOST", ""),
         monitoring=values.get("MONITORING") == "1",
+        remote_db=remote == "1",
         postgres_listener=bool(listener),
     )
 

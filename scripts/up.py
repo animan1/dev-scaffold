@@ -36,6 +36,8 @@ def up(settings, *, check_only=False, service=None):
         fcntl.flock(lock, fcntl.LOCK_EX)
         config = json.loads(subprocess.check_output([*compose, "config", "--format", "json"], text=True))
         services = config["services"]
+        if settings.remote_db and ("remote-db-tunnel" not in services or "db" in services or "backup" in services):
+            raise ConfigurationError("A database client requires the tunnel and cannot run a local database or backup worker.")
         runtime = validate_application(settings, config)
         prepare_backup_paths(config, fix=False)
         if settings.manifest is None:
@@ -44,7 +46,8 @@ def up(settings, *, check_only=False, service=None):
         commands = []
         if not check_only:
             commands.append(application_command(compose, settings, "check", *(("--deploy",) if settings.manifest else ())))
-            commands.append(application_command(compose, settings, "migrate"))
+            if not settings.remote_db:
+                commands.append(application_command(compose, settings, "migrate"))
             if any(mount.get("target") == "/static" for mount in services[profile.application].get("volumes", ())):
                 commands.append(application_command(compose, settings, "collectstatic", "--noinput", "--clear"))
             command = [*compose, "up", "-d"]
