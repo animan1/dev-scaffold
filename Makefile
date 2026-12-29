@@ -79,6 +79,10 @@ setup: .setup-images ## Prepare Docker development dependencies from committed l
 	$(COMPOSE_DEV) build
 	$(COMPOSE_DEV) pull --ignore-buildable --policy missing
 
+.PHONY: build-remote-db
+build-remote-db: ## Build the SSH client image and print its local ID for REMOTE_DB_IMAGE
+	@docker build --quiet -f deploy/remote-db/Dockerfile .
+
 .PHONY: build
 RELEASE_RUNTIME_FILES = $$($(COMPOSE_FILE_RESOLVER) --env-file "$(PROD_ENV_FILE)")
 build: ## Build and record production images and prepare pinned runtime dependencies
