@@ -533,29 +533,37 @@ def validate(
     application = services[application_service]["environment"]
     if host_ingress:
         validate_ingress(config, application, public_host=public_host)
-    if dev and urlsplit(application.get("DATABASE_URL") or "").scheme in ("", "sqlite", "sqlite3"):
+    remote = "remote-db-tunnel" in services
+    url = urlsplit(application.get("DATABASE_URL") or "")
+    if dev and not remote and url.scheme in ("", "sqlite", "sqlite3"):
         if "backup" in services:
             raise ConfigurationError("Development backups require PostgreSQL.")
         return
-    database = services["db"]["environment"]
+    if remote:
+        database = application
+        credentials = ("PGUSER", "PGPASSWORD")
+    else:
+        database = services["db"]["environment"]
+        credentials = ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
     for environment, names in (
-        (database, ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")),
+        (database, credentials),
         (application, ("DJANGO_SECRET_KEY", "DJANGO_ALLOWED_HOSTS", "DATABASE_URL")),
     ):
         for name in names:
             if not str(environment.get(name) or "").strip():
                 raise ConfigurationError(f"Missing required production input: {name}")
-    url = urlsplit(application["DATABASE_URL"])
     if (
         url.scheme not in ("postgres", "postgresql")
         or not url.hostname
-        or not url.username
-        or not url.password
+        or (not remote and not (url.username and url.password))
         or not url.path.strip("/")
         or url.port == 0
     ):
         raise ConfigurationError("Invalid production input: DATABASE_URL")
-    if url.hostname == "db" and (
+    if remote:
+        if url.hostname != "remote-db-tunnel" or url.port != 5432 or url.username is not None:
+            raise ConfigurationError("The application must connect through remote-db-tunnel:5432")
+    elif url.hostname == "db" and (
         unquote(url.username) != database["POSTGRES_USER"]
         or unquote(url.password) != database["POSTGRES_PASSWORD"]
         or unquote(url.path[1:]) != database["POSTGRES_DB"]

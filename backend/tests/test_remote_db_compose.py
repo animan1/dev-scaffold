@@ -1,3 +1,4 @@
+import importlib
 import json
 import os
 import shutil
@@ -16,7 +17,7 @@ TUNNEL = ROOT / "deploy/remote-db"
     "base", ["deploy/docker-compose.dev.yml", "profiles/server-rendered-django/compose.yml"]
 )
 def test_remote_db_overlay_uses_existing_application_stack(
-    base: str, tmp_path: Path, release: bool
+    base: str, tmp_path: Path, release: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     if not shutil.which("docker"):
         pytest.skip("Docker CLI required for Compose configuration validation")
@@ -58,6 +59,9 @@ def test_remote_db_overlay_uses_existing_application_stack(
         text=True,
     )
     assert result.returncode == 0, result.stderr
+    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
+    validation = importlib.import_module("validate_prod_config")
+
     config = json.loads(result.stdout)
     services = config["services"]
     assert "db" not in services
@@ -86,3 +90,14 @@ def test_remote_db_overlay_uses_existing_application_stack(
         assert mount["type"] == "bind" and mount["read_only"]
         assert not mount.get("bind", {}).get("create_host_path", False)
     assert not list(tmp_path.iterdir())  # config must not create missing key paths
+
+    validation.validate(config, consumers[0], interactive=False, dev=not release)
+    application = services[consumers[0]]["environment"]
+    for endpoint in ("db:5432", "remote-db-tunnel:6543", "user:password@remote-db-tunnel:5432"):
+        application["DATABASE_URL"] = f"postgresql://{endpoint}/app"
+        with pytest.raises(validation.ConfigurationError, match="remote-db-tunnel:5432"):
+            validation.validate(config, consumers[0], interactive=False, dev=not release)
+    application["DATABASE_URL"] = "postgresql://remote-db-tunnel:5432/app"
+    application.pop("PGPASSWORD")
+    with pytest.raises(validation.ConfigurationError, match="PGPASSWORD"):
+        validation.validate(config, consumers[0], interactive=False, dev=not release)
