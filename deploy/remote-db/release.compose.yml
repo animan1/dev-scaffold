@@ -1,0 +1,4 @@
+services:
+  remote-db-tunnel:
+    build: !reset null
+    image: ${REMOTE_DB_IMAGE:?Set REMOTE_DB_IMAGE to the pinned tunnel image}
