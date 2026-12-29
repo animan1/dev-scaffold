@@ -80,11 +80,12 @@ def test_private_setting_selects_production_tunnel(
         assert "backup-init" not in services
         assert "db" not in app["depends_on"]
         for consumer in (app, services["monitor"]):
-            assert (
-                consumer["environment"]["DATABASE_URL"] == "postgresql://remote-db-tunnel:5432/app"
-            )
-            assert consumer["environment"]["PGUSER"] == "postgres"
-            assert consumer["environment"]["PGPASSWORD"] == "postgres"
+            assert "DATABASE_URL" not in consumer["environment"]
+            assert consumer["environment"]["POSTGRES_HOST"] == "remote-db-tunnel"
+            for key in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"):
+                assert consumer["environment"][key] == (
+                    "app" if key == "POSTGRES_DB" else "postgres"
+                )
             assert "db" not in consumer["depends_on"]
             assert consumer["depends_on"]["remote-db-tunnel"]["condition"] == "service_healthy"
         assert "migrate" not in " ".join(app.get("command") or [])
@@ -128,9 +129,10 @@ def test_remote_db_maintenance_stays_on_database_host(tmp_path: Path) -> None:
         "RELEASE_REVISION": revision,
         "DJANGO_SECRET_KEY": "example",
         "DJANGO_ALLOWED_HOSTS": "127.0.0.1",
-        "DATABASE_URL": "postgresql://remote-db-tunnel:5432/app",
-        "PGUSER": "app",
-        "PGPASSWORD": "fake",
+        "POSTGRES_HOST": "remote-db-tunnel",
+        "POSTGRES_DB": "app",
+        "POSTGRES_USER": "app",
+        "POSTGRES_PASSWORD": "fake",
     }
     services["nginx"]["ports"] = [{"host_ip": "127.0.0.1", "published": "19080"}]
     environment.update(
@@ -176,8 +178,7 @@ def test_remote_production_keeps_development_local(tmp_path: Path) -> None:
     deploy = tmp_path / "deploy"
     compose = Path("profiles/server-rendered-django/compose.yml")
     shutil.copyfile(ROOT / compose, tmp_path / compose)
-    local = "postgresql://app:example@db:5432/app"
-    (deploy / ".env.dev").write_text(f"DATABASE_URL={local}\n")
+    (deploy / ".env.dev").write_text("POSTGRES_HOST=db\n")
     for env in ("prod", "dev"):
         config = subprocess.check_output(
             [
@@ -195,7 +196,7 @@ def test_remote_production_keeps_development_local(tmp_path: Path) -> None:
         services = json.loads(config)["services"]
         assert ("remote-db-tunnel" in services) == (env == "prod")
         if env == "dev":
-            assert services["app"]["environment"]["DATABASE_URL"] == local
+            assert services["app"]["environment"]["POSTGRES_HOST"] == "db"
 
 
 @pytest.mark.parametrize(

@@ -1,6 +1,5 @@
 SCAFFOLD_ROOT := $(dir $(abspath $(firstword $(MAKEFILE_LIST))))
 COMMON_ENV_FILE := $(SCAFFOLD_ROOT)deploy/.env.common
-export REMOTE_DB_BUILD_CONTEXT := $(CURDIR)
 EPHEMERAL_ENV_FILE ?= $(CURDIR)/.tmp/ephemeral.env
 PROD_ENV_FILE ?= deploy/.env.prod
 # Capture the fixture's ingress mode before loading dev and prod settings.

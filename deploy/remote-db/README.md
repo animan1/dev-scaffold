@@ -34,8 +34,8 @@ any `POSTGRES_LOOPBACK_PORT` entry. Leave `deploy/.env.dev` at
 
 1. Set `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DB` for the remote
    application role and database. Replace any locally generated credentials.
-   Compose derives the tunnel URL and passes credentials through `PGUSER` and
-   `PGPASSWORD`. Leave the local `DATABASE_URL` alone.
+   Remove any `DATABASE_URL` line, including empty assignments. Compose sets
+   `POSTGRES_HOST` and Django reads the same three fields as a local deployment.
 2. Run `make prepare-prod`. Supply the SSH hostname without a URL scheme and
    the SSH username. Accept the suggested OpenSSH files when appropriate or
    enter readable paths. The identity is the private key. The separate
