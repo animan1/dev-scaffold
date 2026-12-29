@@ -12,7 +12,7 @@ on the SSH server. In its private `deploy/.env.prod`, set:
 
 ```dotenv
 REMOTE_DB_TUNNEL=0
-REMOTE_DB_LOOPBACK_PORT=15432
+POSTGRES_LOOPBACK_PORT=15432
 ```
 
 Run `make prepare-prod`, then `make up-prod-db` and `make ps-prod`.
@@ -29,7 +29,7 @@ firewall rule. The SSH server connects to its own loopback address.
 ## Application client
 
 In the client's private `deploy/.env.prod`, set `REMOTE_DB_TUNNEL=1` and remove
-any `REMOTE_DB_LOOPBACK_PORT` entry. Leave `deploy/.env.dev` at
+any `POSTGRES_LOOPBACK_PORT` entry. Leave `deploy/.env.dev` at
 `REMOTE_DB_TUNNEL=0` to keep development local.
 
 1. Set `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DB` for the remote
@@ -51,7 +51,7 @@ any `REMOTE_DB_LOOPBACK_PORT` entry. Leave `deploy/.env.dev` at
    Use `make down-prod` to stop the client.
 
 The default SSH port is 22. For a different server loopback port, match
-`REMOTE_DB_PORT` on the client to `REMOTE_DB_LOOPBACK_PORT` on the server.
+`REMOTE_DB_PORT` on the client to `POSTGRES_LOOPBACK_PORT` on the server.
 For development, use `deploy/.env.dev`, `make prepare-dev`, `make setup`
 and `make up-dev`. Setup builds the development tunnel image.
 

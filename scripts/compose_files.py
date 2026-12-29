@@ -50,13 +50,11 @@ def configured_files(settings, development):
     files = compose_files(
         settings.profile, settings.backup_profile, development=development,
         host_ingress=settings.host_ingress,
-        postgres=settings.database_listener or (settings.postgres and not settings.remote_db),
+        postgres=settings.postgres and not settings.remote_db,
         monitoring=EXTERNAL_MONITORING_FILE if monitoring else None,
         development_backup="backup" in settings.development_profiles,
         postgres_listener=settings.postgres_listener,
     )
-    if settings.database_listener:
-        files.append("deploy/remote-db/listen.compose.yml")
     if settings.remote_db:
         files.extend(("deploy/remote-db/compose.yml", f"deploy/remote-db/{settings.profile}.compose.yml"))
         if not development or settings.profile != "react-vite":

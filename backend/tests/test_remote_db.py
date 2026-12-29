@@ -75,13 +75,6 @@ def test_remote_db_overlay_uses_existing_application_stack(base: str, tmp_path: 
     assert not list(tmp_path.iterdir())  # config must not create missing key paths
 
 
-def test_remote_listener_is_loopback_only() -> None:
-    assert (
-        '"127.0.0.1:${REMOTE_DB_LOOPBACK_PORT:-15432}:5432"'
-        in (TUNNEL / "listen.compose.yml").read_text()
-    )
-
-
 @pytest.mark.parametrize(
     "setting,value",
     [("SSH_HOST", "-oProxyCommand=bad"), ("REMOTE_DB_PORT", "65536"), ("SSH_USER", "")],
@@ -262,33 +255,25 @@ def test_remote_db_maintenance_stays_on_database_host(tmp_path: Path) -> None:
     assert "backup once" not in log
 
 
-@pytest.mark.parametrize("profile", ["react-vite", "server-rendered-django"])
-def test_database_host_publishes_only_on_loopback(tmp_path: Path, profile: str) -> None:
-    environment = _project_checkout(tmp_path, False, profile)
-    private = tmp_path / "deploy/.env.prod"
-    with private.open("a") as stream:
-        stream.write("REMOTE_DB_LOOPBACK_PORT=16432\n")
-    command = [
-        "make",
-        "-f",
-        str(ROOT / "Makefile"),
-        "COMMON_ENV_FILE=deploy/.env.common",
-        ".prod-compose-config",
-    ]
-    model = json.loads(subprocess.check_output(command, cwd=tmp_path, env=environment, text=True))
-    services = model["services"]
-    assert "remote-db-tunnel" not in services
-    (port,) = services["db"]["ports"]
-    assert port["host_ip"] == "127.0.0.1"
-    assert int(port["published"]) == 16432
-    assert port["target"] == 5432
-    with private.open("a") as stream:
-        stream.write("REMOTE_DB_TUNNEL=1\n")
+def test_client_cannot_publish_postgres(tmp_path: Path) -> None:
+    environment = _project_checkout(tmp_path, True, "react-vite")
+    with (tmp_path / "deploy/.env.prod").open("a") as stream:
+        stream.write("POSTGRES_LOOPBACK_PORT=15432\n")
     conflict = subprocess.run(
-        command, cwd=tmp_path, env=environment, capture_output=True, text=True
+        [
+            "make",
+            "-f",
+            str(ROOT / "Makefile"),
+            "COMMON_ENV_FILE=deploy/.env.common",
+            ".prod-compose-config",
+        ],
+        cwd=tmp_path,
+        env=environment,
+        capture_output=True,
+        text=True,
     )
     assert conflict.returncode != 0
-    assert "REMOTE_DB_LOOPBACK_PORT" in conflict.stderr
+    assert "POSTGRES_LOOPBACK_PORT" in conflict.stderr
 
 
 def test_remote_production_keeps_development_local(tmp_path: Path) -> None:
