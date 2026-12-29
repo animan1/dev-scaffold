@@ -1541,6 +1541,9 @@ def write_promotion_evidence(
     manifest: Path, revision: str, images: dict[str, str], scenario: str
 ) -> None:
     app_images = {role: images[role] for role in ("backend", "web")}
+    if scenario.startswith("unused-backup"):
+        images = {**images, "worker": "sha256:" + "9" * 64}
+        app_images["worker"] = images["worker"]
     records: dict[str, dict[str, object]] = {
         "source-check": {"schema": 1, "source": "source-checks"},
         "image-check": {"schema": 1, "image_ids": images, "platform": "linux/arm64"},
@@ -1548,6 +1551,8 @@ def write_promotion_evidence(
         "runtime-check": {"image_ids": app_images},
     }
     records.pop(scenario, None)
+    if scenario == "unused-backup-missing-web":
+        records["image-check"]["image_ids"] = {k: v for k, v in images.items() if k != "web"}
     if scenario == "unused-backup-stale-web":
         records["image-check"]["image_ids"] = {**images, "web": images["backend"]}
     if scenario == "stale-integration":
@@ -1702,6 +1707,7 @@ def assert_same_release_starts_without_evidence(
         "state-permissions",
         "migration",
         "unused-backup",
+        "unused-backup-missing-web",
         "unused-backup-stale-web",
         "backup",
         "backup-same-revision",
