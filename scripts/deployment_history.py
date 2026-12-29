@@ -115,17 +115,22 @@ def find_evidence(manifest, name, expected, *, local=True):
     ]
     if local and name == "source-check":
         paths.insert(0, Path(".local/checks") / expected["profile"] / f"{revision}.json")
-    return next((path for path in paths if evidence_matches(path, expected)), None)
+    return next((path for path in paths if evidence_matches(path, expected, name)), None)
 
 
-def evidence_matches(path, expected):
+def evidence_matches(path, expected, name):
     try:
         evidence = json.loads(path.read_text())
     except (OSError, ValueError):
         return False
-    return isinstance(evidence, dict) and all(
-        evidence.get(key) == value for key, value in expected.items()
-    )
+    if not isinstance(evidence, dict):
+        return False
+    # Image checks cover the release bundle, which can include an undeployed backup worker.
+    if name == "image-check" and "backup" not in expected["image_ids"]:
+        checked = evidence.get("image_ids")
+        if isinstance(checked, dict):
+            checked.pop("backup", None)
+    return all(evidence.get(key) == value for key, value in expected.items())
 
 
 def checkout_release_records():
