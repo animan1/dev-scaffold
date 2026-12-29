@@ -123,9 +123,16 @@ def evidence_matches(path, expected):
         evidence = json.loads(path.read_text())
     except (OSError, ValueError):
         return False
-    return isinstance(evidence, dict) and all(
-        evidence.get(key) == value for key, value in expected.items()
-    )
+    if not isinstance(evidence, dict):
+        return False
+    for key, value in expected.items():
+        actual = evidence.get(key)
+        if key == "image_ids":
+            if not isinstance(actual, dict) or not value.items() <= actual.items():
+                return False
+        elif actual != value:
+            return False
+    return True
 
 
 def checkout_release_records():

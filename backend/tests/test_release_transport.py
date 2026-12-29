@@ -1541,6 +1541,9 @@ def write_promotion_evidence(
     manifest: Path, revision: str, images: dict[str, str], scenario: str
 ) -> None:
     app_images = {role: images[role] for role in ("backend", "web")}
+    if scenario.startswith("unused-backup"):
+        images = {**images, "worker": "sha256:" + "9" * 64}
+        app_images["worker"] = images["worker"]
     records: dict[str, dict[str, object]] = {
         "source-check": {"schema": 1, "source": "source-checks"},
         "image-check": {"schema": 1, "image_ids": images, "platform": "linux/arm64"},
@@ -1548,6 +1551,10 @@ def write_promotion_evidence(
         "runtime-check": {"image_ids": app_images},
     }
     records.pop(scenario, None)
+    if scenario == "unused-backup-missing-web":
+        records["image-check"]["image_ids"] = {k: v for k, v in images.items() if k != "web"}
+    if scenario == "unused-backup-stale-web":
+        records["image-check"]["image_ids"] = {**images, "web": images["backend"]}
     if scenario == "stale-integration":
         records["integration-check"] = {"image_ids": {**app_images, "web": "sha256:" + "1" * 64}}
     for name, fields in records.items():
@@ -1699,6 +1706,9 @@ def assert_same_release_starts_without_evidence(
         "state",
         "state-permissions",
         "migration",
+        "unused-backup",
+        "unused-backup-missing-web",
+        "unused-backup-stale-web",
         "backup",
         "backup-same-revision",
         "backup-failure",
@@ -1721,6 +1731,7 @@ def test_up_prod_checks_local_images_before_starting_services(
     database = "sha256:" + "c" * 64
     previous_database = "sha256:" + "d" * 64
     with_backup = failure.startswith("backup")
+    release_has_backup = with_backup or failure.startswith("unused-backup")
     backup_image = "sha256:" + "e" * 64
     expected_images = {"backend": backend, "web": web}
     expected_images.update({"backup": backup_image} if with_backup else {})
@@ -1731,7 +1742,7 @@ def test_up_prod_checks_local_images_before_starting_services(
         f"RELEASE_BACKEND_IMAGE={backend}\nRELEASE_WEB_IMAGE={web}\n"
         + (
             f"RELEASE_BACKUP_IMAGE={backup_image}\n"
-            if with_backup and failure != "backup-missing-pin"
+            if release_has_backup and failure != "backup-missing-pin"
             else ""
         )
     )
@@ -1843,7 +1854,10 @@ def test_up_prod_checks_local_images_before_starting_services(
                 }
             )
         )
-    write_promotion_evidence(manifest, revision, expected_images, failure.removeprefix("restart-"))
+    checked_images = (
+        {**expected_images, "backup": backup_image} if release_has_backup else expected_images
+    )
+    write_promotion_evidence(manifest, revision, checked_images, failure.removeprefix("restart-"))
     state_args = [f"DEPLOYMENT_STATE_DIR={state}", f"PROJECT_NAME={project}"]
     command = [
         "make",
@@ -1855,7 +1869,7 @@ def test_up_prod_checks_local_images_before_starting_services(
         *state_args,
     ]
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
-    expected_failure = failure not in ("", "backup", "backup-same-revision")
+    expected_failure = failure not in ("", "backup", "backup-same-revision", "unused-backup")
     assert (result.returncode != 0) == expected_failure, result.stderr
     calls = log.read_text() if log.exists() else ""
     assert "\nbuild " not in calls
