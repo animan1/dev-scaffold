@@ -45,10 +45,12 @@ def configured_files(settings, development):
     monitoring = settings.monitoring and settings.profile == "react-vite" and not development
     files = compose_files(
         settings.profile, settings.backup_profile, development=development,
-        host_ingress=settings.host_ingress, postgres=settings.postgres,
+        host_ingress=settings.host_ingress, postgres=settings.postgres or settings.database_listener,
         monitoring=EXTERNAL_MONITORING_FILE if monitoring else None,
         development_backup="backup" in settings.development_profiles,
     )
+    if settings.database_listener:
+        files.append("deploy/remote-db/listen.compose.yml")
     return files, monitoring
 
 
