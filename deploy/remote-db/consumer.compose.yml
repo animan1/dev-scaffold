@@ -1,0 +1,10 @@
+# Shared definition inherited by the existing application service; not started separately.
+services:
+  consumer:
+    environment:
+      DATABASE_URL: postgresql://remote-db-tunnel:5432/${POSTGRES_DB:?Set POSTGRES_DB}
+      PGUSER: ${POSTGRES_USER:?Set POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    depends_on: !override
+      remote-db-tunnel:
+        condition: service_healthy
