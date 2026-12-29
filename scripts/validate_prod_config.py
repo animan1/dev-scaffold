@@ -310,6 +310,82 @@ def save_prod_input(name, value, *, path, replace=False):
         ) from None
 
 
+def valid_remote_input(name, value):
+    if not value.strip():
+        return False
+    if name.endswith("_FILE"):
+        path = Path(value)
+        return path.is_absolute() and path.is_file() and os.access(path, os.R_OK)
+    return bool(re.fullmatch(r"[A-Za-z0-9_.][A-Za-z0-9_.-]*", value))
+
+
+def ssh_file_defaults(values):
+    # OpenSSH expands Host rules locally. -G prints configuration without opening a connection.
+    try:
+        config = subprocess.check_output(
+            [
+                "ssh", "-G", "-l", values["REMOTE_DB_SSH_USER"],
+                "-p", values.get("REMOTE_DB_SSH_PORT") or "22", values["REMOTE_DB_SSH_HOST"],
+            ],
+            text=True, stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return {}
+    defaults = {}
+    for key, field in (
+        ("identityfile", "REMOTE_DB_SSH_IDENTITY_FILE"),
+        ("userknownhostsfile", "REMOTE_DB_SSH_KNOWN_HOSTS_FILE"),
+    ):
+        readable = set()
+        for line in config.splitlines():
+            name, _, value = line.partition(" ")
+            if name != key:
+                continue
+            for candidate in value.split() if key == "userknownhostsfile" else [value]:
+                path = os.path.expanduser(candidate)
+                if valid_remote_input(field, path):
+                    readable.add(path)
+        if len(readable) == 1:
+            defaults[field] = readable.pop()
+    return defaults
+
+
+def prepare_remote_inputs(values, *, path, interactive):
+    defaults = None
+    for name in (
+        "REMOTE_DB_SSH_HOST",
+        "REMOTE_DB_SSH_USER",
+        "REMOTE_DB_SSH_IDENTITY_FILE",
+        "REMOTE_DB_SSH_KNOWN_HOSTS_FILE",
+    ):
+        value = values.get(name, "")
+        if name.endswith("_FILE") and value:
+            value = os.path.expanduser(value)
+        while True:
+            valid = valid_remote_input(name, value)
+            if valid and name == "REMOTE_DB_SSH_KNOWN_HOSTS_FILE":
+                valid = not Path(value).samefile(values["REMOTE_DB_SSH_IDENTITY_FILE"])
+            if valid:
+                if value != values.get(name):
+                    save_prod_input(name, value, path=path, replace=True)
+                values[name] = value
+                break
+            if not interactive:
+                raise ConfigurationError(
+                    f"Missing or invalid required production input: {name}; supply it for non-interactive use"
+                )
+            if name.endswith("_FILE") and defaults is None:
+                defaults = ssh_file_defaults(values)
+            default = (defaults or {}).get(name, "")
+            if value:
+                print(f"Invalid {name}; try again or press Ctrl-C to abort.")
+            try:
+                prompt = f"{name} [{default}]: " if default else f"{name}: "
+                value = os.path.expanduser(input(prompt) or default)
+            except (EOFError, OSError, KeyboardInterrupt):
+                raise ConfigurationError(f"Setup aborted while reading {name}") from None
+
+
 def read_prod_inputs(path):
     # Use Compose's dotenv parsing and precedence without loading services or
     # requiring a path before the operator has had an opportunity to supply it.
@@ -752,6 +828,8 @@ class ConfigurationPreparation:
         )
 
     def backup_enabled(self, values):
+        if values.get("REMOTE_DB_TUNNEL") == "1":
+            return False
         selected = make_config("profiles", self.env_file_setting)["selected"]
         return selected["backup"] != "none" and (
             not self.dev or "backup" in values.get("DEV_COMPOSE_PROFILES", "").split()
@@ -832,6 +910,8 @@ class ConfigurationPreparation:
 
     def run(self):
         values = read_prod_inputs(self.path)
+        if values.get("REMOTE_DB_TUNNEL") == "1":
+            prepare_remote_inputs(values, path=self.path, interactive=self.interactive)
         backup = self.backup_enabled(values)
         config = self.validate_settings(values, backup=backup)
         if self.dev and self.fix and not backup and not values.get("BACKUP_PUBLICATION_PATH", "").strip():
