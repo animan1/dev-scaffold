@@ -4,6 +4,11 @@ services:
       file: ../profiles/server-rendered-django/compose.yml
       service: db
   backend:
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_USER: ${POSTGRES_USER:-app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-app}
+      POSTGRES_DB: ${POSTGRES_DB:-app}
     depends_on:
       db:
         condition: service_healthy

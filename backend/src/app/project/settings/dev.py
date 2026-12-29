@@ -4,15 +4,12 @@ from pathlib import Path
 from django.core.management.utils import get_random_secret_key
 
 from .base import *  # noqa: F403,F401
-from .base import env
+from .base import env, postgres_database
 
 DEBUG = True
 
-# Use SQLite if no DATABASE_URL was set
-databases = globals().get("DATABASES")
-if databases and "default" in databases:
-    # already defined in base.py from env
-    pass
+if env("POSTGRES_HOST", default=""):
+    DATABASES = {"default": postgres_database()}
 elif env("DATABASE_URL", default=""):
     DATABASES = {"default": env.db("DATABASE_URL")}
 else:

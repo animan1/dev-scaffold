@@ -204,9 +204,9 @@ On a host with backup storage and credentials configured, choose `prod` or
 `DEV_COMPOSE_PROFILES=--profile backup` and a private `BACKUP_PASSWORD` in `deploy/.env.dev`.
 Use `deploy/.env.dev.example` as the starting template, then run `make prepare-dev`
 and `make setup` before `make up-dev`. React/Vite can use the Compose PostgreSQL
-service independently by setting `DATABASE_URL` to its PostgreSQL URL.
-Backup preparation sets `DATABASE_URL` only when missing. Django reads the
-same setting. Run `make migrate-dev` to apply migrations. When backups are
+service independently by setting `POSTGRES_HOST=db` in `deploy/.env.dev`.
+Compose supplies the host and Django reads `POSTGRES_DB`, `POSTGRES_USER` and
+`POSTGRES_PASSWORD` directly. Backups require PostgreSQL. Run `make migrate-dev` to apply migrations. When backups are
 enabled, migration takes a snapshot first. Any
 existing SQLite file is preserved. Set `BACKUP_PUBLICATION_PATH` in
 `deploy/.env.dev` to a directory separate from production. Both environments

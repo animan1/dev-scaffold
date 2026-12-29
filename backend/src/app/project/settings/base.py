@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import django_stubs_ext
@@ -17,6 +18,17 @@ env = environ.Env(
 
 # Load env from backend/.env if present
 environ.Env.read_env(str(BASE_DIR.parent.parent / ".env"))
+
+
+def postgres_database() -> dict[str, str]:
+    return {
+        "ENGINE": "django.db.backends.postgresql",
+        "HOST": os.environ["POSTGRES_HOST"],
+        "NAME": os.environ["POSTGRES_DB"],
+        "USER": os.environ["POSTGRES_USER"],
+        "PASSWORD": os.environ["POSTGRES_PASSWORD"],
+    }
+
 
 try:
     SECRET_KEY = env("DJANGO_SECRET_KEY")

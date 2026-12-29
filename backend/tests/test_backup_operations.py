@@ -803,8 +803,8 @@ def test_development_backup_renders_the_publication_mount(profile: str, tmp_path
     env_file = tmp_path / ".env.dev"
     publication = tmp_path / "publication"
     env_file.write_text(
+        f"SCAFFOLD_PROFILE={profile}\n"
         "DEV_COMPOSE_PROFILES=--profile backup\n"
-        "DATABASE_URL=postgresql://app:app@db:5432/app\n"
         "BACKUP_RUNTIME_GID=10001\n"
         f'BACKUP_PUBLICATION_PATH="{publication}"\n'
     )
@@ -881,7 +881,7 @@ def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
     assert "preserve-me" not in repeat.stdout
 
 
-def test_prepare_dev_loads_database_setting_before_rendering_backups(
+def test_prepare_dev_selects_postgres_for_backups_without_writing_a_url(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake_docker = tmp_path / "docker"
@@ -890,7 +890,7 @@ def test_prepare_dev_loads_database_setting_before_rendering_backups(
         'case "$*" in\n'
         '  *"config --environment") cat "$3" ;;\n'
         '  *"deploy/docker-compose.dev-postgres.yml"*"config --format json")\n'
-        '    printf \'%s\\n\' \'{"services":{"backend":{"environment":{"DATABASE_URL":"postgresql://app:app@db/app"}},"db":{"environment":{}}}}\' ;;\n'
+        '    printf \'%s\\n\' \'{"services":{"backend":{"environment":{"POSTGRES_HOST":"db","DJANGO_SECRET_KEY":"dev","DJANGO_ALLOWED_HOSTS":"*"}},"db":{"environment":{}}}}\' ;;\n'
         "  *) exit 1 ;;\n"
         "esac\n"
     )
@@ -908,8 +908,7 @@ def test_prepare_dev_loads_database_setting_before_rendering_backups(
     )
     assert result.returncode != 0
     assert "Missing required production input: POSTGRES_USER" in result.stderr
-    assert "Configured DATABASE_URL" in result.stdout
-    assert 'DATABASE_URL="postgresql://app:app@db:5432/app"' in env_file.read_text()
+    assert "DATABASE_URL" not in env_file.read_text()
 
 
 def test_react_can_use_postgres_without_backups(tmp_path: Path) -> None:
@@ -981,7 +980,8 @@ def test_up_backup_leaves_other_services_alone(
                             "RELEASE_REVISION": revision,
                             "DJANGO_SECRET_KEY": "test-key",
                             "DJANGO_ALLOWED_HOSTS": "127.0.0.1",
-                            "DATABASE_URL": "postgresql://app:fake@db:5432/app",
+                            **database,
+                            "POSTGRES_HOST": "db",
                         },
                     },
                     "nginx": {

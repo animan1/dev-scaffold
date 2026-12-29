@@ -21,7 +21,7 @@ def compose_files(
         files = ["deploy/docker-compose.dev.yml"]
         if profile == "server-rendered-django":
             files = [f"{django}/compose.yml"]
-        elif postgres:
+        elif postgres or (development_backup and backup_profile != "none"):
             files.append("deploy/docker-compose.dev-postgres.yml")
         elif postgres_listener:
             raise ValueError("POSTGRES_LOOPBACK_PORT requires a local PostgreSQL service.")

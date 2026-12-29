@@ -669,6 +669,7 @@ def test_production_input_validation_checks_resolved_credentials_without_leaking
         "POSTGRES_USER": "app",
         "POSTGRES_PASSWORD": "private-password",
         "POSTGRES_DB": "app",
+        "POSTGRES_HOST": "db",
         "DATABASE_URL": database_url,
     }
     result = subprocess.run(
@@ -781,7 +782,10 @@ def test_tls_preflight_reads_release_ingress_setting(
                 "RELEASE_REVISION": revision,
                 "DJANGO_SECRET_KEY": "test",
                 "DJANGO_ALLOWED_HOSTS": "127.0.0.1",
-                "DATABASE_URL": "postgresql://app:app@db/app",
+                "POSTGRES_HOST": "db",
+                "POSTGRES_USER": "app",
+                "POSTGRES_PASSWORD": "app",
+                "POSTGRES_DB": "app",
             },
         },
         "db": {

@@ -664,7 +664,8 @@ def prepared_prod_config(services: dict[str, dict[str, object]], revision: str) 
         "RELEASE_REVISION": revision,
         "DJANGO_SECRET_KEY": "test-key",
         "DJANGO_ALLOWED_HOSTS": "127.0.0.1",
-        "DATABASE_URL": "postgresql://app:fake@db:5432/app",
+        **database,
+        "POSTGRES_HOST": "db",
     }
     services["nginx"]["ports"] = [{"host_ip": "127.0.0.1", "published": "18080"}]
     if "backup" in services:

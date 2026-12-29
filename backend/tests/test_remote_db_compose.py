@@ -68,9 +68,10 @@ def test_remote_db_overlay_uses_existing_application_stack(
     consumers = ("backend",) if profile == "react-vite" else ("app", "monitor")
     for name in consumers:
         consumer = services[name]
-        assert consumer["environment"]["DATABASE_URL"] == "postgresql://remote-db-tunnel:5432/app"
-        assert consumer["environment"]["PGUSER"] == inputs["POSTGRES_USER"]
-        assert consumer["environment"]["PGPASSWORD"] == inputs["POSTGRES_PASSWORD"]
+        assert "DATABASE_URL" not in consumer["environment"]
+        assert consumer["environment"]["POSTGRES_HOST"] == "remote-db-tunnel"
+        for key in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"):
+            assert consumer["environment"][key] == inputs[key]
         assert "db" not in consumer["depends_on"]
         assert consumer["depends_on"]["remote-db-tunnel"]["condition"] == "service_healthy"
     tunnel = services["remote-db-tunnel"]
@@ -93,11 +94,15 @@ def test_remote_db_overlay_uses_existing_application_stack(
 
     validation.validate(config, consumers[0], interactive=False, dev=not release)
     application = services[consumers[0]]["environment"]
-    for endpoint in ("db:5432", "remote-db-tunnel:6543", "user:password@remote-db-tunnel:5432"):
-        application["DATABASE_URL"] = f"postgresql://{endpoint}/app"
-        with pytest.raises(validation.ConfigurationError, match="remote-db-tunnel:5432"):
+    for url in ("", "sqlite:///dev.db", "postgresql://remote-db-tunnel:5432/app"):
+        application["DATABASE_URL"] = url
+        with pytest.raises(validation.ConfigurationError, match="DATABASE_URL"):
             validation.validate(config, consumers[0], interactive=False, dev=not release)
-    application["DATABASE_URL"] = "postgresql://remote-db-tunnel:5432/app"
-    application.pop("PGPASSWORD")
-    with pytest.raises(validation.ConfigurationError, match="PGPASSWORD"):
+    application.pop("DATABASE_URL")
+    application["POSTGRES_HOST"] = "db"
+    with pytest.raises(validation.ConfigurationError, match="POSTGRES_HOST"):
+        validation.validate(config, consumers[0], interactive=False, dev=not release)
+    application["POSTGRES_HOST"] = "remote-db-tunnel"
+    application.pop("POSTGRES_PASSWORD")
+    with pytest.raises(validation.ConfigurationError, match="POSTGRES_PASSWORD"):
         validation.validate(config, consumers[0], interactive=False, dev=not release)

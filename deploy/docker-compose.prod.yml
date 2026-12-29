@@ -18,6 +18,7 @@ services:
     env_file:
       - "${PROD_ENV_FILE:-.env.prod}"
     environment:
+      POSTGRES_HOST: db
       DEPLOYMENT_ENVIRONMENT: production
       RELEASE_REVISION: "${RELEASE_REVISION:-unknown}"
       RELEASE_IMAGE_PREFIX: "${RELEASE_IMAGE_PREFIX:-unconfigured}"
@@ -38,6 +39,7 @@ services:
       - "${PROD_ENV_FILE:-.env.prod}"
     environment:
       BACKUP_STATUS_DIR: /backup-status
+      POSTGRES_HOST: db
       DEPLOYMENT_ENVIRONMENT: production
       RELEASE_REVISION: "${RELEASE_REVISION:-unknown}"
       RELEASE_IMAGE_PREFIX: "${RELEASE_IMAGE_PREFIX:-unconfigured}"

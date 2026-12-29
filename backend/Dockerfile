@@ -35,6 +35,7 @@ ENV DJANGO_SETTINGS_MODULE=app.project.settings.prod
 RUN uv sync --frozen
 COPY src ./src
 RUN mkdir -p /static
-RUN DJANGO_SECRET_KEY=build-only-not-for-runtime python -m app.manage collectstatic --noinput
+RUN POSTGRES_HOST=db POSTGRES_USER=app POSTGRES_DB=app POSTGRES_PASSWORD=app \
+    DJANGO_SECRET_KEY=build-only-not-for-runtime python -m app.manage collectstatic --noinput
 # Gunicorn default for prod
 CMD ["gunicorn", "app.project.wsgi:application", "-b", "0.0.0.0:8000", "--workers", "2", "--threads", "4", "--timeout", "60"]

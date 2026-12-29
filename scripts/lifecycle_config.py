@@ -7,7 +7,7 @@ import tempfile
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 
 from profile_metadata import APPLICATIONS, BACKUPS
 from release_bundle import manifest_values
@@ -91,7 +91,7 @@ class ComposeSettings:
 
 def load_compose_settings(common, private, manifest=None):
     keys = (
-        "SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE", "DATABASE_URL", "DEV_COMPOSE_PROFILES",
+        "SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE", "DATABASE_URL", "POSTGRES_HOST", "DEV_COMPOSE_PROFILES",
         "HOST_INGRESS", "HOST_INGRESS_HOST", "MONITORING", "REMOTE_DB_TUNNEL", "POSTGRES_LOOPBACK_PORT",
         "APPLICATION_SOURCE", "COMPOSE_PROJECT_NAME", "DEPLOYMENT_STATE_PATH", "REQUIRE_RELEASE_VALIDATION",
     )
@@ -118,7 +118,7 @@ def load_compose_settings(common, private, manifest=None):
         application_source=values.get("APPLICATION_SOURCE", ""),
         require_release_validation=values.get("REQUIRE_RELEASE_VALIDATION", ""),
         _compose_project=values.get("COMPOSE_PROJECT_NAME", ""),
-        postgres=urlsplit(values.get("DATABASE_URL", "")).scheme in ("postgres", "postgresql"),
+        postgres=values.get("POSTGRES_HOST") == "db" or urlsplit(values.get("DATABASE_URL", "")).scheme in ("postgres", "postgresql"),
         development_profiles=tuple(values.get("DEV_COMPOSE_PROFILES", "").split()),
         host_ingress=values.get("HOST_INGRESS") == "1",
         public_host=values.get("HOST_INGRESS_HOST", ""),
@@ -170,9 +170,6 @@ def fixture_configuration(path, common, example, *, project, host_ingress, profi
     host = inputs["HOST_INGRESS_HOST"]
     if inputs["HOST_INGRESS"] not in ("0", "1"):
         raise ValueError("HOST_INGRESS must be 0 or 1")
-    user, password, database = (
-        quote(inputs[key], safe="") for key in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
-    )
     values = {
         **inputs,
         "SCAFFOLD_PROFILE": profile,
@@ -188,7 +185,6 @@ def fixture_configuration(path, common, example, *, project, host_ingress, profi
         "HTTPS_CA": certificates / "server.crt",
         "DJANGO_ALLOWED_HOSTS": f"localhost,127.0.0.1,{host}",
         "DJANGO_CSRF_TRUSTED_ORIGINS": f"https://{host}",
-        "DATABASE_URL": f"postgresql://{user}:{password}@db:5432/{database}",
         "BACKUP_PUBLICATION_PATH": publication,
         "BACKUP_RUNTIME_GID": os.getgid(),
     }

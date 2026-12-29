@@ -21,33 +21,15 @@ def _module() -> SimpleNamespace:
 @pytest.mark.parametrize(
     "database_url", ["", "sqlite:///custom.sqlite3", "postgresql://app:app@db/app", None]
 )
-def test_validate_database_settings_preserves_explicit_choice(
-    tmp_path: Path, database_url: str | None
-) -> None:
+def test_validate_database_settings_preserves_explicit_choice(database_url: str | None) -> None:
     module = _module()
-    private = tmp_path / ".env.dev"
-    settings = {"DEV_COMPOSE_PROFILES": "--profile backup"}
-    if database_url is not None:
-        settings["DATABASE_URL"] = database_url
-    original = "".join(f"{key}={value}\n" for key, value in settings.items())
-    private.write_text(original)
+    settings = {"DATABASE_URL": database_url} if database_url is not None else {}
     if database_url in ("", "sqlite:///custom.sqlite3"):
         with pytest.raises(module.ConfigurationError, match="DATABASE_URL was preserved"):
-            module.validate_database_settings(
-                settings, path=str(private), require_postgres=True, fix=True
-            )
-        assert private.read_text() == original
-    elif database_url is None:
-        module.validate_database_settings(
-            settings, path=str(private), require_postgres=True, fix=True
-        )
-        assert private.read_text().startswith(original)
-        assert private.read_text().endswith('DATABASE_URL="postgresql://app:app@db:5432/app"\n')
+            module.validate_database_settings(settings, require_postgres=True)
     else:
-        module.validate_database_settings(
-            settings, path=str(private), require_postgres=True, fix=True
-        )
-        assert private.read_text() == original
+        module.validate_database_settings(settings, require_postgres=True)
+    assert settings.get("DATABASE_URL") == database_url
 
 
 @pytest.mark.parametrize(
@@ -330,3 +312,13 @@ def test_privileged_commands_are_displayed_before_execution(
     assert len(commands) == 1
     assert commands[0][-1] == str(tmp_path / "with spaces/repository")
     assert (tmp_path / "with spaces/repository").stat().st_uid == os.getuid()
+
+
+@pytest.mark.parametrize("dev", [True, False])
+def test_sqlite_cannot_have_a_backup_worker(dev: bool) -> None:
+    module = _module()
+    config = {
+        "services": {"backend": {"environment": {"DATABASE_URL": "sqlite:///app.db"}}, "backup": {}}
+    }
+    with pytest.raises(module.ConfigurationError, match="Backups require PostgreSQL"):
+        module.validate(config, dev=dev, interactive=False)
