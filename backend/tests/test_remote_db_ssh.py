@@ -22,6 +22,7 @@ def _client_checkout(tmp_path: Path) -> dict[str, str]:
     deploy = tmp_path / "deploy"
     for name in (".env.prod.example", "setup-env.sh"):
         shutil.copyfile(ROOT / "deploy" / name, deploy / name)
+    shutil.copytree(ROOT / "deploy/remote-db", deploy / "remote-db")
     return {
         **os.environ,
         "DOCKER_HOST": "unix:///nonexistent",
