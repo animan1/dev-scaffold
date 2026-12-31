@@ -10,6 +10,7 @@ services:
       target: dev
     environment:
       <<: *env_common
+      SQLITE_PATH: ${SQLITE_PATH:-}
     volumes:
       - ../backend:/app
       - ..:/workspace

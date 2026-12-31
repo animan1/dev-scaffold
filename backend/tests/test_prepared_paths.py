@@ -19,17 +19,12 @@ def _module() -> SimpleNamespace:
 
 
 @pytest.mark.parametrize(
-    "database_url", ["", "sqlite:///custom.sqlite3", "postgresql://app:app@db/app", None]
+    "url", ["", "sqlite:///custom.sqlite3", "postgresql://app:password@db/app"]
 )
-def test_validate_database_settings_preserves_explicit_choice(database_url: str | None) -> None:
+def test_reject_database_url_before_preparation(url: str) -> None:
     module = _module()
-    settings = {"DATABASE_URL": database_url} if database_url is not None else {}
-    if database_url in ("", "sqlite:///custom.sqlite3"):
-        with pytest.raises(module.ConfigurationError, match="DATABASE_URL was preserved"):
-            module.validate_database_settings(settings, require_postgres=True)
-    else:
-        module.validate_database_settings(settings, require_postgres=True)
-    assert settings.get("DATABASE_URL") == database_url
+    with pytest.raises(module.ConfigurationError, match="Remove DATABASE_URL"):
+        module.reject_database_url({"DATABASE_URL": url})
 
 
 @pytest.mark.parametrize(
@@ -318,7 +313,7 @@ def test_privileged_commands_are_displayed_before_execution(
 def test_sqlite_cannot_have_a_backup_worker(dev: bool) -> None:
     module = _module()
     config = {
-        "services": {"backend": {"environment": {"DATABASE_URL": "sqlite:///app.db"}}, "backup": {}}
+        "services": {"backend": {"environment": {"SQLITE_PATH": "dev.sqlite3"}}, "backup": {}}
     }
     with pytest.raises(module.ConfigurationError, match="Backups require PostgreSQL"):
         module.validate(config, dev=dev, interactive=False)

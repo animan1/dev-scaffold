@@ -7,7 +7,6 @@ import tempfile
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from profile_metadata import APPLICATIONS, BACKUPS
 from release_bundle import manifest_values
@@ -77,6 +76,7 @@ class ComposeSettings:
     monitoring: bool
     remote_db: bool = False
     postgres_listener: bool = False
+    sqlite_path: Path | None = None
 
     def require_local_database(self):
         if self.remote_db:
@@ -91,7 +91,7 @@ class ComposeSettings:
 
 def load_compose_settings(common, private, manifest=None):
     keys = (
-        "SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE", "DATABASE_URL", "POSTGRES_HOST", "DEV_COMPOSE_PROFILES",
+        "SCAFFOLD_PROFILE", "SCAFFOLD_BACKUP_PROFILE", "POSTGRES_HOST", "SQLITE_PATH", "DEV_COMPOSE_PROFILES",
         "HOST_INGRESS", "HOST_INGRESS_HOST", "MONITORING", "REMOTE_DB_TUNNEL", "POSTGRES_LOOPBACK_PORT",
         "APPLICATION_SOURCE", "COMPOSE_PROJECT_NAME", "DEPLOYMENT_STATE_PATH", "REQUIRE_RELEASE_VALIDATION",
     )
@@ -103,6 +103,28 @@ def load_compose_settings(common, private, manifest=None):
     remote = values.get("REMOTE_DB_TUNNEL", "0")
     if remote not in ("0", "1"):
         raise ValueError("REMOTE_DB_TUNNEL must be 0 or 1")
+    sqlite_path = None
+    if values.get("SQLITE_PATH"):
+        if remote == "1" or values.get("POSTGRES_HOST"):
+            raise ValueError("Choose either SQLITE_PATH or PostgreSQL, not both.")
+        if profile != "react-vite" or values.get("APPLICATION_SOURCE") == "release":
+            raise ValueError("SQLITE_PATH requires React/Vite development.")
+        if "backup" in values.get("DEV_COMPOSE_PROFILES", "").split():
+            raise ValueError("Backups require PostgreSQL.")
+        relative = Path(values["SQLITE_PATH"])
+        root = Path("backend/src/app")
+        sqlite_path = root / relative
+        if (
+            relative.is_absolute()
+            or ".." in relative.parts
+            or relative.suffix not in (".db", ".sqlite", ".sqlite3")
+            or not sqlite_path.parent.is_dir()
+            or sqlite_path.resolve() != sqlite_path.absolute()
+        ):
+            raise ValueError(
+                "SQLITE_PATH must name a .db, .sqlite or .sqlite3 file in an existing directory "
+                "under backend/src/app without symlinks."
+            )
     listener = values.get("POSTGRES_LOOPBACK_PORT", "")
     if listener:
         require_port(listener, "POSTGRES_LOOPBACK_PORT")
@@ -118,13 +140,14 @@ def load_compose_settings(common, private, manifest=None):
         application_source=values.get("APPLICATION_SOURCE", ""),
         require_release_validation=values.get("REQUIRE_RELEASE_VALIDATION", ""),
         _compose_project=values.get("COMPOSE_PROJECT_NAME", ""),
-        postgres=values.get("POSTGRES_HOST") == "db" or urlsplit(values.get("DATABASE_URL", "")).scheme in ("postgres", "postgresql"),
+        postgres=values.get("POSTGRES_HOST") == "db",
         development_profiles=tuple(values.get("DEV_COMPOSE_PROFILES", "").split()),
         host_ingress=values.get("HOST_INGRESS") == "1",
         public_host=values.get("HOST_INGRESS_HOST", ""),
         monitoring=values.get("MONITORING") == "1",
         remote_db=remote == "1",
         postgres_listener=bool(listener),
+        sqlite_path=sqlite_path,
     )
 
 

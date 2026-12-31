@@ -203,12 +203,25 @@ On a host with backup storage and credentials configured, choose `prod` or
 `dev` for `<env>`. Set
 `DEV_COMPOSE_PROFILES=--profile backup` and a private `BACKUP_PASSWORD` in `deploy/.env.dev`.
 Use `deploy/.env.dev.example` as the starting template, then run `make prepare-dev`
-and `make setup` before `make up-dev`. React/Vite can use the Compose PostgreSQL
-service independently by setting `POSTGRES_HOST=db` in `deploy/.env.dev`.
-Compose supplies the host and Django reads `POSTGRES_DB`, `POSTGRES_USER` and
-`POSTGRES_PASSWORD` directly. Backups require PostgreSQL. Run `make migrate-dev` to apply migrations. When backups are
-enabled, migration takes a snapshot first. Any
-existing SQLite file is preserved. Set `BACKUP_PUBLICATION_PATH` in
+and `make setup` before `make up-dev`.
+Remove any `DATABASE_URL` assignment, even if empty, from prepared files and
+`backend/.env`. For React/Vite development, choose exactly one of the following
+in `deploy/.env.dev`.
+
+- Set `POSTGRES_HOST=db` for the local PostgreSQL service. Backups and the
+  server-rendered profile require PostgreSQL.
+- Set `SQLITE_PATH=db.sqlite3` to keep the original SQLite file, or use another
+  relative path such as `SQLITE_PATH=cases/demo.sqlite3` under `backend/src/app`.
+  Use an existing directory and a `.db`, `.sqlite` or `.sqlite3` extension. Disable the backup profile.
+
+After switching, run `make prepare-dev` and `make up-dev` to recreate the application
+with the new settings. Switching leaves the previous database in place.
+`make rm-dev CONFIRM=sqlite` removes the selected file and its journal files.
+Stop the application before deleting its active database.
+
+Django reads `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD` directly.
+Run `make migrate-dev` to apply migrations. With backups enabled this takes a
+snapshot first. Set `BACKUP_PUBLICATION_PATH` in
 `deploy/.env.dev` to a directory separate from production. Both environments
 copy snapshots from their working repositories to their configured host paths.
 With development backups disabled, `make prepare-dev` fills an empty path

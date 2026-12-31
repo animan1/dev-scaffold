@@ -5,6 +5,7 @@ services:
       service: db
   backend:
     environment:
+      SQLITE_PATH: !reset null
       POSTGRES_HOST: db
       POSTGRES_USER: ${POSTGRES_USER:-app}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-app}

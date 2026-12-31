@@ -269,7 +269,7 @@ def test_rm_clears_checkout_state_and_preserves_custom_config(
         external.mkdir()
         local.symlink_to(external, target_is_directory=True)
     sqlite = [
-        checkout / f"backend/src/app/db.sqlite3{suffix}"
+        checkout / f"backend/src/app/cases/demo.sqlite3{suffix}"
         for suffix in ("", "-journal", "-wal", "-shm")
     ]
     backups = [
@@ -286,6 +286,12 @@ def test_rm_clears_checkout_state_and_preserves_custom_config(
         path.write_text("fixture")
     default_env.write_text(f"COMPOSE_PROJECT_NAME=cleanup-{environment}\n")
     custom_env.write_text(f"COMPOSE_PROJECT_NAME=cleanup-{environment}\n")
+    selected = custom_env if custom else default_env
+    if environment == "dev":
+        with selected.open("a") as stream:
+            stream.write("SQLITE_PATH=cases/demo.sqlite3\n")
+    untouched = checkout / "backend/src/app/db.sqlite3"
+    untouched.write_text("other database")
     docker = tmp_path / "docker"
     docker.write_text("#!/bin/sh\nexit 1\n")
     docker.chmod(0o755)
@@ -307,5 +313,6 @@ def test_rm_clears_checkout_state_and_preserves_custom_config(
     assert result.returncode == 0, result.stderr
     assert default_env.exists() == custom
     assert custom_env.exists() and not cache.exists()
-    assert all(not path.exists() for path in sqlite)
+    assert all(path.exists() == (environment != "dev") for path in sqlite)
+    assert untouched.read_text() == "other database"
     assert all(path.exists() == linked for path in backups)

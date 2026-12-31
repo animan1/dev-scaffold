@@ -94,9 +94,9 @@ def cleanup(settings, selections, environment, prod_env):
         ]
         if subprocess.run(command, check=False).returncode:
             subprocess.run(["sudo", "--", *command], check=True)
-    if "sqlite" in selections:
+    if environment == "dev" and "sqlite" in selections and settings.sqlite_path:
         for suffix in ("", "-journal", "-wal", "-shm"):
-            Path(f"backend/src/app/db.sqlite3{suffix}").unlink(missing_ok=True)
+            Path(f"{settings.sqlite_path}{suffix}").unlink(missing_ok=True)
     if "legacy-backups" in selections and not Path(".local").is_symlink():
         subprocess.run(
             [

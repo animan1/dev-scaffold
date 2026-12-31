@@ -23,6 +23,7 @@ def test_remote_db_overlay_uses_existing_application_stack(
         pytest.skip("Docker CLI required for Compose configuration validation")
     profile = "react-vite" if base.startswith("deploy/") else "server-rendered-django"
     inputs = {
+        "SQLITE_PATH": "",
         "COMPOSE_PROJECT_NAME": "dev-scaffold",
         "POSTGRES_USER": "operator",
         "POSTGRES_DB": "app",

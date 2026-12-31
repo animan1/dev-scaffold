@@ -498,7 +498,7 @@ def test_snapshots_read_prepared_repository_and_select_newest(
         f"COMPOSE_PROJECT_NAME=tenant-{environment}\n"
         f"APPLICATION_SOURCE={'checkout' if environment == 'dev' else 'release'}\n"
         "SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=immutable-backup\n"
-        "DATABASE_URL=postgresql://app:fake@db:5432/app\nDEV_COMPOSE_PROFILES=--profile backup\n"
+        "POSTGRES_HOST=db\nDEV_COMPOSE_PROFILES=--profile backup\n"
     )
     dev = tmp_path / "dev.env" if environment == "dev" else tmp_path / "other-dev.env"
     if failure == "project":
@@ -653,7 +653,7 @@ def test_backup_uses_prepared_runtime(
         f"APPLICATION_SOURCE={'checkout' if environment == 'dev' else 'release'}\n"
         f"SCAFFOLD_BACKUP_PROFILE={'immutable-backup' if enabled or environment == 'dev' else 'none'}\n"
         f"DEV_COMPOSE_PROFILES={'--profile backup' if enabled else ''}\n"
-        "DATABASE_URL=postgresql://app:fake@db:5432/app\n"
+        "POSTGRES_HOST=db\n"
     )
     manifest = tmp_path / "release.env"
     manifest.write_text(f"RELEASE_REVISION={head}\nRELEASE_BACKUP_IMAGE={image}\n")
@@ -804,6 +804,7 @@ def test_development_backup_renders_the_publication_mount(profile: str, tmp_path
     publication = tmp_path / "publication"
     env_file.write_text(
         f"SCAFFOLD_PROFILE={profile}\n"
+        "POSTGRES_HOST=db\n"
         "DEV_COMPOSE_PROFILES=--profile backup\n"
         "BACKUP_RUNTIME_GID=10001\n"
         f'BACKUP_PUBLICATION_PATH="{publication}"\n'
@@ -838,7 +839,28 @@ def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
 ) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     fake_docker = tmp_path / "docker"
-    model = {"name": "dev-scaffold-dev", "services": {service: {"environment": {}}}}
+    model = {
+        "name": "dev-scaffold-dev",
+        "services": {
+            service: {
+                "environment": {
+                    "POSTGRES_HOST": "db",
+                    "DJANGO_SECRET_KEY": "dev",
+                    "DJANGO_ALLOWED_HOSTS": "*",
+                    "POSTGRES_USER": "app",
+                    "POSTGRES_PASSWORD": "app",
+                    "POSTGRES_DB": "app",
+                }
+            },
+            "db": {
+                "environment": {
+                    "POSTGRES_USER": "app",
+                    "POSTGRES_PASSWORD": "app",
+                    "POSTGRES_DB": "app",
+                }
+            },
+        },
+    }
     fake_docker.write_text(
         "#!/bin/sh\n"
         'case "$*" in\n'
@@ -867,7 +889,7 @@ def test_prepare_dev_creates_and_preserves_private_config_with_backups_off(
     assert env_file.stat().st_mode & 0o777 == 0o600
 
     existing = (
-        "DEV_COMPOSE_PROFILES=\nHOST_INGRESS=0\nLOCAL_TLS=0\nBACKUP_PASSWORD=preserve-me\n"
+        "DEV_COMPOSE_PROFILES=\nPOSTGRES_HOST=db\nHOST_INGRESS=0\nLOCAL_TLS=0\nBACKUP_PASSWORD=preserve-me\n"
         f"BACKUP_PUBLICATION_PATH={tmp_path}/publication\n"
     )
     env_file.write_text(existing)
@@ -898,7 +920,7 @@ def test_prepare_dev_selects_postgres_for_backups_without_writing_a_url(
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     env_file = tmp_path / ".env.dev"
     env_file.write_text(
-        f"DEV_COMPOSE_PROFILES=--profile backup\nBACKUP_PUBLICATION_PATH={tmp_path}/publication\n"
+        f"POSTGRES_HOST=db\nDEV_COMPOSE_PROFILES=--profile backup\nBACKUP_PUBLICATION_PATH={tmp_path}/publication\n"
     )
     result = subprocess.run(
         ["make", "SCAFFOLD_PROFILE=react-vite", f"DEV_ENV_FILE={env_file}", "prepare-dev"],
@@ -913,7 +935,7 @@ def test_prepare_dev_selects_postgres_for_backups_without_writing_a_url(
 
 def test_react_can_use_postgres_without_backups(tmp_path: Path) -> None:
     env_file = tmp_path / ".env.dev"
-    env_file.write_text("DATABASE_URL=postgresql://app:app@db:5432/app\n")
+    env_file.write_text("POSTGRES_HOST=db\n")
     common = (
         "--dry-run",
         "SCAFFOLD_PROFILE=react-vite",
@@ -921,7 +943,7 @@ def test_react_can_use_postgres_without_backups(tmp_path: Path) -> None:
         ".dev-compose-config",
     )
     enabled = _make(*common).stdout
-    env_file.write_text("DATABASE_URL=sqlite:///db.sqlite3\n")
+    env_file.write_text("SQLITE_PATH=db.sqlite3\n")
     disabled = _make(*common).stdout
     assert "-f deploy/docker-compose.dev-postgres.yml" in enabled
     assert "immutable-backup/development.compose.yml" not in enabled
@@ -1008,7 +1030,7 @@ def test_up_backup_leaves_other_services_alone(
         f"COMPOSE_PROJECT_NAME=tenant-{environment}\n"
         f"APPLICATION_SOURCE={'checkout' if environment == 'dev' else 'release'}\n"
         "SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=immutable-backup\n"
-        "DATABASE_URL=postgresql://app:fake@db:5432/app\nDEV_COMPOSE_PROFILES=--profile backup\n"
+        "POSTGRES_HOST=db\nDEV_COMPOSE_PROFILES=--profile backup\n"
     )
     result = subprocess.run(
         [

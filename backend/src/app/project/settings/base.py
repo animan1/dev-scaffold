@@ -19,6 +19,9 @@ env = environ.Env(
 # Load env from backend/.env if present
 environ.Env.read_env(str(BASE_DIR.parent.parent / ".env"))
 
+if "DATABASE_URL" in os.environ:
+    raise ImproperlyConfigured("Remove DATABASE_URL. Use the POSTGRES_* database fields.")
+
 
 def postgres_database() -> dict[str, str]:
     return {
