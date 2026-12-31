@@ -664,7 +664,8 @@ def prepared_prod_config(services: dict[str, dict[str, object]], revision: str) 
         "RELEASE_REVISION": revision,
         "DJANGO_SECRET_KEY": "test-key",
         "DJANGO_ALLOWED_HOSTS": "127.0.0.1",
-        "DATABASE_URL": "postgresql://app:fake@db:5432/app",
+        **database,
+        "POSTGRES_HOST": "db",
     }
     services["nginx"]["ports"] = [{"host_ip": "127.0.0.1", "published": "18080"}]
     if "backup" in services:
@@ -690,7 +691,7 @@ def test_first_startup_retry_without_a_running_application(
         f"COMPOSE_PROJECT_NAME={project}\nDEPLOYMENT_STATE_PATH={state}\n"
         f"APPLICATION_SOURCE={'checkout' if environment == 'dev' else 'release'}\n"
         "SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=immutable-backup\n"
-        "DEV_COMPOSE_PROFILES=--profile backup\nDATABASE_URL=postgresql://app:fake@db:5432/app\n"
+        "DEV_COMPOSE_PROFILES=--profile backup\nPOSTGRES_HOST=db\n"
         "HOST_INGRESS=1\nREQUIRE_RELEASE_VALIDATION=0\n"
     )
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
@@ -1198,7 +1199,7 @@ def test_standalone_migration_respects_backup_configuration(
         f"SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE={backup_profile}\n"
         f"HOST_INGRESS={'0' if environment == 'dev' else '1'}\n"
         f"DEV_COMPOSE_PROFILES={'--profile backup' if backup else ''}\n"
-        "DATABASE_URL=postgresql://app:fake@db:5432/app\n"
+        "POSTGRES_HOST=db\n"
         f"PROJECT_NAME=migration-test\nCOMPOSE_PROJECT_NAME=migration-test-{environment}\n"
         f"APPLICATION_SOURCE={'checkout' if environment == 'dev' else 'release'}\n"
         f"DEPLOYMENT_STATE_DIR={state}\nDEPLOYMENT_STATE_PATH={directory}\n"
@@ -1405,7 +1406,7 @@ def test_database_only_startup_rejects_unconfigured_database(
     private = tmp_path / "dev.env"
     private.write_text(
         "COMPOSE_PROJECT_NAME=tenant-dev\nAPPLICATION_SOURCE=checkout\n"
-        "SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=none\nDATABASE_URL=sqlite:///db.sqlite3\n"
+        "SCAFFOLD_PROFILE=react-vite\nSCAFFOLD_BACKUP_PROFILE=none\n"
     )
     docker = tmp_path / "docker"
     log = tmp_path / "docker.log"
@@ -1472,7 +1473,7 @@ def test_restore_uses_prepared_runtime_and_stops_writers(
         f"COMPOSE_PROJECT_NAME=tenant-{environment}\n"
         f"APPLICATION_SOURCE={'checkout' if environment == 'dev' else 'release'}\n"
         f"SCAFFOLD_PROFILE={profile}\nSCAFFOLD_BACKUP_PROFILE=immutable-backup\n"
-        "DATABASE_URL=postgresql://app:fake@db:5432/app\n"
+        "POSTGRES_HOST=db\n"
         f"HOST_INGRESS={int(environment != 'dev')}\nDEV_COMPOSE_PROFILES=--profile backup\n"
     )
     docker = tmp_path / "docker"

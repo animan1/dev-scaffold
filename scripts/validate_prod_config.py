@@ -17,7 +17,7 @@ import tempfile
 import time
 from ipaddress import IPv6Address, ip_address
 from pathlib import Path
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import urlsplit
 
 from lifecycle_config import fixture_configuration, load_inputs, read_inputs
 from profile_metadata import APPLICATIONS, BACKUPS
@@ -337,27 +337,6 @@ def read_prod_inputs(path):
     )
 
 
-def validate_database_settings(values, *, path, require_postgres, fix):
-    if not require_postgres:
-        return
-    if "DATABASE_URL" in values:
-        database = urlsplit(values["DATABASE_URL"])
-        if database.scheme not in ("postgres", "postgresql") or database.hostname != "db":
-            raise ConfigurationError(
-                "This configuration requires the Compose PostgreSQL database. "
-                "The configured DATABASE_URL was preserved."
-            )
-        return
-    if not fix:
-        raise ConfigurationError("Missing required input: DATABASE_URL")
-    user, password, database = (
-        quote(values.get(key) or "app", safe="")
-        for key in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
-    )
-    save_prod_input("DATABASE_URL", f"postgresql://{user}:{password}@db:5432/{database}", path=path)
-    print("Configured DATABASE_URL for PostgreSQL.")
-
-
 def normalize_prod_make_inputs(path):
     path = Path(path)
     original = path.read_bytes().decode()
@@ -519,6 +498,11 @@ def prepare_backup_path(values, *, path, interactive, project):
             )
 
 
+def reject_database_url(values):
+    if "DATABASE_URL" in values:
+        raise ConfigurationError("Remove DATABASE_URL. Use POSTGRES_USER, POSTGRES_PASSWORD and POSTGRES_DB.")
+
+
 def validate(
     config,
     application_service="backend",
@@ -533,34 +517,29 @@ def validate(
     application = services[application_service]["environment"]
     if host_ingress:
         validate_ingress(config, application, public_host=public_host)
-    if dev and urlsplit(application.get("DATABASE_URL") or "").scheme in ("", "sqlite", "sqlite3"):
-        if "backup" in services:
-            raise ConfigurationError("Development backups require PostgreSQL.")
-        return
-    database = services["db"]["environment"]
-    for environment, names in (
-        (database, ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")),
-        (application, ("DJANGO_SECRET_KEY", "DJANGO_ALLOWED_HOSTS", "DATABASE_URL")),
-    ):
-        for name in names:
-            if not str(environment.get(name) or "").strip():
-                raise ConfigurationError(f"Missing required production input: {name}")
-    url = urlsplit(application["DATABASE_URL"])
-    if (
-        url.scheme not in ("postgres", "postgresql")
-        or not url.hostname
-        or not url.username
-        or not url.password
-        or not url.path.strip("/")
-        or url.port == 0
-    ):
-        raise ConfigurationError("Invalid production input: DATABASE_URL")
-    if url.hostname == "db" and (
-        unquote(url.username) != database["POSTGRES_USER"]
-        or unquote(url.password) != database["POSTGRES_PASSWORD"]
-        or unquote(url.path[1:]) != database["POSTGRES_DB"]
-    ):
-        raise ConfigurationError("DATABASE_URL does not match the database credentials")
+    remote = "remote-db-tunnel" in services
+    backup = "backup" in services
+    reject_database_url(application)
+    if application.get("SQLITE_PATH"):
+        if backup:
+            raise ConfigurationError("Backups require PostgreSQL.")
+        if dev and not remote and not application.get("POSTGRES_HOST"):
+            return
+        raise ConfigurationError("SQLITE_PATH requires SQLite development without PostgreSQL.")
+    if not application.get("POSTGRES_HOST"):
+        raise ConfigurationError("Set POSTGRES_HOST=db or SQLITE_PATH for development.")
+    host = "remote-db-tunnel" if remote else "db"
+    if application.get("POSTGRES_HOST") != host:
+        raise ConfigurationError(f"POSTGRES_HOST must be {host}")
+    credentials = ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
+    for name in ("DJANGO_SECRET_KEY", "DJANGO_ALLOWED_HOSTS", *credentials):
+        if not str(application.get(name) or "").strip():
+            raise ConfigurationError(f"Missing required production input: {name}")
+    if not remote:
+        database = services["db"]["environment"]
+        for name in credentials:
+            if application[name] != database.get(name):
+                raise ConfigurationError(f"{name} does not match the database credentials")
     return validate_backup_inputs(config, interactive=interactive, path=path)
 
 
@@ -590,6 +569,7 @@ def validate_backup_inputs(config, *, interactive=True, path):
 
 
 def validate_runtime(config, settings, application):
+    reject_database_url(read_inputs(settings.private, ("DATABASE_URL",)))
     return validate(
         config, application, interactive=False, dev=settings.application_source == "checkout",
         host_ingress=settings.host_ingress, public_host=settings.public_host,
@@ -790,9 +770,10 @@ class ConfigurationPreparation:
         )
 
     def validate_settings(self, values, *, backup):
-        validate_database_settings(
-            values, path=self.path, require_postgres=backup or not self.dev, fix=self.fix
-        )
+        reject_database_url(values)
+        if self.dev and not values.get("SQLITE_PATH") and values.get("REMOTE_DB_TUNNEL") != "1":
+            if values.get("POSTGRES_HOST") != "db":
+                raise ConfigurationError("Choose POSTGRES_HOST=db or SQLITE_PATH in the development environment file.")
         ingress, local_tls = self.validate_ingress_inputs(values)
         values.update(HOST_INGRESS=ingress, LOCAL_TLS=local_tls)
         public_host = values.get("HOST_INGRESS_HOST", "")

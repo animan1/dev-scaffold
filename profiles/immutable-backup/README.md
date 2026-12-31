@@ -33,7 +33,7 @@ backups, check these settings in the prepared environment:
 
 - Confirm that `BACKUP_DATABASE_HOST` (default `db`), the database name and
   credentials reach the PostgreSQL database the application writes to.
-  Changing `DATABASE_URL` alone leaves the worker on its configured database.
+  The application and worker share `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD`.
 - Keep `BACKUP_HOST` and `BACKUP_TAG` stable when replacing a host so snapshot
   discovery finds the same deployment. Use separate publication directories
   for dev and prod. Keep the repository password available off-host and arrange

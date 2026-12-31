@@ -10,7 +10,7 @@ services:
       target: dev
     environment:
       <<: *env_common
-      DATABASE_URL: "${DATABASE_URL:-}"
+      SQLITE_PATH: ${SQLITE_PATH:-}
     volumes:
       - ../backend:/app
       - ..:/workspace

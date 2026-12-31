@@ -46,9 +46,10 @@ def test_database_host_publishes_only_on_loopback(tmp_path: Path, profile: str, 
 
 def test_listener_cannot_switch_sqlite_to_postgres(tmp_path: Path) -> None:
     _production_checkout(tmp_path)
+    (tmp_path / "backend/src/app").mkdir(parents=True, exist_ok=True)
     common = _production_common(tmp_path, "react-vite")
     (tmp_path / "deploy/.env.dev").write_text(
-        "DATABASE_URL=sqlite:///app.db\nPOSTGRES_LOOPBACK_PORT=15432\n"
+        "SQLITE_PATH=db.sqlite3\nPOSTGRES_LOOPBACK_PORT=15432\n"
     )
     result = subprocess.run(
         ["make", "-f", str(_repo_root() / "Makefile"), common, ".dev-compose-config"],

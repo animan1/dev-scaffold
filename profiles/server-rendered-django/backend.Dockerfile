@@ -37,8 +37,7 @@ CMD ["uv", "run", "python", "-m", "app.manage", "runserver", "0.0.0.0:8000"]
 
 FROM base AS prod
 
-ENV DJANGO_SETTINGS_MODULE=app.project.settings.prod \
-    DATABASE_URL=postgresql://app:app@db:5432/app
+ENV DJANGO_SETTINGS_MODULE=app.project.settings.prod
 
 RUN uv sync --frozen --no-dev \
     && mkdir -p /media /static /workspace/backend \
@@ -47,7 +46,8 @@ RUN uv sync --frozen --no-dev \
 USER app
 WORKDIR /workspace/backend
 COPY --chown=app:app backend/src ./src
-RUN DJANGO_SECRET_KEY=build-only-not-for-runtime \
+RUN POSTGRES_HOST=db POSTGRES_USER=app POSTGRES_DB=app POSTGRES_PASSWORD=app \
+    DJANGO_SECRET_KEY=build-only-not-for-runtime \
     python -m app.manage collectstatic --noinput
 
 CMD ["gunicorn", "app.project.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "2", "--threads", "4", "--timeout", "60"]

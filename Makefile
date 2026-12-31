@@ -9,7 +9,6 @@ COMPOSE_PROJECT_NAME :=
 EPHEMERAL_PROJECT_INPUT := $(COMPOSE_PROJECT_NAME)
 COMPOSE_PROJECT_NAME :=
 PROD_ENV_FILE := $(SAVED_PROD_ENV_FILE)
-DATABASE_URL :=
 include $(COMMON_ENV_FILE)
 SHELL := /bin/bash
 PROJECT_NAME ?= $(notdir $(CURDIR))
@@ -305,8 +304,8 @@ monitor-check-external-prod: ## Run checks once through the external monitoring 
 		--env-file "$(PROD_ENV_FILE)" --manifest "$(RELEASE_FILE)"
 
 .PHONY: coverage coverage-backend coverage-in-container
-# Source checks use Django's fallback settings without the Compose dev database.
-SOURCE_CHECK_ARGS := --no-deps --env DATABASE_URL=
+# Keep source checks independent of the operator's database.
+SOURCE_CHECK_ARGS := --no-deps --env POSTGRES_HOST= --env SQLITE_PATH=:memory:
 coverage: coverage-backend ## Run tests and enforce coverage in Docker
 coverage-backend:
 	$(call DEV_RUN_BACKEND_MAKE,$(SOURCE_CHECK_ARGS)) \
@@ -327,7 +326,7 @@ framework-check: ## Run Django's production deployment checks
 	$(COMPOSE_DEV) run --rm --no-deps \
 		--env DJANGO_SETTINGS_MODULE=app.project.settings.prod \
 		--env DJANGO_SECRET_KEY=check-only-abcdefghijklmnopqrstuvwxyz-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ \
-		--env DATABASE_URL=postgresql://app:app@db:5432/app \
+		--env POSTGRES_HOST=db --env POSTGRES_DB=app --env POSTGRES_USER=app --env POSTGRES_PASSWORD=app \
 		$(APPLICATION_SERVICE) $(UV_RUN) python -m app.manage check --deploy
 
 .PHONY: lint lint-backend lint-backend-in-container

@@ -215,7 +215,6 @@ def test_local_tls_preparation_requires_opt_in_and_covers_browser_hosts(
         "DJANGO_SECRET_KEY=existing-private-configuration\n"
         "DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,tenant.example\nPOSTGRES_USER=app\n"
         "POSTGRES_PASSWORD=existing-password\nPOSTGRES_DB=app\n"
-        "DATABASE_URL=postgresql://app:existing-password@db:5432/app\n"
     )
     private_env.write_text(existing)
     command = [
@@ -351,7 +350,7 @@ def test_prepare_prod_generates_private_inputs_and_revalidates_without_overwriti
     private_env.write_bytes(original + b"\nDATABASE_URL=postgresql://app:wrong@db/app\n")
     mismatched = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
     assert mismatched.returncode != 0
-    assert "DATABASE_URL does not match" in mismatched.stderr
+    assert "Remove DATABASE_URL" in mismatched.stderr
     private_env.write_text('DJANGO_SECRET_KEY="private-value-with-unclosed-quote\n')
     malformed = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
     assert malformed.returncode != 0
@@ -652,14 +651,14 @@ def test_publication_paths_are_rejected_before_storage_changes(
 @pytest.mark.parametrize(
     "database_url,accepted",
     [
-        ("postgresql://app:private-password@db/app", True),
+        (None, True),
         ("postgresql://app:wrong@db/app", False),
         ("postgresql://app:private-password@db:invalid/app", False),
     ],
 )
 @pytest.mark.parametrize("application_service", ["backend", "app"])
 def test_production_input_validation_checks_resolved_credentials_without_leaking_values(
-    database_url: str,
+    database_url: str | None,
     accepted: bool,
     application_service: str,
 ) -> None:
@@ -669,7 +668,8 @@ def test_production_input_validation_checks_resolved_credentials_without_leaking
         "POSTGRES_USER": "app",
         "POSTGRES_PASSWORD": "private-password",
         "POSTGRES_DB": "app",
-        "DATABASE_URL": database_url,
+        "POSTGRES_HOST": "db",
+        **({"DATABASE_URL": database_url} if database_url is not None else {}),
     }
     result = subprocess.run(
         [
@@ -781,7 +781,10 @@ def test_tls_preflight_reads_release_ingress_setting(
                 "RELEASE_REVISION": revision,
                 "DJANGO_SECRET_KEY": "test",
                 "DJANGO_ALLOWED_HOSTS": "127.0.0.1",
-                "DATABASE_URL": "postgresql://app:app@db/app",
+                "POSTGRES_HOST": "db",
+                "POSTGRES_USER": "app",
+                "POSTGRES_PASSWORD": "app",
+                "POSTGRES_DB": "app",
             },
         },
         "db": {

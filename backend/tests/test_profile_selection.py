@@ -158,7 +158,7 @@ def test_common_lint_runs_frontend_only_when_applicable_and_django_passes(
 def test_ci_checks_source_without_starting_dev_services(profile: str) -> None:
     output = _make(f"SCAFFOLD_PROFILE={profile}", "--dry-run", "ci-ephemeral").stdout
 
-    assert output.count("--no-deps --env DATABASE_URL= ") == 2
+    assert output.count("--no-deps --env POSTGRES_HOST= --env SQLITE_PATH=:memory: ") == 2
     assert "up-dev" not in output
     assert "down-dev" not in output
     assert "up-prod" not in output

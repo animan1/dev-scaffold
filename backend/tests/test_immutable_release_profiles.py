@@ -63,7 +63,7 @@ def test_release_file_selection_reads_each_environment(
     fixture = tmp_path / "ephemeral.env"
     fixture.write_text(
         f"HOST_INGRESS=0\nMONITORING=1\nPROD_ENV_FILE={fixture}\n"
-        "DATABASE_URL=postgresql://app:app@db/app\nHTTP_PORT=28082\n"
+        "POSTGRES_HOST=db\nHTTP_PORT=28082\n"
     )
     private = tmp_path / "prod.env"
     private.write_text("HOST_INGRESS=1\n")
@@ -835,6 +835,7 @@ def test_startup_requires_prepared_images_and_successful_migration(
     source = "checkout" if suffix == "dev" else "release"
     ci_env_file = tmp_path / "release-ci.env"
     ci_env_file.write_text(
+        "POSTGRES_HOST=db\n"
         "HOST_INGRESS=1\nSCAFFOLD_PROFILE=server-rendered-django\nSCAFFOLD_BACKUP_PROFILE=none\n"
         f"COMPOSE_PROJECT_NAME={_repository_root().name}-{suffix}\nAPPLICATION_SOURCE={source}\n"
         f"DEPLOYMENT_STATE_PATH={state}\nREQUIRE_RELEASE_VALIDATION=0\n"
@@ -857,7 +858,10 @@ def test_startup_requires_prepared_images_and_successful_migration(
                         "RELEASE_REVISION": revision,
                         "DJANGO_SECRET_KEY": "test",
                         "DJANGO_ALLOWED_HOSTS": "127.0.0.1",
-                        "DATABASE_URL": "postgresql://app:app@db/app",
+                        "POSTGRES_HOST": "db",
+                        "POSTGRES_USER": "app",
+                        "POSTGRES_PASSWORD": "app",
+                        "POSTGRES_DB": "app",
                     },
                 },
                 "web": {"image": image, "ports": [{"host_ip": "127.0.0.1", "published": "18080"}]},

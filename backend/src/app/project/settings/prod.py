@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from .base import *  # noqa: F403,F401
-from .base import env
+from .base import env, postgres_database
 
 # --- Core toggles ---
 DEBUG = False
@@ -16,9 +16,7 @@ CSRF_TRUSTED_ORIGINS: list[str] = env.list(
 )
 
 # Database (require Postgres in prod)
-DATABASES = {
-    "default": env.db("DATABASE_URL", default="postgres:///app"),
-}
+DATABASES = {"default": postgres_database()}
 
 # --- Security / proxy ---
 # We terminate TLS at nginx; tell Django the original scheme

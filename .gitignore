@@ -42,7 +42,12 @@ Thumbs.db
 deploy/nginx/certs/
 
 # Disposable development database
-/backend/src/app/db.sqlite3
+/backend/src/app/**/*.sqlite3
+/backend/src/app/**/*.sqlite
+/backend/src/app/**/*.db
+/backend/src/app/**/*-journal
+/backend/src/app/**/*-wal
+/backend/src/app/**/*-shm
 
 # Generated release artifacts
 /deploy/releases/*

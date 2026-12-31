@@ -18,6 +18,7 @@ services:
     env_file:
       - "${PROD_ENV_FILE:?Set PROD_ENV_FILE through the profile Makefile}"
     environment:
+      POSTGRES_HOST: db
       DEPLOYMENT_ENVIRONMENT: production
       RELEASE_DEPLOYED_AT: "${RELEASE_DEPLOYED_AT:-}"
       RELEASE_IMAGE_PREFIX: "${RELEASE_IMAGE_PREFIX:-unconfigured}"
@@ -80,6 +81,7 @@ services:
     env_file:
       - "${PROD_ENV_FILE:?Set PROD_ENV_FILE through the profile Makefile}"
     environment:
+      POSTGRES_HOST: db
       DEPLOYMENT_ENVIRONMENT: production
       RELEASE_DEPLOYED_AT: "${RELEASE_DEPLOYED_AT:-}"
       RELEASE_IMAGE_PREFIX: "${RELEASE_IMAGE_PREFIX:-unconfigured}"
