@@ -113,6 +113,44 @@ def test_client_cannot_publish_postgres(tmp_path: Path) -> None:
     assert "POSTGRES_LOOPBACK_PORT" in conflict.stderr
 
 
+@pytest.mark.parametrize(
+    ("profile", "base", "consumers"),
+    [
+        ("react-vite", "deploy/docker-compose.dev.yml", {"backend"}),
+        (
+            "server-rendered-django",
+            "profiles/server-rendered-django/compose.yml",
+            {"app", "monitor"},
+        ),
+    ],
+)
+def test_development_tunnel_uses_only_existing_consumers(
+    tmp_path: Path, profile: str, base: str, consumers: set[str]
+) -> None:
+    environment = _project_checkout(tmp_path, True, profile)
+    deploy = tmp_path / "deploy"
+    shutil.copyfile(ROOT / base, tmp_path / base)
+    shutil.copyfile(deploy / ".env.prod", deploy / ".env.dev")
+    model = subprocess.check_output(
+        [
+            "make",
+            "-f",
+            str(ROOT / "Makefile"),
+            f"COMMON_ENV_FILE={deploy / '.env.common'}",
+            ".dev-compose-config",
+        ],
+        cwd=tmp_path,
+        env=environment,
+        text=True,
+    )
+    services = json.loads(model)["services"]
+    assert "db" not in services
+    assert set(services).intersection({"app", "backend", "monitor"}) == consumers
+    for name in consumers:
+        assert services[name]["environment"]["POSTGRES_HOST"] == "remote-db-tunnel"
+        assert "remote-db-tunnel" in services[name]["depends_on"]
+
+
 def test_remote_production_keeps_development_local(tmp_path: Path) -> None:
     environment = _project_checkout(tmp_path, True, "server-rendered-django")
     deploy = tmp_path / "deploy"

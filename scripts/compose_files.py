@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 from lifecycle_config import load_compose_settings
+from profile_metadata import PROFILES
 
 EXTERNAL_MONITORING_FILE = "deploy/docker-compose.external-monitoring.yml"
 
@@ -57,7 +58,7 @@ def configured_files(settings, development):
     )
     if settings.remote_db:
         files.extend(("deploy/remote-db/compose.yml", f"deploy/remote-db/{settings.profile}.compose.yml"))
-        if not development or settings.profile != "react-vite":
+        if not development or PROFILES[settings.profile].development_monitor:
             files.append("deploy/remote-db/monitor.compose.yml")
         if not development:
             files.append("deploy/remote-db/release.compose.yml")
