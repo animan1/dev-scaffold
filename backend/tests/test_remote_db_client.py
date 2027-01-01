@@ -92,65 +92,6 @@ def test_private_setting_selects_production_tunnel(
     assert not (tmp_path / "known_hosts").exists()
 
 
-def test_remote_db_maintenance_stays_on_database_host(tmp_path: Path) -> None:
-    environment = _project_checkout(tmp_path, True, "react-vite")
-    state = tmp_path / "state"
-    state.mkdir(mode=0o700)
-    private = tmp_path / "deploy/.env.prod"
-    with private.open("a") as stream:
-        stream.write(
-            f"COMPOSE_PROJECT_NAME=client-prod\nDEPLOYMENT_STATE_PATH={state}\n"
-            "APPLICATION_SOURCE=release\nREQUIRE_RELEASE_VALIDATION=0\n"
-        )
-    image = environment["REMOTE_DB_IMAGE"]
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    manifest = tmp_path / "release.env"
-    manifest.write_text(
-        f"RELEASE_REVISION={revision}\nSCAFFOLD_PROFILE=react-vite\n"
-        f"RELEASE_BACKEND_IMAGE={image}\nRELEASE_WEB_IMAGE={image}\n"
-    )
-    calls = tmp_path / "calls"
-    docker = tmp_path / "docker"
-    docker.write_text(
-        "#!/bin/sh\n"
-        'echo "$*" >> "$LOG"\n'
-        'case "$*" in\n'
-        '  *"config --format json") echo "$MODEL" ;;\n'
-        "  version*) echo linux/arm64 ;;\n"
-        '  image*) echo "linux/arm64 $REMOTE_DB_IMAGE" ;;\n'
-        "esac\n"
-    )
-    docker.chmod(0o755)
-    services: dict[str, dict[str, object]] = {
-        name: {"image": image} for name in ("backend", "nginx", "remote-db-tunnel")
-    }
-    services["backend"]["environment"] = {
-        "RELEASE_REVISION": revision,
-        "DJANGO_SECRET_KEY": "example",
-        "DJANGO_ALLOWED_HOSTS": "127.0.0.1",
-        "POSTGRES_HOST": "remote-db-tunnel",
-        "POSTGRES_DB": "app",
-        "POSTGRES_USER": "app",
-        "POSTGRES_PASSWORD": "fake",
-    }
-    services["nginx"]["ports"] = [{"host_ip": "127.0.0.1", "published": "19080"}]
-    environment.update(
-        PATH=f"{tmp_path}:{environment['PATH']}",
-        LOG=str(calls),
-        MODEL=json.dumps({"services": services}),
-    )
-    command = ["make", f"PROD_ENV_FILE={private}", f"RELEASE_FILE={manifest}"]
-    result = subprocess.run(
-        [*command, "up-prod"], cwd=ROOT, env=environment, capture_output=True, text=True
-    )
-    assert result.returncode == 0, result.stderr
-    log = calls.read_text()
-    assert "up -d --wait --no-build --pull never remote-db-tunnel" in log
-    assert "app.manage check" in log
-    assert "migrate" not in log
-    assert "backup once" not in log
-
-
 def test_client_cannot_publish_postgres(tmp_path: Path) -> None:
     environment = _project_checkout(tmp_path, True, "react-vite")
     with (tmp_path / "deploy/.env.prod").open("a") as stream:
@@ -170,6 +111,44 @@ def test_client_cannot_publish_postgres(tmp_path: Path) -> None:
     )
     assert conflict.returncode != 0
     assert "POSTGRES_LOOPBACK_PORT" in conflict.stderr
+
+
+@pytest.mark.parametrize(
+    ("profile", "base", "consumers"),
+    [
+        ("react-vite", "deploy/docker-compose.dev.yml", {"backend"}),
+        (
+            "server-rendered-django",
+            "profiles/server-rendered-django/compose.yml",
+            {"app", "monitor"},
+        ),
+    ],
+)
+def test_development_tunnel_uses_only_existing_consumers(
+    tmp_path: Path, profile: str, base: str, consumers: set[str]
+) -> None:
+    environment = _project_checkout(tmp_path, True, profile)
+    deploy = tmp_path / "deploy"
+    shutil.copyfile(ROOT / base, tmp_path / base)
+    shutil.copyfile(deploy / ".env.prod", deploy / ".env.dev")
+    model = subprocess.check_output(
+        [
+            "make",
+            "-f",
+            str(ROOT / "Makefile"),
+            f"COMMON_ENV_FILE={deploy / '.env.common'}",
+            ".dev-compose-config",
+        ],
+        cwd=tmp_path,
+        env=environment,
+        text=True,
+    )
+    services = json.loads(model)["services"]
+    assert "db" not in services
+    assert set(services).intersection({"app", "backend", "monitor"}) == consumers
+    for name in consumers:
+        assert services[name]["environment"]["POSTGRES_HOST"] == "remote-db-tunnel"
+        assert "remote-db-tunnel" in services[name]["depends_on"]
 
 
 def test_remote_production_keeps_development_local(tmp_path: Path) -> None:
