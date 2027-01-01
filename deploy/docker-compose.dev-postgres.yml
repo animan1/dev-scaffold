@@ -3,7 +3,7 @@ services:
     extends:
       file: ../profiles/server-rendered-django/compose.yml
       service: db
-  backend:
+  backend: &postgres_client
     environment:
       SQLITE_PATH: !reset null
       POSTGRES_HOST: db
@@ -13,6 +13,9 @@ services:
     depends_on:
       db:
         condition: service_healthy
+  monitor:
+    <<: *postgres_client
+    profiles: ["monitoring"]
 
 volumes:
   postgres_data:

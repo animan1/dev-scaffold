@@ -1,24 +1,38 @@
-x-env-common: &env_common
-  DJANGO_DEBUG: "True"
-  DJANGO_ALLOWED_HOSTS: "*"
-  DJANGO_SECRET_KEY: dev-only-change-me
+x-backend: &backend
+  build:
+    context: ../backend
+    target: dev
+  environment:
+    DJANGO_DEBUG: "True"
+    DJANGO_ALLOWED_HOSTS: "*"
+    DJANGO_SECRET_KEY: dev-only-change-me
+    SQLITE_PATH: ${SQLITE_PATH:-}
+  volumes:
+    - ../backend:/app
+    - ..:/workspace
+    - /app/.venv
+  working_dir: /app/src
 
 services:
   backend:
-    build:
-      context: ../backend
-      target: dev
-    environment:
-      <<: *env_common
-      SQLITE_PATH: ${SQLITE_PATH:-}
-    volumes:
-      - ../backend:/app
-      - ..:/workspace
-      - /app/.venv
-    working_dir: /app/src
+    <<: *backend
     command: ["python", "-m", "app.manage", "runserver", "0.0.0.0:8000"]
     ports:
       - "8000:8000" # direct access (useful for debugging)
+  monitor:
+    <<: *backend
+    profiles: ["monitoring"]
+    command:
+      [
+        "python",
+        "-m",
+        "app.manage",
+        "monitor_operational_integrity",
+        "--watch",
+        "--interval-seconds",
+        "${MONITOR_INTERVAL_SECONDS:-900}",
+      ]
+    restart: unless-stopped
   frontend:
     image: node:20@sha256:8f693eaa7e0a8e71560c9a82b55fd54c2ae920a2ba5d2cde28bac7d1c01c9ba5
     working_dir: /app
