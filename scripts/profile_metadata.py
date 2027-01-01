@@ -11,15 +11,12 @@ class ApplicationProfile:
     homepage_pattern: str
     application: str
     web: str
-    development_monitor: bool
     media_probe: str | None = None
 
 
 PROFILES = {
-    "react-vite": ApplicationProfile(r'dev-scaffold|id="root"', "backend", "nginx", development_monitor=False),
-    "server-rendered-django": ApplicationProfile(
-        "<main", "app", "web", development_monitor=True, media_probe="/media/release-smoketest.txt"
-    ),
+    "react-vite": ApplicationProfile(r'dev-scaffold|id="root"', "backend", "nginx"),
+    "server-rendered-django": ApplicationProfile("<main", "app", "web", "/media/release-smoketest.txt"),
 }
 APPLICATIONS = tuple(PROFILES)
 BACKUPS = ("none", "immutable-backup")
