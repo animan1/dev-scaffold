@@ -298,12 +298,9 @@ their profile-owned Nginx release topology and should retain that boundary.
 
 ### PostgreSQL access from the deployment host
 
-To forward SSH connections to the existing production database, set
-`POSTGRES_LOOPBACK_PORT=15432` in that host's private `deploy/.env.prod`.
-Keep the same project and volume. Run `make prepare-prod`, `make up-prod-db`
-and `make ps-prod` during a maintenance window. Changing the port mapping can
-interrupt connections. Expect `127.0.0.1:15432->5432/tcp` on the database row.
-Leave the setting unset to keep PostgreSQL internal to Compose.
+Follow the [database host setup](deploy/remote-db/README.md) to forward SSH
+connections to the existing PostgreSQL service. Leave `POSTGRES_LOOPBACK_PORT`
+unset to keep the database internal to Compose.
 
 ### Optional operational and dead-man monitoring
 
