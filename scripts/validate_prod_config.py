@@ -856,6 +856,9 @@ class ConfigurationPreparation:
         values.update(HOST_INGRESS=ingress, LOCAL_TLS=local_tls)
         public_host = values.get("HOST_INGRESS_HOST", "")
         settings = ()
+        if not self.dev and values.get("REMOTE_DB_TUNNEL") == "1" and not values.get("REMOTE_DB_IMAGE"):
+            # Preparation resolves the model before runtime images are provisioned.
+            settings = ("REMOTE_DB_IMAGE=local/remote-db-tunnel:unconfigured",)
         if backup:
             project = Path.cwd().name
             if self.dev:
