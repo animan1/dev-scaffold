@@ -114,23 +114,28 @@ def test_client_cannot_publish_postgres(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("profile", "base", "consumers"),
+    ("profile", "application"),
     [
-        ("react-vite", "deploy/docker-compose.dev.yml", {"backend"}),
-        (
-            "server-rendered-django",
-            "profiles/server-rendered-django/compose.yml",
-            {"app", "monitor"},
-        ),
+        ("react-vite", "backend"),
+        ("server-rendered-django", "app"),
     ],
 )
-def test_development_tunnel_uses_only_existing_consumers(
-    tmp_path: Path, profile: str, base: str, consumers: set[str]
+@pytest.mark.parametrize("remote", [False, True])
+def test_development_monitor_uses_the_application_database(
+    tmp_path: Path, profile: str, application: str, remote: bool
 ) -> None:
-    environment = _project_checkout(tmp_path, True, profile)
+    environment = _project_checkout(tmp_path, remote, profile)
     deploy = tmp_path / "deploy"
-    shutil.copyfile(ROOT / base, tmp_path / base)
-    shutil.copyfile(deploy / ".env.prod", deploy / ".env.dev")
+    for path in (
+        "deploy/docker-compose.dev.yml",
+        "deploy/docker-compose.dev-postgres.yml",
+        "profiles/server-rendered-django/compose.yml",
+    ):
+        shutil.copyfile(ROOT / path, tmp_path / path)
+    if remote:
+        shutil.copyfile(deploy / ".env.prod", deploy / ".env.dev")
+    else:
+        (deploy / ".env.dev").write_text("POSTGRES_HOST=db\n")
     model = subprocess.check_output(
         [
             "make",
@@ -144,11 +149,14 @@ def test_development_tunnel_uses_only_existing_consumers(
         text=True,
     )
     services = json.loads(model)["services"]
-    assert "db" not in services
-    assert set(services).intersection({"app", "backend", "monitor"}) == consumers
-    for name in consumers:
-        assert services[name]["environment"]["POSTGRES_HOST"] == "remote-db-tunnel"
-        assert "remote-db-tunnel" in services[name]["depends_on"]
+    assert ("db" in services) is not remote
+    host = "remote-db-tunnel" if remote else "db"
+    assert "monitor_operational_integrity" in services["monitor"]["command"]
+    assert "ports" not in services["monitor"]
+    for name in (application, "monitor"):
+        assert services[name]["environment"]["POSTGRES_HOST"] == host
+        if remote:
+            assert host in services[name]["depends_on"]
 
 
 def test_remote_production_keeps_development_local(tmp_path: Path) -> None:

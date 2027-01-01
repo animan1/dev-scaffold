@@ -38,9 +38,8 @@ def test_remote_db_overlay_uses_existing_application_stack(
         "REMOTE_DB_SSH_KNOWN_HOSTS_FILE": str(tmp_path / "known_hosts"),
     }
     overlays = [TUNNEL / "compose.yml", TUNNEL / f"{profile}.compose.yml"]
-    if profile == "server-rendered-django":
-        overlays.append(TUNNEL / "monitor.compose.yml")
-        inputs["COMPOSE_PROFILES"] = "monitoring"
+    overlays.append(TUNNEL / "monitor.compose.yml")
+    inputs["COMPOSE_PROFILES"] = "monitoring"
     if release:
         inputs["REMOTE_DB_IMAGE"] = "sha256:" + "a" * 64
         overlays.append(TUNNEL / "release.compose.yml")
@@ -66,7 +65,7 @@ def test_remote_db_overlay_uses_existing_application_stack(
     config = json.loads(result.stdout)
     services = config["services"]
     assert "db" not in services
-    consumers = ("backend",) if profile == "react-vite" else ("app", "monitor")
+    consumers = ("backend" if profile == "react-vite" else "app", "monitor")
     for name in consumers:
         consumer = services[name]
         assert "DATABASE_URL" not in consumer["environment"]
